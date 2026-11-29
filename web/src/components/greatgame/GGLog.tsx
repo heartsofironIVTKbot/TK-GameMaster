@@ -21,10 +21,9 @@ export function describe(state: GGState, action: GGAction): string {
   switch (action.kind) {
     case "team.set": {
       const parts = [];
-      if (typeof p.name === "string") parts.push(`named "${p.name}"`);
       if (typeof p.color === "string") parts.push(`coloured ${p.color}`);
       if (typeof p.approved === "boolean") parts.push(p.approved ? "approved" : "un-approved");
-      return `${team} ${parts.join(", ")}`;
+      return parts.length ? `${team} ${parts.join(", ")}` : `${team} set up`;
     }
     case "phase.set":
       return `Step: ${PHASE_LABEL[p.phase as GGPhase] ?? p.phase}`;

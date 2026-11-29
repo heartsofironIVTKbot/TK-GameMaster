@@ -21,15 +21,18 @@ const STEP_MS = 7600;
 
 // ---------- Example data ----------
 
+// Each team is named after the major it draws (TEAM_OF_MAJOR below); before
+// the reel it goes by its captain (byCaptain).
 const TEAMS = [
-  { name: "Red Steppe", color: "#ff7a1a", captain: "Kodiak" },
-  { name: "Liberty Bells", color: "#3d7bff", captain: "Maverick" },
-  { name: "Iron Wolves", color: "#efe7d4", captain: "Steelhelm" },
-  { name: "Les Lions", color: "#1fd49a", captain: "Valmy" },
-  { name: "Royal Tides", color: "#b4ec3f", captain: "Tidewater" },
-  { name: "Kaiten Corps", color: "#9b5de5", captain: "Kaiten" },
-  { name: "Underdogs", color: "#e0465a", captain: "Underdog" },
+  { name: "Team Soviets", color: "#ff7a1a", captain: "Kodiak" },
+  { name: "Team U.S.A", color: "#3d7bff", captain: "Maverick" },
+  { name: "Team France", color: "#efe7d4", captain: "Steelhelm" },
+  { name: "Team Germany", color: "#1fd49a", captain: "Valmy" },
+  { name: "Team Japan", color: "#b4ec3f", captain: "Tidewater" },
+  { name: "Team UK", color: "#9b5de5", captain: "Kaiten" },
+  { name: "Team Italy", color: "#e0465a", captain: "Underdog" },
 ];
+const byCaptain = (team: (typeof TEAMS)[number]) => `Team ${team.captain}`;
 
 const MAJORS: [string, string][] = [
   ["SOV", "Soviet Union"],
@@ -193,7 +196,7 @@ function DrumScene({ t }: { t: number }) {
             {drawn && team ? (
               <g opacity={seg(t, draws[k].at + DUR, draws[k].at + DUR + 300)}>
                 <text x={530} y={slotY(k) + 24} className="ggfs-t" fontSize={19} fill={team.color}>
-                  {team.name.toUpperCase()}
+                  {byCaptain(team).toUpperCase()}
                 </text>
               </g>
             ) : (
@@ -273,7 +276,7 @@ function ReelScene({ t }: { t: number }) {
         NOW SPINNING
       </text>
       <text x={127} y={188} textAnchor="middle" className="ggfs-t" fontSize={26} fill="#fff">
-        LES LIONS
+        TEAM VALMY
       </text>
       <text x={127} y={212} textAnchor="middle" className="ggfs-b" fontSize={13} fill="#c3b6e8">
         Captain Valmy
@@ -313,10 +316,10 @@ function ReelScene({ t }: { t: number }) {
         MAJORS
       </text>
       {[
-        ["Red Steppe", "#ff7a1a", "SOV"],
-        ["Liberty Bells", "#3d7bff", "USA"],
-        ["Les Lions", "#1fd49a", landed ? "GER" : null],
-        ["Iron Wolves", "#efe7d4", null],
+        [byCaptain(TEAMS[0]), TEAMS[0].color, "SOV"],
+        [byCaptain(TEAMS[1]), TEAMS[1].color, "USA"],
+        [byCaptain(TEAMS[3]), TEAMS[3].color, landed ? "GER" : null],
+        [byCaptain(TEAMS[2]), TEAMS[2].color, null],
       ].map(([name, color, tag], k) => (
         <g key={name}>
           <rect x={496} y={74 + k * 40} width={196} height={32} rx={7} fill="rgba(255,255,255,.04)" stroke={k === 2 && !landed ? "#1fd49a" : "rgba(255,255,255,.1)"} />
@@ -382,7 +385,7 @@ function ScratchScene({ t }: { t: number }) {
       <g>
         <rect x={210} y={52} width={300} height={300} rx={16} fill="#1a1030" stroke="#1fd49a" strokeWidth={2.5} style={{ filter: "drop-shadow(0 0 14px rgba(31,212,154,.45))" }} />
         <text x={360} y={86} textAnchor="middle" className="ggfs-d" fontSize={11} fill="#1fd49a" letterSpacing="0.16em">
-          VICE-CAPTAIN · LES LIONS
+          VICE-CAPTAIN · TEAM GERMANY
         </text>
         {/* Under the foil. */}
         <g opacity={0.4 + 0.6 * gone}>
@@ -697,7 +700,7 @@ function AssignScene({ t }: { t: number }) {
         </text>
       </g>
       <text x={44} y={98} className="ggfs-t" fontSize={15} fill="#1fd49a">
-        LES LIONS · PLAYERS
+        TEAM GERMANY · PLAYERS
       </text>
       <text x={412} y={98} className="ggfs-t" fontSize={15} fill="#1fd49a">
         NATIONS
@@ -876,7 +879,7 @@ const STEPS: Step[] = [
     captions: [
       [0, "In drum order, each captain spins the reel."],
       [2000, "The reel only holds the majors nobody has yet."],
-      [4400, "Les Lions get Germany. The last major goes to the last team, no spin needed."],
+      [4400, "Team Valmy gets Germany, and from step 3 on they're Team Germany. The last major needs no spin."],
     ],
     Scene: ReelScene,
   },

@@ -222,8 +222,9 @@ test("an organizer who also plays can run the night but can't fix their own team
   const actor = { id: playerOrg.id, organizer: true, captainOf: null, teamOf: own.id };
   const nextSeq = () => e.log.length + 1;
   // Fixing their own team, the ranking or the order: refused.
+  // (A ban for their own team on its own turn is a normal move, not a fix: only check it off-turn.)
   for (const body of [
-    { kind: "ban.set", team: own.id, tag: "FIN", reason: "x" },
+    ...(s.turn.team === own.id ? [] : [{ kind: "ban.set", team: own.id, tag: "FIN", reason: "x" }]),
     { kind: "config.set", majors: [...e.config.majors].reverse(), reason: "x" },
     { kind: "member.set", team: own.id, slot: "vice", person: "", reason: "x" },
   ]) {
@@ -234,4 +235,28 @@ test("an organizer who also plays can run the night but can't fix their own team
   // Fixing another team, pausing, moving on: allowed.
   assert.equal(decide(s, actor, { kind: "ban.set", team: other.id, tag: "FIN", reason: "x" }, e.seed, nextSeq()).ok, true);
   assert.equal(decide(s, actor, { kind: "pause.set", on: true }, e.seed, nextSeq()).ok, true);
+});
+
+test("teams are named after their major once the reel step is over, by their captain before", () => {
+  const e = makeEvent();
+  const { run, org, captain, config } = e;
+  // A name sent the old way is ignored; the colour still lands.
+  const first = config.teams[0];
+  let s = run(captain(first.id), { kind: "team.set", team: first.id, name: "Iron Wolves", color: COLORS[0] });
+  const captainName = config.people.find((p) => p.id === first.captain_id).name;
+  assert.equal(s.teams[0].name, `Team ${captainName}`);
+  assert.equal(s.teams[0].color, COLORS[0]);
+  assert.ok(run(captain(first.id), { kind: "team.set", team: first.id, name: "Only a name" }, { expectError: true }));
+  config.teams.slice(1).forEach((t, i) => run(captain(t.id), { kind: "team.set", team: t.id, color: COLORS[i + 1] }));
+  config.teams.forEach((t) => run(org, { kind: "team.set", team: t.id, approved: true }));
+  run(org, { kind: "phase.set", phase: "drum" });
+  for (let i = 0; i < 7; i++) run(org, { kind: "drum.draw" });
+  run(org, { kind: "phase.set", phase: "wheel" });
+  for (let i = 0; i < 6; i++) s = run(org, { kind: "wheel.spin" });
+  // Every major is out, but the reel step is still on: no name gives a spin away.
+  assert.ok(s.teams.every((t) => t.major));
+  for (const t of s.teams) assert.equal(t.name, `Team ${config.people.find((p) => p.id === t.captain).name}`);
+  s = run(org, { kind: "phase.set", phase: "vice" });
+  const expected = { SOV: "Team Soviets", USA: "Team U.S.A", GER: "Team Germany", FRA: "Team France", ENG: "Team UK", JAP: "Team Japan", ITA: "Team Italy" };
+  for (const t of s.teams) assert.equal(t.name, expected[t.major]);
 });

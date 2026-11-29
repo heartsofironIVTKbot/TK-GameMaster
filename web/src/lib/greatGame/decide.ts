@@ -7,7 +7,7 @@ import { PHASES, VALID_COLOR, type GGAction, type GGActionKind, type GGPerson, t
  * no. The server runs every random draw here (with the event's secret seed),
  * so a result is decided once, saved, and only then shown to anyone.
  *
- * Captains act on their own team's turn (name and colour, scratch and flip
+ * Captains act on their own team's turn (their colour, scratch and flip
  * cards, ban, pick, assign their players). Organizers can do anything at any
  * time; whatever falls outside the normal turn is marked as a fix in the
  * public log, with their reason.
@@ -179,14 +179,7 @@ function decideTurn(state: GGState, actor: GGActor, body: Record<string, unknown
       const mine = actor.captainOf === team.id && state.phase === "teams" && !team.approved;
       if (!mine && !org) return no("You can only change your own team before it's approved.");
       const payload: Record<string, unknown> = { team: team.id };
-      if (typeof body.name === "string") {
-        const name = body.name.trim().replace(/\s+/g, " ");
-        if (name.length < 2 || name.length > 24) return no("Team names are 2 to 24 characters.");
-        if (state.teams.some((other) => other.id !== team.id && other.name.toLowerCase() === name.toLowerCase())) {
-          return no("Another team already has that name.");
-        }
-        payload.name = name;
-      }
+      // No team names to set: a team is named after its major (engine.teamNameFor).
       if (typeof body.color === "string") {
         const color = body.color.toLowerCase();
         const problem = colorProblem(state, team.id, color);
@@ -197,6 +190,7 @@ function decideTurn(state: GGState, actor: GGActor, body: Record<string, unknown
         if (!org) return no("Only organizers approve teams.");
         payload.approved = body.approved;
       }
+      if (Object.keys(payload).length === 1) return no("Nothing to change.");
       return action(payload, org && !mine && state.phase !== "teams");
     }
     case "drum.draw": {

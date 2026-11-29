@@ -47,7 +47,7 @@ function RowEnd({ state, team }: { state: GGState; team: GGTeam }) {
   const members = teamMembers(team).filter(Boolean).length;
   switch (state.phase) {
     case "teams":
-      return team.approved ? small("✓ Approved", "var(--gg-ok)") : small("Waiting for approval", "var(--gg-pending)");
+      return team.approved ? small("✓ Approved", "var(--gg-ok)") : small("Not approved yet", "var(--gg-pending)");
     case "drum": {
       const at = state.order.indexOf(team.id);
       return at >= 0 ? small(`#${at + 1}`, "var(--gg-cyan)") : small("In the drum");
@@ -118,12 +118,12 @@ function RowEnd({ state, team }: { state: GGState; team: GGTeam }) {
 
 function subline(state: GGState, team: GGTeam): string {
   const captain = person(state, team.captain)?.name ?? "—";
-  if (state.phase === "wheel" || state.phase === "vice") return team.major ? nationName(state, team.major) : `Captain ${captain}`;
-  return `Captain ${captain}`;
+  if (state.phase === "wheel") return team.major ? nationName(state, team.major) : "Major not drawn yet";
+  // Until the majors are out the team is named after its captain already.
+  return team.major ? `Captain ${captain}` : "Major not drawn yet";
 }
 
 function TeamSetupForm({ team, act }: { team: GGTeam; act: Act }) {
-  const [name, setName] = useState(team.name);
   const [color, setColor] = useState(team.color === "#8a7fb0" ? "#3d7bff" : team.color);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -133,14 +133,10 @@ function TeamSetupForm({ team, act }: { team: GGTeam; act: Act }) {
       onSubmit={async (event) => {
         event.preventDefault();
         setBusy(true);
-        setError(await act({ kind: "team.set", team: team.id, name, color }));
+        setError(await act({ kind: "team.set", team: team.id, color }));
         setBusy(false);
       }}
     >
-      <label className="gg-label" htmlFor="gg-team-name">
-        Your team name
-      </label>
-      <input id="gg-team-name" className="gg-input" value={name} maxLength={24} onChange={(event) => setName(event.target.value)} />
       <label className="gg-label" htmlFor="gg-team-color">
         Your team colour
       </label>
@@ -159,7 +155,7 @@ function TeamSetupForm({ team, act }: { team: GGTeam; act: Act }) {
         </p>
       )}
       <p className="text-[11px]" style={{ color: "var(--gg-fg-3)" }}>
-        Two teams can&apos;t have colours that look alike. An organizer approves your team when it&apos;s ready.
+        Two teams can&apos;t have colours that look alike. Your team is named after the major it draws (Team Soviets, Team U.S.A…). An organizer approves your team when it&apos;s ready.
       </p>
     </form>
   );
@@ -421,7 +417,12 @@ export default function GGTeamStack({ state, viewer, act }: { state: GGState; vi
               </span>
             )}
             <span className="min-w-0 flex-1 text-left">
-              <span className="gg-disp block truncate leading-none" style={{ fontWeight: isOpen ? 800 : 700, fontSize: isOpen ? 22 : 18 }}>
+              {/* Before the majors are out a team goes by its captain ("Team Chickenlittle"): long ones get smaller type. */}
+              <span
+                className="gg-disp block truncate leading-none"
+                title={team.name}
+                style={{ fontWeight: isOpen ? 800 : 700, fontSize: isOpen ? Math.max(14, Math.min(22, (22 * 10) / team.name.length)) : Math.max(13, Math.min(18, (18 * 13) / team.name.length)) }}
+              >
                 {team.name}
               </span>
               <span className="block truncate text-[11.5px]" style={{ color: isOpen && onClock ? "var(--gg-cyan)" : "var(--gg-fg-3)", fontWeight: isOpen && onClock ? 600 : 400 }}>

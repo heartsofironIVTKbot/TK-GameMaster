@@ -1,4 +1,4 @@
-import type { GGAction, GGConfig, GGPerson, GGPhase, GGState, GGTeam, GGTurn } from "./model";
+import { MAJOR_TEAM_NAMES, PHASES, type GGAction, type GGConfig, type GGPerson, type GGPhase, type GGState, type GGTeam, type GGTurn } from "./model";
 
 /**
  * Great Game: rebuilds the event from its log (pure, no I/O, runs on the
@@ -71,6 +71,13 @@ export function openMinors(config: GGConfig, teams: GGTeam[]): string[] {
   return config.pool.filter((tag) => !taken.has(tag));
 }
 
+/** "Team Soviets" once the team's major is out, else "Team <captain>". */
+export function teamNameFor(config: GGConfig, major: string | null, captainId: string): string {
+  if (major) return MAJOR_TEAM_NAMES[major] ?? `Team ${config.names[major] ?? major}`;
+  const captain = config.people.find((person) => person.id === captainId);
+  return `Team ${captain?.name ?? "?"}`;
+}
+
 function blankTeam(config: GGConfig, index: number): GGTeam {
   const team = config.teams[index];
   return {
@@ -124,7 +131,6 @@ export function buildState(
     switch (action.kind) {
       case "team.set":
         if (!team) break;
-        if (typeof p.name === "string") team.name = p.name;
         if (typeof p.color === "string") team.color = p.color;
         if (typeof p.approved === "boolean") team.approved = p.approved;
         break;
@@ -265,6 +271,10 @@ export function buildState(
         break;
     }
   }
+
+  // Names: the captain's until the reel step is over, then the major's (model.ts).
+  const majorsOut = PHASES.indexOf(phase) > PHASES.indexOf("wheel");
+  for (const team of teams) team.name = teamNameFor(config, majorsOut ? team.major : null, team.captain);
 
   const turn = currentTurn(config, phase, teams, order, turnStartedAt, paused ? pausedAt : null);
   return {

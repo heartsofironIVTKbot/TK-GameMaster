@@ -47,7 +47,7 @@ function onTimeout(rule: TimeoutRule, what: "ban" | "pick" | "assign"): string {
 export function draftRules(timers: GGState["config"]["timers"], rules: GGState["config"]["on_timeout"], n: number): { title: string; text: string }[] {
   return [
     { title: "Captain order", text: "The lottery drum draws the captains one by one. That order is used for the reel, the scratch tickets and the recruit cards." },
-    { title: "Majors", text: "In drum order, the reel gives each captain a major from the ones still left. The last major goes to the last captain without a spin." },
+    { title: "Majors", text: "In drum order, the reel gives each captain a major from the ones still left. The last major goes to the last captain without a spin. From then on each team is named after its major: Team Soviets, Team U.S.A, Team Germany and so on." },
     { title: "Vice-captains", text: "Each team scratches its own ticket to reveal its vice-captain." },
     { title: "Recruits", text: `Two rounds. On its turn a team picks one face-down card from the deck and the recruit is revealed. The last card goes to the last team on its own. ${n * 2} recruits in all.` },
     {

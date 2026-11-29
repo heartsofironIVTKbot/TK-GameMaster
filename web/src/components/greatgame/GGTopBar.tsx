@@ -75,7 +75,7 @@ export function bannerFor(state: GGState, now: number, scratchTeam: string | nul
       : neutral(PHASE_LABEL[state.phase], state.phase_done ? "STEP COMPLETE" : "WAITING");
   switch (state.phase) {
     case "teams":
-      return neutral("Team setup", `${state.teams.filter((t) => t.approved).length} OF ${state.teams.length} TEAMS APPROVED`);
+      return neutral("Team colours", `${state.teams.filter((t) => t.approved).length} OF ${state.teams.length} TEAMS APPROVED`);
     case "drum":
       if (drawing) return neutral("Lottery drum", `DRAWING · BALL ${state.order.length} OF ${state.teams.length}`);
       return neutral("Lottery drum", state.phase_done ? "CAPTAIN ORDER DRAWN" : `BALL ${state.order.length + 1} OF ${state.teams.length}`);

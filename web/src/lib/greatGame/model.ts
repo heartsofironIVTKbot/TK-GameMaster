@@ -23,6 +23,21 @@ export const PHASE_LABEL: Record<GGPhase, string> = {
   locked: "Teams locked",
 };
 
+/**
+ * Teams are named after the major they draw ("Team Soviets"); there are no
+ * made-up team names. Until the major reel step is over a team goes by its
+ * captain ("Team segl"), so no name gives a spin away while the reel turns.
+ */
+export const MAJOR_TEAM_NAMES: Record<string, string> = {
+  SOV: "Team Soviets",
+  USA: "Team U.S.A",
+  GER: "Team Germany",
+  FRA: "Team France",
+  ENG: "Team UK",
+  JAP: "Team Japan",
+  ITA: "Team Italy",
+};
+
 export type GGRole = "organizer" | "captain" | "vice" | "recruit" | "caster";
 
 export interface GGPerson {
@@ -80,7 +95,7 @@ export interface GGAction {
 }
 
 export type GGActionKind =
-  | "team.set" // {team, name?, color?, approved?}
+  | "team.set" // {team, color?, approved?} (an old name? is ignored)
   | "phase.set" // {phase}
   | "pause.set" // {on}
   | "clock.set" // {add?: seconds, restart?: true} (the turn clock: more time, or start it again)
