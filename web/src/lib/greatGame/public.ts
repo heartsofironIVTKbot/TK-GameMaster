@@ -1,5 +1,6 @@
 import { nameOf } from "./engine";
 import type { GGPhase, GGState } from "./model";
+import { GG_ROSTER_NOTES } from "./rosterNotes";
 
 /**
  * What the public front page (/greatgame) may show about an event. The draft
@@ -7,7 +8,30 @@ import type { GGPhase, GGState } from "./model";
  * streams), so before the teams lock this is only the event's shape: the step
  * it's on, the majors, how many players, the fairness fingerprint. Team names,
  * players and nations come out once the teams are locked (the final lobby).
+ * Who is playing (the roster) is public from the start, as in the announcement,
+ * but not who is on which team.
  */
+
+/** One player on the front page's roster (no team: that stays in the room until the lock). */
+export interface GGPublicPerson {
+  /** Discord id; null for a stand-in not yet named. */
+  id: string | null;
+  name: string;
+  role: "captain" | "vice" | "recruit";
+  /** Content-creator channel. */
+  channel: string | null;
+  /** The roster document's line about them. */
+  note: string | null;
+}
+
+/** A player's Discord look (the bot's member mirror; see avatars.ts). */
+export interface GGPublicProfile {
+  avatar: string | null;
+  banner: string | null;
+  /** Discord accent colour as #rrggbb: the banner's fallback. */
+  accent: string | null;
+  username: string | null;
+}
 
 export interface GGPublicTeam {
   name: string;
@@ -33,6 +57,10 @@ export interface GGPublic {
   /** The draft's clocks (seconds) and what happens when one runs out. */
   timers: GGState["config"]["timers"];
   onTimeout: GGState["config"]["on_timeout"];
+  /** Captains, vice-captains and recruits, in the roster's order. */
+  roster: GGPublicPerson[];
+  /** Discord pictures and banners by id (filled in by the route). */
+  profiles: Record<string, GGPublicProfile>;
   /** Only once the teams are locked. */
   teams: GGPublicTeam[] | null;
 }
@@ -78,6 +106,19 @@ export function publicView(state: GGState): GGPublic {
     fairness: state.fairness,
     timers: config.timers,
     onTimeout: config.on_timeout,
+    roster: config.people
+      .filter((person): person is typeof person & { role: GGPublicPerson["role"] } => ["captain", "vice", "recruit"].includes(person.role))
+      .map((person) => {
+        const known = person.filler ? undefined : GG_ROSTER_NOTES[person.id];
+        return {
+          id: person.filler ? null : person.id,
+          name: person.filler ? "To be announced" : person.name,
+          role: person.role,
+          channel: person.filler ? null : (person.channel ?? known?.channel ?? null),
+          note: known?.note ?? null,
+        };
+      }),
+    profiles: {},
     teams,
   };
 }

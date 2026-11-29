@@ -3,6 +3,7 @@ import { isSystemAdmin } from "@/lib/systemAdmin";
 import type { GGConfig, GGPerson } from "@/lib/greatGame/model";
 import { R56_MAJORS, R56_NAMES, R56_POOL } from "@/lib/greatGame/road56";
 import { DatabaseConfigError } from "@/lib/db";
+import { profilesFor } from "@/lib/greatGame/avatars";
 import { publicView } from "@/lib/greatGame/public";
 import { createEvent, featuredSlug, getState, SLUG_RE } from "@/lib/greatGame/store";
 
@@ -31,7 +32,9 @@ export async function GET() {
   try {
     const slug = await featuredSlug();
     const state = slug ? await getState(slug) : null;
-    return Response.json({ event: state ? publicView(state) : null }, { headers });
+    const event = state ? publicView(state) : null;
+    if (event) event.profiles = await profilesFor(event.roster.map((person) => person.id ?? "")).catch(() => ({}));
+    return Response.json({ event }, { headers });
   } catch (error) {
     if (!(error instanceof DatabaseConfigError)) console.error("[greatgame] front page failed:", error);
     return Response.json({ event: null }, { headers: { "Cache-Control": "no-store" } });

@@ -10,6 +10,7 @@ import { displayName, Flag } from "../ggUi";
 import { AnthemButton, AnthemLyrics, AnthemMini, useAnthem } from "./GGAnthem";
 import GGFrontScene, { type SceneMajor } from "./GGFrontScene";
 import GGFrontSteps from "./GGFrontSteps";
+import GGRoster from "./GGRoster";
 
 /**
  * The Great Game 2026 front page (/greatgame): the poster as a live scene,
@@ -99,6 +100,7 @@ export default function GGFront() {
           </Link>
           <div className="ggf-nav-links">
             <a href="#format">Format</a>
+            <a href="#players">Players</a>
             <a href="#draft">The draft</a>
             <a href="#majors">Majors</a>
             <a href="#fairness">Fairness</a>
@@ -179,6 +181,7 @@ export default function GGFront() {
       <main className="ggf-main">
         <Dates />
         <Format event={event} />
+        {event && event.roster.length > 0 && <Players event={event} />}
         <Steps event={event} />
         <Rules event={event} />
         <Majors event={event} />
@@ -280,6 +283,17 @@ function Format({ event }: { event: GGPublic | null }) {
           </article>
         ))}
       </div>
+    </section>
+  );
+}
+
+function Players({ event }: { event: GGPublic }) {
+  return (
+    <section id="players" className="ggf-section">
+      <SectionHead kicker="The players" title="Who's playing">
+        {event.roster.length} players. Who ends up on which team is decided live in the draft. Click anyone for their Discord profile.
+      </SectionHead>
+      <GGRoster event={event} />
     </section>
   );
 }
