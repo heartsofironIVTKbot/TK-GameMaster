@@ -1,15 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import type { GGPublic, GGPublicPerson, GGPublicProfile } from "@/lib/greatGame/public";
+import type { GGPublic, GGPublicPerson, GGPublicProfile, GGPublicTeam } from "@/lib/greatGame/public";
 import PlayerProfilePopover, { type ProfileBadge } from "../../PlayerProfilePopover";
+import { Flag } from "../ggUi";
 
 /**
  * The front page's roster: the seven captains, the seven content-creator
  * vice-captains and the fourteen recruits, each on a Discord-style card (their
  * banner, or their accent colour, and their picture). A card opens the same
  * Discord profile card as the live maps (names, roles, Open in Discord);
- * creators' channels are one click away. No teams: those are drawn live.
+ * creators' channels are one click away. Once the draft has dealt the teams,
+ * each card says which one its player is on.
  */
 
 const GROUPS: { role: GGPublicPerson["role"]; title: string; text: string; badge: ProfileBadge }[] = [
@@ -34,19 +36,19 @@ const GROUPS: { role: GGPublicPerson["role"]; title: string; text: string; badge
 ];
 
 /** "https://www.youtube.com/@Name" → "@Name"; "https://www.twitch.tv/name" → "name". */
-function channelLabel(channel: string): string {
+export function channelLabel(channel: string): string {
   const handle = channel.match(/@[\w.-]+/);
   if (handle) return handle[0].replace(/\.$/, "");
   return channel.replace(/^https?:\/\/(www\.)?/, "").replace(/^twitch\.tv\//, "").replace(/\/$/, "");
 }
 
-function platformOf(channel: string): "youtube" | "twitch" | "link" {
+export function platformOf(channel: string): "youtube" | "twitch" | "link" {
   if (/youtube\.com|youtu\.be/i.test(channel)) return "youtube";
   if (/twitch\.tv/i.test(channel)) return "twitch";
   return "link";
 }
 
-function PlatformIcon({ platform }: { platform: ReturnType<typeof platformOf> }) {
+export function PlatformIcon({ platform }: { platform: ReturnType<typeof platformOf> }) {
   if (platform === "youtube") {
     return (
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden>
@@ -70,12 +72,12 @@ function PlatformIcon({ platform }: { platform: ReturnType<typeof platformOf> })
   );
 }
 
-function initialsOf(name: string): string {
+export function initialsOf(name: string): string {
   const words = name.split(/\s+/).filter(Boolean);
   return (words.length > 1 ? words.slice(0, 2).map((word) => word[0]) : [name.slice(0, 2)]).join("").toUpperCase();
 }
 
-function PersonCard({ person, profile, badge }: { person: GGPublicPerson; profile: GGPublicProfile | undefined; badge: ProfileBadge }) {
+function PersonCard({ person, profile, badge, team }: { person: GGPublicPerson; profile: GGPublicProfile | undefined; badge: ProfileBadge; team: GGPublicTeam | null }) {
   const [open, setOpen] = useState(false);
   const banner = profile?.banner ?? null;
   const accent = profile?.accent ?? null;
@@ -103,6 +105,12 @@ function PersonCard({ person, profile, badge }: { person: GGPublicPerson; profil
       <div className="ggf-pc-body">
         <h4 title={person.name}>{person.name}</h4>
         {profile?.username && <small className="ggf-pc-handle">@{profile.username}</small>}
+        {team && (
+          <span className="ggf-pc-team" style={{ ["--team" as string]: team.color }}>
+            {team.major && <Flag tag={team.major} w={18} h={12} />}
+            {team.name}
+          </span>
+        )}
         {person.note && <p>{person.note}</p>}
         {!person.id && <p>Named before the draft</p>}
       </div>
@@ -144,7 +152,7 @@ export default function GGRoster({ event }: { event: GGPublic }) {
             </header>
             <ul className="ggf-roster-grid">
               {people.map((person, i) => (
-                <PersonCard key={person.id ?? `tba-${i}`} person={person} profile={person.id ? event.profiles[person.id] : undefined} badge={group.badge} />
+                <PersonCard key={person.id ?? `tba-${i}`} person={person} profile={person.id ? event.profiles[person.id] : undefined} badge={group.badge} team={(person.id && event.teams?.find((team) => team.players.some((player) => player.id === person.id))) || null} />
               ))}
             </ul>
           </section>

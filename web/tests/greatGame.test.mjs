@@ -260,3 +260,56 @@ test("teams are named after their major once the reel step is over, by their cap
   const expected = { SOV: "Team Soviets", USA: "Team U.S.A", GER: "Team Germany", FRA: "Team France", ENG: "Team UK", JAP: "Team Japan", ITA: "Team Italy" };
   for (const t of s.teams) assert.equal(t.name, expected[t.major]);
 });
+
+test("the front page shows line-ups once the recruits are dealt, and never bans, picks or nations before the lock", async () => {
+  const { publicView } = await import("../src/lib/greatGame/public.ts");
+  const e = makeEvent();
+  const { run, org, captain, config, log, seed } = e;
+  playToDraft(e);
+  // Every point of the first four steps: nothing about teams goes out.
+  for (let n = 0; n < log.length; n++) {
+    const s = buildState("demo", config, log.slice(0, n), { commit: commitOf(seed), seed: null }, e.now());
+    assert.equal(publicView(s).teams, null, `leaked after ${n} actions (${s.phase})`);
+  }
+  // Step 5, paused: the line-ups are out, and reading them changes nothing.
+  const paused = run(org, { kind: "pause.set", on: true });
+  const before = JSON.stringify(paused);
+  const view = publicView(paused);
+  assert.equal(JSON.stringify(paused), before, "building the public view changed the state");
+  assert.deepEqual(view.teams.map((t) => t.major), paused.config.majors);
+  for (const shown of view.teams) {
+    const team = paused.teams.find((t) => t.major === shown.major);
+    const real = [team.captain, team.vice, ...team.recruits].map((id) => (id.startsWith("filler:") ? null : id));
+    assert.deepEqual(shown.players.map((p) => p.id), real);
+    assert.equal(shown.name, team.name);
+    assert.equal(shown.color, team.color);
+  }
+  assert.equal(new Set(view.teams.flatMap((t) => t.players.map((p) => p.id ?? "filler"))).size, 28, "someone is missing or on two teams");
+  // A paused clock never acts, even eight days later under the strictest rule.
+  const strict = { ...paused, config: { ...paused.config, on_timeout: { ban: "random", pick: "random", assign: "random" } } };
+  assert.equal(timeoutAction(strict, seed, 999, e.now() + 8 * 86_400_000), null);
+
+  // Part 2: bans, picks and who plays what stay out until the lock.
+  const hidden = (state) => {
+    const shown = publicView(state);
+    for (const t of shown.teams) {
+      assert.deepEqual(t.nations, [t.major]);
+      assert.ok(t.players.every((p) => p.nation === null));
+      assert.ok(!("ban" in t) && !("picks" in t) && !("assign" in t));
+    }
+    assert.deepEqual(Object.keys(shown.names).sort(), [...state.config.majors].sort());
+  };
+  const open = (state) => state.config.pool.find((tag) => !state.teams.some((t) => t.ban === tag || t.picks.includes(tag)));
+  let s = run(org, { kind: "pause.set", on: false });
+  while (!s.phase_done) hidden((s = run(captain(s.turn.team), { kind: "ban.set", team: s.turn.team, tag: open(s) })));
+  s = run(org, { kind: "phase.set", phase: "draft" });
+  while (!s.phase_done) hidden((s = run(captain(s.turn.team), { kind: "pick.set", tag: open(s) })));
+  s = run(org, { kind: "phase.set", phase: "assign" });
+  for (const t of s.teams) {
+    const nations = [t.major, ...t.picks];
+    membersOf(t).forEach((id, i) => run(org, { kind: "assign.set", team: t.id, person: id, tag: nations[i], reason: "x" }));
+  }
+  hidden(e.state());
+  s = run(org, { kind: "phase.set", phase: "locked" });
+  assert.ok(publicView(s).teams.every((t) => t.nations.length === 4 && t.players.every((p) => p.nation)));
+});

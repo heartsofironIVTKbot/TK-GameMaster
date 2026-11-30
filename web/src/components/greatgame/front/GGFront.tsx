@@ -4,13 +4,14 @@ import { ArrowRight, BookOpen, ChevronDown, Film, ShieldCheck } from "lucide-rea
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PHASE_LABEL, PHASES } from "@/lib/greatGame/model";
-import type { GGPublic } from "@/lib/greatGame/public";
+import type { GGPublic, GGPublicTeam } from "@/lib/greatGame/public";
 import { draftRules, GG_MODS } from "../GGInfoPanel";
 import { displayName, Flag } from "../ggUi";
 import { AnthemButton, AnthemLyrics, AnthemMini, useAnthem } from "./GGAnthem";
 import GGFrontScene, { type SceneMajor } from "./GGFrontScene";
 import GGFrontSteps from "./GGFrontSteps";
 import GGRoster from "./GGRoster";
+import GGTeams from "./GGTeams";
 
 /**
  * The Great Game 2026 front page (/greatgame): the poster as a live scene,
@@ -21,7 +22,7 @@ import GGRoster from "./GGRoster";
 
 /** The dates. A null time shows as "time to be announced" and counts down in days. */
 export const GG_DATES: { key: string; label: string; date: string; time: string | null; confirmed: boolean; note: string }[] = [
-  { key: "draft", label: "The draft", date: "2026-11-29", time: null, confirmed: false, note: "Captains, majors, bans and picks, live on stream" },
+  { key: "draft", label: "Draft part 2", date: "2026-12-06", time: null, confirmed: true, note: "Steps 5 to 8, live on stream: bans, the minor draft, assigning players and the lock" },
   { key: "game", label: "Game day", date: "2026-12-27", time: null, confirmed: true, note: "Seven teams, one map, Road to 56" },
 ];
 
@@ -99,6 +100,7 @@ export default function GGFront() {
             <small>Powered by</small> GameMaster
           </Link>
           <div className="ggf-nav-links">
+            {event?.teams && <a href="#teams">Teams</a>}
             <a href="#format">Format</a>
             <a href="#players">Players</a>
             <a href="#draft">The draft</a>
@@ -180,12 +182,12 @@ export default function GGFront() {
 
       <main className="ggf-main">
         <Dates />
+        {event?.teams && <Teams event={event} teams={event.teams} />}
         <Format event={event} />
         {event && event.roster.length > 0 && <Players event={event} />}
         <Steps event={event} />
         <Rules event={event} />
         <Majors event={event} />
-        {event?.teams && <Teams event={event} />}
         <Fairness event={event} />
         <AnthemMini anthem={anthem} showLine={!heroVisible} />
         <footer className="ggf-footer">
@@ -291,7 +293,7 @@ function Players({ event }: { event: GGPublic }) {
   return (
     <section id="players" className="ggf-section">
       <SectionHead kicker="The players" title="Who's playing">
-        {event.roster.length} players. Who ends up on which team is decided live in the draft. Click anyone for their Discord profile.
+        {event.roster.length} players. {event.teams ? "Part 1 of the draft put each of them on a team." : "Who ends up on which team is decided live in the draft."} Click anyone for their Discord profile.
       </SectionHead>
       <GGRoster event={event} />
     </section>
@@ -388,7 +390,7 @@ function Majors({ event }: { event: GGPublic | null }) {
               <span className="ggf-major-rank">#{i + 1}</span>
               <Flag tag={major.tag} w={72} h={47} title={major.name} />
               <h3>{displayName(major.name)}</h3>
-              <span className="ggf-major-owner">{owner ? owner.name : i === 0 ? "Bans first" : i === majors.length - 1 ? "Picks first" : " "}</span>
+              <span className="ggf-major-owner">{owner && event?.phase === "locked" ? owner.name : i === 0 ? "Bans first" : i === majors.length - 1 ? "Picks first" : " "}</span>
             </li>
           );
         })}
@@ -397,36 +399,16 @@ function Majors({ event }: { event: GGPublic | null }) {
   );
 }
 
-function Teams({ event }: { event: GGPublic }) {
+function Teams({ event, teams }: { event: GGPublic; teams: GGPublicTeam[] }) {
+  const locked = event.phase === "locked";
   return (
     <section id="teams" className="ggf-section">
-      <SectionHead kicker="The final lobby" title="The teams" />
-      <div className="ggf-teams">
-        {event.teams!.map((team) => (
-          <article key={team.name} className="ggf-team" style={{ ["--team" as string]: team.color }}>
-            <header>
-              <h3>{team.name}</h3>
-              {team.major && <Flag tag={team.major} w={34} h={22} title={event.names[team.major]} />}
-            </header>
-            <ul>
-              {team.players.map((player) => (
-                <li key={`${player.role}-${player.name}`}>
-                  <span>
-                    <b>{player.name}</b>
-                    <small>{player.role}</small>
-                  </span>
-                  {player.nation && (
-                    <span className="ggf-team-nation">
-                      <Flag tag={player.nation} w={20} h={13} title={event.names[player.nation]} />
-                      {displayName(event.names[player.nation] ?? player.nation)}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </article>
-        ))}
-      </div>
+      <SectionHead kicker={locked ? "The final lobby" : "Drafted in part 1"} title="The teams">
+        {locked
+          ? "Every team, its players and the nation each of them plays."
+          : "Captains, majors, vice-captains and recruits are drawn. Bans, minors and who plays which nation come in part 2. Click anyone for their Discord profile."}
+      </SectionHead>
+      <GGTeams event={event} teams={teams} />
     </section>
   );
 }

@@ -24,7 +24,7 @@ import { createEvent, featuredSlug, getState, SLUG_RE } from "@/lib/greatGame/st
  */
 /**
  * GET /api/greatgame: the public front page's view of the featured event
- * (lib/greatGame/public.ts: no players or teams until the teams lock), or
+ * (lib/greatGame/public.ts: no teams until the recruits are dealt, no minors until the lock), or
  * {event: null} when there's none yet. Open to everyone.
  */
 export async function GET() {
