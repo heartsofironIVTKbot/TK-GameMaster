@@ -1136,9 +1136,35 @@
 .ggf-team {
   padding: 16px;
   border-radius: 16px;
-  border: 1.5px solid color-mix(in srgb, var(--team) 60%, transparent);
+  border: 1.5px solid color-mix(in srgb, var(--team-ink) 60%, transparent);
   background: linear-gradient(180deg, color-mix(in srgb, var(--team) 16%, transparent), transparent 60%), var(--ggf-panel);
   box-shadow: 0 0 22px color-mix(in srgb, var(--team) 20%, transparent);
+}
+/* Teams may pick very dark colours (navy, maroon): text, rings and edges use a
+   lighter shade of the same hue, and the exact colour shows as the swatch. */
+.ggf-team,
+.ggf-pc-team {
+  --team-ink: color-mix(in srgb, var(--team) 60%, #fff);
+}
+@supports (color: oklch(from red l c h)) {
+  .ggf-team,
+  .ggf-pc-team {
+    --team-ink: oklch(from var(--team) max(l, 0.7) c h);
+  }
+}
+.ggf-team h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ggf-team h3::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--team);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
 }
 .ggf-team header {
   display: flex;
@@ -1148,7 +1174,7 @@
 }
 .ggf-team h3 {
   margin: 0;
-  color: var(--team);
+  color: var(--team-ink);
 }
 .ggf-team ul {
   display: grid;
@@ -1196,7 +1222,7 @@
   cursor: default;
 }
 .ggf-tp:not(:disabled):hover b {
-  color: var(--team);
+  color: var(--team-ink);
 }
 .ggf-tp-avatar {
   flex: none;
@@ -1204,7 +1230,7 @@
   height: 38px;
   border-radius: 50%;
   overflow: hidden;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--team) 75%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--team-ink) 75%, transparent);
   background: color-mix(in srgb, var(--team) 30%, #120726);
 }
 .ggf-tp-avatar img {
@@ -1239,7 +1265,7 @@
   background: rgba(0, 0, 0, 0.4);
 }
 .ggf-tp-channel:hover {
-  border-color: var(--team);
+  border-color: var(--team-ink);
 }
 .ggf-pc-team {
   display: inline-flex;
@@ -1248,8 +1274,8 @@
   margin-top: 7px;
   padding: 4px 7px;
   border-radius: 7px;
-  border: 1px solid color-mix(in srgb, var(--team) 60%, transparent);
-  background: color-mix(in srgb, var(--team) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--team-ink) 65%, transparent);
+  background: color-mix(in srgb, var(--team) 26%, transparent);
   font: 800 13px/1 var(--ggf-display);
   text-transform: uppercase;
   color: #fff;
