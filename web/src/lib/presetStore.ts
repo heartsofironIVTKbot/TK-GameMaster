@@ -16,7 +16,7 @@ import {
   type PresetInput,
   type PresetUpdateCheck,
 } from "@/lib/presetTypes";
-import { parsePresetData, withoutRetiredMods } from "@/lib/presetValidation";
+import { parsePresetData, withReplacedMods, withoutRetiredMods } from "@/lib/presetValidation";
 import type { HostProfile } from "@/lib/scheduleTypes";
 import { DEMO_HOST, SchedulerSetupError, isSchedulerDemo } from "@/lib/scheduleStore";
 
@@ -335,6 +335,8 @@ const COLUMNS = `preset_id, guild_id, guild_name, mode, name, description,
   created_at, updated_at, official, copied_version, copied_hash`;
 
 function fromRow(row: PresetRow): StoredPreset {
+  // Retired mods drop out of saved presets (games already scheduled keep theirs).
+  const data = withoutRetiredMods(parsePresetData(row.data));
   return {
     preset_id: row.preset_id,
     guild_id: String(row.guild_id),
@@ -347,8 +349,7 @@ function fromRow(row: PresetRow): StoredPreset {
     shared: Boolean(row.shared),
     copied_from: row.copied_from,
     uses: num(row.uses),
-    // Retired mods drop out of saved presets (games already scheduled keep theirs).
-    data: withoutRetiredMods(parsePresetData(row.data)),
+    data: String(row.guild_id) === HOME_GUILD_ID ? withReplacedMods(data) : data,
     created_at: num(row.created_at),
     updated_at: num(row.updated_at),
     official: Boolean(row.official),

@@ -29,13 +29,13 @@ seed = gm._HOME_MODE_SEED
 check("the bot has its own Roleplay lists", bool(seed.get("Roleplay", {}).get("rule_links")), seed.get("Roleplay"))
 names = lambda links: [e["name"] for e in links]
 check("they include TommyKay's submod and the ruleset",
-      "TommyKay R56RP Submod" in names(seed["Roleplay"]["mod_links"]) and names(seed["Roleplay"]["rule_links"]) == ["Road to 56 Ruleset"],
+      "New TK RT56 RP Submod" in names(seed["Roleplay"]["mod_links"]) and names(seed["Roleplay"]["rule_links"]) == ["Road to 56 Ruleset"],
       seed["Roleplay"])
 
 # A new server's blank settings (what the join wrote for TommyKay).
 blank = gm._default_guild_settings("TommyKay")
 check("a new server's Roleplay has no TommyKay submod and no rules",
-      "TommyKay R56RP Submod" not in names(blank["modes"]["Roleplay"]["mod_links"]) and blank["modes"]["Roleplay"]["rule_links"] == [],
+      "New TK RT56 RP Submod" not in names(blank["modes"]["Roleplay"]["mod_links"]) and blank["modes"]["Roleplay"]["rule_links"] == [],
       blank["modes"]["Roleplay"])
 left = gm._home_modes_left_blank(blank)
 check("every built-in mode on blank lists is found", "Roleplay" in left and "Historical (Vanilla)" in left and "TFR" in left, left)

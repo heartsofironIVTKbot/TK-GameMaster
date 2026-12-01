@@ -34,7 +34,7 @@ def check(name, ok, detail=""):
 
 RETIRED = {"name": "The Road to 56 RP Submod", "link": "https://steamcommunity.com/sharedfiles/filedetails/?id=2790635823"}
 R56 = {"name": "Road to 56 Mod", "link": "https://steamcommunity.com/sharedfiles/filedetails/?id=820260968"}
-TK = {"name": "TommyKay R56RP Submod", "link": "https://steamcommunity.com/sharedfiles/filedetails/?id=3342783457"}
+TK = {"name": "New TK RT56 RP Submod", "link": "https://steamcommunity.com/sharedfiles/filedetails/?id=3846729201"}
 names = lambda links: [e["name"] for e in links or []]
 
 # --- 1a. The bot's own lists --------------------------------------------------
@@ -44,7 +44,7 @@ check("the bot's own Roleplay list no longer has it", RETIRED["name"] not in nam
 check("a new server's Roleplay list no longer has it",
       RETIRED["name"] not in names(gm._default_guild_settings("X")["modes"]["Roleplay"]["mod_links"]))
 check("the home server's first settings keep the other mods",
-      names(gm._fresh_home_settings("TK")["modes"]["Roleplay"]["mod_links"]) == ["Road to 56 Mod", "TommyKay R56RP Submod"],
+      names(gm._fresh_home_settings("TK")["modes"]["Roleplay"]["mod_links"]) == ["Road to 56 Mod", "New TK RT56 RP Submod"],
       gm._fresh_home_settings("TK")["modes"]["Roleplay"]["mod_links"])
 
 # --- 1b. The startup step -----------------------------------------------------
@@ -84,14 +84,14 @@ asyncio.run(gm._retire_mods())
 by_id = {s["slot_id"]: s for s in (writes[0][1] if writes else [])}
 check("the schedule was saved once", len(writes) == 1 and writes[0][0] == gm.SCHEDULE_FILE, writes)
 check("a scheduled game on the standard list keeps the submod",
-      names(by_id.get("a", {}).get("mods")) == ["Road to 56 Mod", "The Road to 56 RP Submod", "TommyKay R56RP Submod"], by_id.get("a"))
+      names(by_id.get("a", {}).get("mods")) == ["Road to 56 Mod", "The Road to 56 RP Submod", "New TK RT56 RP Submod"], by_id.get("a"))
 check("a scheduled game with its own list is untouched", by_id.get("b", {}).get("mods") == OWN, by_id.get("b"))
 check("an announced game is untouched (it has its own copy)", "mods" not in by_id.get("c", {}), by_id.get("c"))
 check("another mode's game is untouched", "mods" not in by_id.get("d", {}), by_id.get("d"))
 check("the saved standard list loses the submod",
-      len(saves) == 1 and names(saves[0][1]["modes"]["Roleplay"]["mod_links"]) == ["Road to 56 Mod", "TommyKay R56RP Submod"],
+      len(saves) == 1 and names(saves[0][1]["modes"]["Roleplay"]["mod_links"]) == ["Road to 56 Mod", "New TK RT56 RP Submod"],
       saves)
-check("the runtime has the new list", names(rt.settings["modes"]["Roleplay"]["mod_links"]) == ["Road to 56 Mod", "TommyKay R56RP Submod"])
+check("the runtime has the new list", names(rt.settings["modes"]["Roleplay"]["mod_links"]) == ["Road to 56 Mod", "New TK RT56 RP Submod"])
 
 writes.clear()
 saves.clear()

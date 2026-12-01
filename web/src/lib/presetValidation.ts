@@ -175,6 +175,30 @@ export function withoutRetiredMods(data: PresetData): PresetData {
   return { ...data, mods: mods.length ? mods : null };
 }
 
+/** The home server's mods that moved to a new Workshop page (as bot.py.py REPLACED_MODS). */
+export const REPLACED_MODS: Record<string, { name: string; link: string }> = {
+  "3342783457": { name: "New TK RT56 RP Submod", link: "https://steamcommunity.com/sharedfiles/filedetails/?id=3846729201" },
+};
+
+const workshopId = (entry: { link: string }) => /[?&]id=(\d+)/.exec(entry.link)?.[1] ?? "";
+
+/** A saved home-server preset with replaced mods swapped in place, each new one listed once. */
+export function withReplacedMods(data: PresetData): PresetData {
+  if (!data.mods?.some((entry) => workshopId(entry) in REPLACED_MODS)) return data;
+  const newIds = new Set(Object.values(REPLACED_MODS).map(workshopId));
+  const placed = new Set<string>();
+  const mods = data.mods
+    .map((entry) => REPLACED_MODS[workshopId(entry)] ?? entry)
+    .filter((entry) => {
+      const id = workshopId(entry);
+      if (!newIds.has(id)) return true;
+      if (placed.has(id)) return false;
+      placed.add(id);
+      return true;
+    });
+  return { ...data, mods: mods.map((entry) => ({ ...entry })) };
+}
+
 export function parsePresetData(raw: unknown): PresetData {
   let value: unknown = raw;
   if (typeof raw === "string") {
