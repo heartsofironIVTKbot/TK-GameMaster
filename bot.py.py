@@ -2527,7 +2527,7 @@ MODE_CONFIG = {
         "banned_role_id": ROLE_IDS["HOI4_RP_BANNED"],
         "mod_links": [
             "[Road to 56 Mod](https://steamcommunity.com/sharedfiles/filedetails/?id=820260968)",
-            "[TommyKay R56RP Submod](https://steamcommunity.com/sharedfiles/filedetails/?id=3342783457)"
+            "[New TK RT56 RP Submod](https://steamcommunity.com/sharedfiles/filedetails/?id=3846729201)"
         ],
         "rule_links": [
             "[Road to 56 Ruleset](https://docs.google.com/document/d/1lstrrv8anR71-eaFWZP39Fg3dYK-c9MYLMvlZIBy2eM/edit?usp=sharing)"
@@ -35031,12 +35031,28 @@ def _public_log_channel_for_base(base_mode) -> int:
     return 0
 
 
+# TommyKay's own submods, by Steam Workshop id: never in another server's defaults.
+TK_MOD_IDS = {
+    "3846729201",  # New TK RT56 RP Submod
+    "3342783457",  # TommyKay R56RP Submod (replaced 2026-12-01)
+}
+
+
+def _workshop_id(entry) -> str:
+    match = re.search(r"[?&]id=(\d+)", str((entry or {}).get("link") or ""))
+    return match.group(1) if match else ""
+
+
+def _is_tk_mod(entry) -> bool:
+    return _workshop_id(entry) in TK_MOD_IDS or "tommykay" in str((entry or {}).get("name") or "").lower()
+
+
 def _default_mode_mod_links(key: str) -> list[dict]:
     """A mode's public mods (TommyKay's own submods / rule docs aren't defaults)."""
     if key in _DEFAULT_MODE_MOD_LINKS:
         return [dict(entry) for entry in _DEFAULT_MODE_MOD_LINKS[key]]
     source = (_RUNTIMES[GUILD_ID].dicts["MODE_CONFIG"] if _RUNTIME_INSTALLED else MODE_CONFIG).get(key) or {}
-    return [entry for entry in _parse_md_links(source.get("mod_links")) if "tommykay" not in entry["name"].lower()]
+    return [entry for entry in _parse_md_links(source.get("mod_links")) if not _is_tk_mod(entry)]
 
 
 def _default_guild_settings(name: str = "") -> dict:
@@ -35269,7 +35285,7 @@ def _install_guild_runtime() -> None:
             cfg.setdefault("branch", branch)
             cfg.setdefault("enabled", True)
         _DEFAULT_MODE_MOD_LINKS[key] = [
-            entry for entry in _parse_md_links((cfg or {}).get("mod_links")) if "tommykay" not in entry["name"].lower()
+            entry for entry in _parse_md_links((cfg or {}).get("mod_links")) if not _is_tk_mod(entry)
         ]
         if cfg is not None:
             _HOME_MODE_SEED[key] = {
@@ -35932,6 +35948,58 @@ async def _retire_mods() -> None:
             print(f"⚠️ Retiring mods for {gid} failed: {e}")
 
 
+# The home server's mods that moved to a new Workshop page: old id -> new entry (Niko, 2026-12-01).
+REPLACED_MODS = {
+    "3342783457": {
+        "name": "New TK RT56 RP Submod",
+        "link": "https://steamcommunity.com/sharedfiles/filedetails/?id=3846729201",
+    },
+}
+
+
+def _with_replaced_mods(entries) -> list[dict]:
+    """A mod list with replaced mods swapped in place, each new one listed once."""
+    entries = list(entries or [])
+    new_ids = {_workshop_id(new) for new in REPLACED_MODS.values()}
+    if not any(_workshop_id(entry) in REPLACED_MODS for entry in entries):
+        return entries
+    out, placed = [], set()
+    for entry in entries:
+        entry = dict(REPLACED_MODS.get(_workshop_id(entry)) or entry)
+        mod_id = _workshop_id(entry)
+        if mod_id in new_ids:
+            if mod_id in placed:
+                continue
+            placed.add(mod_id)
+        out.append(entry)
+    return out
+
+
+async def _replace_home_mods() -> None:
+    """Startup: swap replaced mods in the home server's standard mod lists.
+    Scheduled games on their mode's standard list follow it; announced games
+    and games with their own list keep what they have. Does nothing once no
+    saved list has an old mod left."""
+    rt = _RUNTIMES.get(GUILD_ID)
+    settings = rt.settings if rt is not None else None
+    if not settings:
+        return
+    try:
+        merged = json.loads(json.dumps(settings))
+        hit = []
+        for key, mode in (merged.get("modes") or {}).items():
+            if not isinstance(mode, dict) or not any(_workshop_id(e) in REPLACED_MODS for e in mode.get("mod_links") or []):
+                continue
+            mode["mod_links"] = _with_replaced_mods(mode["mod_links"])
+            hit.append(key)
+        if hit and await _save_bot_settings(GUILD_ID, merged, summary="Standard mods: TommyKay's submod is now New TK RT56 RP Submod"):
+            rt.settings = merged
+            _apply_settings(rt, merged)
+            print(f"⚙️ Replaced mods swapped in {', '.join(hit)}.")
+    except Exception as e:
+        print(f"⚠️ Swapping replaced mods failed: {e}")
+
+
 def _home_modes_left_blank(settings) -> list[str]:
     """Home game modes whose links are still a new server's defaults (public
     mods, no rulesets) while the bot has its own lists for them: the bot
@@ -36009,6 +36077,7 @@ async def _bootstrap_server_settings() -> None:
     # Retired mods out of the standard lists (before the website's lists are published below).
     if settings_read:
         await _retire_mods()
+        await _replace_home_mods()
 
     if home is not None:
         try:
