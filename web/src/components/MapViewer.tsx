@@ -746,6 +746,8 @@ function parseLobby(raw: unknown): LobbyReply | null {
       co_hosts?: string[];
       casino_rooms?: string[];
       casino_nation_roll?: boolean;
+      casino_secrets?: boolean;
+      sealed_players?: LobbyReservation[];
     } | null;
   };
   if (result.unchanged && result.version) return { unchanged: true, version: result.version };
@@ -771,6 +773,8 @@ function parseLobby(raw: unknown): LobbyReply | null {
           co_hosts: Array.isArray(game.co_hosts) ? game.co_hosts.map(String) : [],
           casino_rooms: Array.isArray(game.casino_rooms) ? game.casino_rooms.map(String) : [],
           casino_nation_roll: game.casino_nation_roll !== false,
+          casino_secrets: Boolean(game.casino_secrets),
+          sealed_players: Array.isArray(game.sealed_players) ? game.sealed_players : null,
         }
       : null,
   };
@@ -1251,6 +1255,9 @@ export default function MapViewer({
     () => (lobbyState?.threadId === selectedThread ? lobbyState.lock : null),
     [lobbyState, selectedThread],
   );
+  // House of Secrets: the server sent the sealed view (no nations, only who holds one).
+  const sealedPlayers = lobbyLock?.casino_secrets ? (lobbyLock.sealed_players ?? null) : null;
+  const sealedMine = Boolean(authUser && sealedPlayers?.some((entry) => String(entry.user_id) === authUser.discord_id));
   const mySlot = useMemo(
     () =>
       authUser
@@ -1865,11 +1872,50 @@ export default function MapViewer({
             onLock={(lock, vipExempt) => nationLockTool(selected, lock, vipExempt)}
           />
         )}
-        {selected && selectionKind && lobbyLock?.casino && !lobbyLock?.draft && !gameRunning && !nationLockTool && (
+        {/* House of Secrets: nobody but the host and co-hosts sees who holds which nation until the start. */}
+        {sealedPlayers && !gameRunning && !nationLockTool && (
+          <div data-tour="map.casino" className="absolute inset-x-4 bottom-5 z-[1010] flex flex-col items-center gap-2 sm:inset-x-auto sm:bottom-7 sm:left-1/2 sm:-translate-x-1/2">
+            <div className="gm-plate flex w-full flex-col items-center gap-1 bg-ink-950 px-4 py-3 text-center sm:w-[380px]">
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-rose-200">🗝️ House of Secrets</p>
+              <p className="text-xs text-ink-200">
+                Every nation is sealed until the host starts the game.{" "}
+                {sealedPlayers.length === 1 ? "1 player has" : `${sealedPlayers.length} players have`} drawn one.
+              </p>
+            </div>
+            {sealedMine ? (
+              <>
+                <a href={`/casino/${encodeURIComponent(selectedThread ?? "")}`} className="gm-btn gm-btn-secondary h-12 w-full bg-ink-950 px-6 sm:w-auto">
+                  Open my sealed receipt
+                </a>
+                {selectedThread && (
+                  <button
+                    type="button"
+                    onClick={() => setEmergency({ threadId: selectedThread, nation: "your sealed nation" })}
+                    className="rounded-lg border border-rose-400/50 bg-ink-950/85 px-3 py-1.5 text-xs font-bold text-rose-200 shadow-xl hover:border-rose-300 hover:text-white"
+                  >
+                    🚨 Can&apos;t play? Emergency Unreserve
+                  </button>
+                )}
+              </>
+            ) : (
+              <ReserveGlow>
+                <a href={`/casino/${encodeURIComponent(selectedThread ?? "")}`} className={RESERVE_BUTTON}>
+                  Draw a sealed nation at the Casino
+                </a>
+              </ReserveGlow>
+            )}
+          </div>
+        )}
+        {selected && selectionKind && lobbyLock?.casino && !sealedPlayers && !lobbyLock?.draft && !gameRunning && !nationLockTool && (
           <div data-tour="map.casino" className="absolute inset-x-4 bottom-5 z-[1010] flex flex-col items-center gap-2 sm:inset-x-auto sm:bottom-7 sm:left-1/2 sm:-translate-x-1/2">
             <p className="gm-plate bg-ink-950 px-4 py-2 text-center text-xs font-semibold text-ink-200">
               Casino game: players roll their nation at the Casino.
             </p>
+            {lobbyLock?.casino_secrets && (
+              <p className="gm-plate max-w-[380px] bg-amber-950 px-4 py-2 text-center text-xs font-semibold text-amber-100">
+                🗝️ House of Secrets: only you and your co-hosts see these nations until you start the game.
+              </p>
+            )}
             {selectionKind === "self" ? (
               <>
                 <a href={`/casino/${encodeURIComponent(selectedThread ?? "")}`} className="gm-btn gm-btn-secondary h-12 w-full bg-ink-950 px-6 sm:w-auto">

@@ -1,4 +1,4 @@
-import { isCasinoGame } from "@/lib/casinoSettings";
+import { isCasinoGame, isSecretCasinoGame } from "@/lib/casinoSettings";
 import crypto from "node:crypto";
 import type { RowDataPacket } from "mysql2";
 import { HOME_GUILD_ID, isHomeGuild } from "@/lib/currentGuild";
@@ -58,6 +58,13 @@ export interface LobbyGame {
   casino_rooms: string[];
   /** Casino games: the nation wheel is on (a host can "give a roll" without a nation). */
   casino_nation_roll: boolean;
+  /** House of Secrets (docs/house-of-secrets.md): the nations are sealed until the host starts the game. */
+  casino_secrets: boolean;
+  /**
+   * Only in the sealed view (`lobbyFor`): the players holding a sealed nation,
+   * with no nation. Absent = the viewer sees the real reservations.
+   */
+  sealed_players?: LobbyReservation[];
 }
 
 export interface LobbySnapshot {
@@ -89,6 +96,7 @@ interface VersionRow extends RowDataPacket {
   require_ironlegion: string | null;
   co_hosts: string | null;
   add_on: string | null;
+  secrets: string | null;
 }
 
 function fingerprint(parts: unknown[]): string {
@@ -111,7 +119,9 @@ export function lobbyVersion(threadId: string): Promise<string> {
               CAST(JSON_EXTRACT(game_data, '$.draft') AS CHAR) AS draft,
               CAST(JSON_EXTRACT(game_data, '$.require_ironlegion') AS CHAR) AS require_ironlegion,
               CAST(JSON_EXTRACT(game_data, '$.co_hosts') AS CHAR) AS co_hosts,
-              CAST(JSON_EXTRACT(game_data, '$.add_on') AS CHAR) AS add_on
+              CAST(JSON_EXTRACT(game_data, '$.add_on') AS CHAR) AS add_on,
+              CONCAT_WS('/', CAST(JSON_EXTRACT(game_data, '$.host_settings.secrets') AS CHAR),
+                             CAST(JSON_EXTRACT(game_data, '$.casino_settings.secrets') AS CHAR)) AS secrets
        FROM games WHERE thread_id = ?`,
       [threadId],
     );
@@ -119,7 +129,7 @@ export function lobbyVersion(threadId: string): Promise<string> {
     const bucket = Math.floor(Date.now() / REFRESH_BUCKET_MS);
     return fingerprint(
       row
-        ? [row.reservations_rev, row.status, row.game_started, row.mode, row.host_id, row.thread_name, row.lockdown, row.locked_regions, row.vip_open_regions, row.draft, row.require_ironlegion, row.co_hosts, row.add_on, bucket]
+        ? [row.reservations_rev, row.status, row.game_started, row.mode, row.host_id, row.thread_name, row.lockdown, row.locked_regions, row.vip_open_regions, row.draft, row.require_ironlegion, row.co_hosts, row.add_on, row.secrets, bucket]
         : ["missing", bucket],
     );
   });
@@ -300,10 +310,51 @@ async function buildSnapshot(threadId: string): Promise<LobbySnapshot> {
           casino: isCasinoGame(gameData),
           co_hosts: Array.isArray(gameData.co_hosts) ? gameData.co_hosts.map(String) : [],
           ...casinoRoomsOf(gameData),
+          casino_secrets:
+            isSecretCasinoGame(gameData) && !gameRow.game_started && !["ended", "cancelled"].includes(String(gameRow.status ?? "")),
         }
       : null,
     reservations,
   };
+}
+
+const sealedViews = new WeakMap<LobbySnapshot, LobbySnapshot>();
+
+/** The host and co-hosts of a sealed game see its real reservations; nobody else does. */
+export function seesSealedNations(snapshot: LobbySnapshot, viewerId: string | null | undefined): boolean {
+  const game = snapshot.game;
+  if (!game?.casino_secrets) return true;
+  if (!viewerId) return false;
+  return game.host_id === viewerId || game.co_hosts.includes(viewerId);
+}
+
+/**
+ * House of Secrets (docs/house-of-secrets.md): the lobby as one viewer may
+ * see it. Until the host starts the game, everyone but the host and
+ * co-hosts gets no nation reservations at all, not even which nations are
+ * taken (that would narrow down a player's own), only who holds a sealed
+ * nation (`sealed_players`). Built once per snapshot and shared.
+ */
+export function lobbyFor(snapshot: LobbySnapshot, viewerId: string | null | undefined): LobbySnapshot {
+  if (seesSealedNations(snapshot, viewerId) || !snapshot.game) return snapshot;
+  const cached = sealedViews.get(snapshot);
+  if (cached) return cached;
+  const seen = new Set<string>();
+  const sealed: LobbyReservation[] = [];
+  const kept: LobbyReservation[] = [];
+  for (const row of snapshot.reservations) {
+    if (String(row.slot_key).startsWith("_FILL_")) {
+      kept.push(row);
+      continue;
+    }
+    const id = String(row.user_id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    sealed.push({ ...row, slot_key: "", rerolls_used: 0 });
+  }
+  const view: LobbySnapshot = { game: { ...snapshot.game, sealed_players: sealed }, reservations: kept };
+  sealedViews.set(snapshot, view);
+  return view;
 }
 
 /** A draft game's public state: teams, turn, the pool (names, no notes). */

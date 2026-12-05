@@ -7,6 +7,7 @@ import { draftViewerIdentity } from "@/lib/draftStore";
 import { botNationName } from "@/lib/botNation";
 import { moderationOptions } from "@/lib/playerIndex";
 import { coopStateFor, parseCoopRequests } from "@/lib/coopRequests";
+import { isSecretCasinoGame } from "@/lib/casinoSettings";
 import {
   SchedulerSetupError,
   countPendingRequests,
@@ -44,6 +45,8 @@ interface GameRow extends RowDataPacket {
   status: string | null;
   game_started: number | boolean;
   coop: string | null;
+  /** The Casino switches (add_on, randomizer_only, host_settings, casino_settings), for House of Secrets. */
+  casino: string | null;
 }
 
 function jsonError(message: string, status: number) {
@@ -59,11 +62,23 @@ function failure(error: unknown, label: string) {
 async function loadGame(gameId: string): Promise<GameRow | null> {
   const [rows] = await getPool().query<GameRow[]>(
     `SELECT thread_id, CAST(guild_id AS CHAR) AS guild_id, mode, status, game_started,
-            CAST(JSON_EXTRACT(game_data, '$.coop_requests') AS CHAR) AS coop
+            CAST(JSON_EXTRACT(game_data, '$.coop_requests') AS CHAR) AS coop,
+            CAST(JSON_OBJECT('add_on', JSON_EXTRACT(game_data, '$.add_on'),
+                             'randomizer_only', JSON_EXTRACT(game_data, '$.randomizer_only'),
+                             'host_settings', JSON_EXTRACT(game_data, '$.host_settings'),
+                             'casino_settings', JSON_EXTRACT(game_data, '$.casino_settings')) AS CHAR) AS casino
        FROM games WHERE thread_id = ? LIMIT 1`,
     [gameId],
   );
   return rows[0] ?? null;
+}
+
+function sealedGame(game: GameRow): boolean {
+  try {
+    return isSecretCasinoGame(game.casino ? JSON.parse(game.casino) : null);
+  } catch {
+    return false;
+  }
 }
 
 export async function GET(request: NextRequest) {
@@ -127,6 +142,10 @@ async function queue(request: NextRequest, method: "POST" | "DELETE" | "PATCH" |
     const status = String(game.status ?? "").toLowerCase();
     if (status === "ended" || status === "cancelled") return jsonError("This game has already ended.", 409);
     if (Boolean(Number(game.game_started))) return jsonError("The game has already started, so co-op requests are closed.", 409);
+    // House of Secrets: asking for (or accepting) a co-op would tell who holds which nation.
+    if ((method === "POST" || method === "PATCH") && sealedGame(game)) {
+      return jsonError("This is a House of Secrets game: nations are sealed until the start, so there's no co-op.", 409);
+    }
     if ((await countPendingRequests(me.user_id)) >= MAX_PENDING) {
       return jsonError("You already have several requests waiting for the bot — give it a moment.", 429);
     }

@@ -1,4 +1,4 @@
-import { isCasinoGame } from "@/lib/casinoSettings";
+import { isCasinoGame, isSecretCasinoGame } from "@/lib/casinoSettings";
 import { CASINO_DOWN_MESSAGE, CASINO_URL, casinoUp } from "@/lib/casinoStatus";
 import crypto from "node:crypto";
 import type { RowDataPacket } from "mysql2";
@@ -76,6 +76,9 @@ const flag = (value: unknown) => value === true || value === 1 || value === "1";
 
 export const mapUrlOf = (gameKey: string) => `/map?game=${encodeURIComponent(gameKey)}`;
 
+/** House of Secrets (docs/house-of-secrets.md): what a player sees instead of their nation before the start. */
+const SEALED_LABEL = "🔒 Sealed until the host starts the game";
+
 const casinoLink = (token: string, gameKey: string) => `${CASINO_URL}/?token=${token}&gameId=${encodeURIComponent(gameKey)}`;
 
 /** Every playable nation of the game's mode is held (the Casino has nothing left to roll). */
@@ -113,6 +116,8 @@ export async function casinoEntry(
   const data = json(game.game_data);
   if (!isCasinoGame(data)) return { status: "not_casino", map_url: map };
   const guildId = game.guild_id ? String(game.guild_id) : HOME_GUILD_ID;
+  // House of Secrets: until the start, nobody is told their nation here either.
+  const sealed = isSecretCasinoGame(data) && !(flag(game.game_started) || game.status === "ended" || game.status === "cancelled");
   // The Casino servers (TommyKay and its test server), whichever is home.
   if (!hasCasino(guildId)) {
     return { status: "denied", title: "Not a Casino server", message: "The Casino is only for TommyKay's server.", map_url: map };
@@ -122,7 +127,7 @@ export async function casinoEntry(
   const [held] = await db.query<Row[]>("SELECT slot_key FROM game_reservations WHERE thread_id = ? AND user_id = ? LIMIT 1", [gameKey, userId]);
   const nation = held[0]?.slot_key ? String(held[0].slot_key) : null;
   // A co-op never rolls: the run is the main's, and they get the main's receipt.
-  if (nation && nation.includes("_coop")) return coopEntry(db, gameKey, guildId, nation.split("_coop", 1)[0], map);
+  if (nation && nation.includes("_coop")) return coopEntry(db, gameKey, guildId, nation.split("_coop", 1)[0], map, sealed);
   // A filler has nothing to roll: the host can swap them in for a no-show.
   if (nation && nation.startsWith("_FILL_")) {
     return {
@@ -199,7 +204,7 @@ export async function casinoEntry(
   let kind: "new" | "resume" | "receipt" = "new";
   if (nation) kind = (await runOf(db, gameKey, userId)).finished ? "receipt" : "resume";
   const token = await writeToken(db, gameKey, userId, username, player, kind);
-  return { status: "ok", kind, nation, url: casinoLink(token, gameKey) };
+  return { status: "ok", kind, nation: sealed && nation ? SEALED_LABEL : nation, url: casinoLink(token, gameKey) };
 }
 
 /**
@@ -207,14 +212,15 @@ export async function casinoEntry(
  * main has finished rolling (the same read-only link the main gets), never a
  * run of their own.
  */
-async function coopEntry(db: Pool, gameKey: string, guildId: string, nation: string, map: string): Promise<CasinoEntry> {
+async function coopEntry(db: Pool, gameKey: string, guildId: string, realNation: string, map: string, sealed = false): Promise<CasinoEntry> {
+  const nation = sealed ? "sealed nation's" : realNation;
   const [owners] = await db.query<Row[]>(
     "SELECT CAST(user_id AS CHAR) AS user_id FROM game_reservations WHERE thread_id = ? AND slot_key = ? LIMIT 1",
-    [gameKey, nation],
+    [gameKey, realNation],
   );
   const mainId = owners[0]?.user_id ? String(owners[0].user_id) : null;
   if (!mainId) {
-    return { status: "denied", title: "No main player", message: `Nobody holds ${nation} right now, so there's no receipt to show.`, map_url: map };
+    return { status: "denied", title: "No main player", message: `Nobody holds ${sealed ? "that nation" : nation} right now, so there's no receipt to show.`, map_url: map };
   }
   const main = await playerFlags(db, guildId, mainId);
   const mainName = main.username ?? "Your main";
@@ -294,10 +300,12 @@ async function writeToken(
   username: string | null,
   player: PlayerFlags,
   kind: "new" | "resume" | "receipt",
+  options: { hostView?: boolean } = {},
 ): Promise<string> {
   const { isVip, isTrusted, isVerified, isAuthenticated, banned, tier } = player;
   const token = crypto.randomBytes(16).toString("hex");
   const now = Math.floor(Date.now() / 1000);
+  if (options.hostView) await ensureHostViewColumn(db);
   await db.query(
     `INSERT INTO web_access_tokens
        (token, user_id, username, is_vip, is_trusted, is_verified, is_authenticated, is_banned,
@@ -323,7 +331,25 @@ async function writeToken(
       gameKey,
     ],
   );
+  // House of Secrets: the host's peek at a sealed receipt (the Casino shows the real values, marked "Host view").
+  if (options.hostView) await db.query("UPDATE web_access_tokens SET host_view = 1 WHERE token = ?", [token]);
   return token;
+}
+
+let hostViewColumn: Promise<void> | null = null;
+
+/** web_access_tokens.host_view (House of Secrets), added on first use. */
+function ensureHostViewColumn(db: Pool): Promise<void> {
+  hostViewColumn ??= (async () => {
+    const [columns] = await db.query<Row[]>("SHOW COLUMNS FROM web_access_tokens LIKE 'host_view'");
+    if (columns.length === 0) {
+      await db.query("ALTER TABLE web_access_tokens ADD COLUMN host_view TINYINT(1) NOT NULL DEFAULT 0");
+    }
+  })().catch((error: unknown) => {
+    hostViewColumn = null;
+    throw error;
+  });
+  return hostViewColumn;
 }
 
 /** One nation's player in a Casino game, and how far they've rolled. */
@@ -488,6 +514,7 @@ export async function casinoReceipt(
     return { status: "ok", finished: false, nation, url: staticReceiptUrl(gameKey, playerId, nation, String(game.mode ?? ""), run.results) };
   }
   const player = await playerFlags(db, guildId, playerId);
-  const token = await writeToken(db, gameKey, playerId, player.username, player, "receipt");
+  // House of Secrets: the link shows the host the sealed values; the player's own link doesn't.
+  const token = await writeToken(db, gameKey, playerId, player.username, player, "receipt", { hostView: isSecretCasinoGame(data) });
   return { status: "ok", finished: true, nation, url: casinoLink(token, gameKey) };
 }

@@ -78,6 +78,10 @@ this player unreserved (and why).
 Casino's style, ported from the bot's old `/draw` (cards, effects, casual /
 competitive redraws).
 
+**House of Secrets** (2026-12-05) is a mode for Casino games: nation, path
+and achievement stay sealed until the host starts the game. See
+`house-of-secrets.md`.
+
 ## Where things stand
 
 *Before the rework (2026-11-08).* The Casino and the bot share the database,

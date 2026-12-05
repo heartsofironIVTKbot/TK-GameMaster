@@ -1,4 +1,4 @@
-import { invalidateLobby, lobbySnapshot, lobbyVersion } from "@/lib/lobbySnapshot";
+import { invalidateLobby, lobbyFor, lobbySnapshot, lobbyVersion, seesSealedNations, type LobbySnapshot } from "@/lib/lobbySnapshot";
 
 /**
  * Live map hub (infrastructure plan, Phase 3): pushes lobby changes and
@@ -265,7 +265,7 @@ export class LiveHub {
       const version = await lobbyVersion(room.threadId);
       if (version !== known) {
         const snapshot = await lobbySnapshot(room.threadId, version);
-        client.send(sseFrame("lobby", { ...snapshot, version }));
+        client.send(sseFrame("lobby", { ...lobbyFor(snapshot, client.userId), version }));
         if (room.version === null) {
           room.version = version;
           room.content = JSON.stringify(snapshot);
@@ -313,7 +313,7 @@ export class LiveHub {
           if (content !== room.content) {
             room.content = content;
             this.noteReserved(room, snapshot);
-            this.broadcast(room, "lobby", { ...snapshot, version });
+            this.broadcastLobby(room, snapshot, version);
           } else {
             // Same lobby, new version: maps keep it for their safety poll.
             this.broadcast(room, "lobby", { unchanged: true, version });
@@ -373,6 +373,26 @@ export class LiveHub {
       }
       room.changed.clear();
       this.broadcast(room, "selected", { set, gone });
+    }
+  }
+
+  /**
+   * A changed lobby to everyone. House of Secrets (lib/lobbySnapshot.ts
+   * `lobbyFor`): the host and co-hosts get the real one, everyone else the
+   * sealed view. Still two frames per room at most, never one per viewer.
+   */
+  private broadcastLobby(room: Room, snapshot: LobbySnapshot, version: string): void {
+    if (!snapshot.game?.casino_secrets) {
+      this.broadcast(room, "lobby", { ...snapshot, version });
+      return;
+    }
+    const full = sseFrame("lobby", { ...snapshot, version });
+    const sealed = sseFrame("lobby", { ...lobbyFor(snapshot, null), version });
+    for (const client of room.clients) {
+      if (!client.send(seesSealedNations(snapshot, client.userId) ? full : sealed)) {
+        client.close();
+        this.leave(room, client);
+      }
     }
   }
 

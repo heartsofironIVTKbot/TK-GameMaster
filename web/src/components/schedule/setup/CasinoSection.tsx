@@ -1,6 +1,6 @@
 "use client";
 
-import { Dices, Minus, Plus, TrendingDown, UserPlus, Users, X } from "lucide-react";
+import { Dices, KeyRound, Minus, Plus, TrendingDown, UserPlus, Users, X } from "lucide-react";
 import {
   ACHIEVEMENT_TIERS,
   CASINO_ROOMS,
@@ -44,8 +44,34 @@ export default function CasinoSection({
   const locks = config.locks;
   const hours = stepDownHours(config, gameSec);
 
+  /** Rooms whose re-rolls don't apply in House of Secrets (you can't see what you'd re-roll). */
+  const sealedRoom = (key: CasinoRoom) => config.secrets && (key === "nation" || key === "path" || key === "achievements");
+
   return (
     <>
+      <SectionCard
+        icon={KeyRound}
+        title="House of Secrets"
+        subtitle="Players roll as usual, but their nation, focus path and achievement stay sealed until you press Start on the Games page. Ideology, doctrine and build stay visible."
+      >
+        <Toggle
+          checked={config.secrets}
+          onChange={(secrets) =>
+            set((draft) => {
+              draft.secrets = secrets;
+              // The secret is the wheel's pick: without it, players choose their own nation.
+              if (secrets) draft.randomizers.nation.enabled = true;
+            })
+          }
+          label={config.secrets ? "House of Secrets on" : "House of Secrets off"}
+          description={
+            config.secrets
+              ? "Nobody sees which nation they got. You, your co-hosts and Host Management can still open View receipt. Nation, path and achievement have no re-rolls; co-op requests stay closed."
+              : "Turn on to keep every player's nation a secret until the game starts."
+          }
+        />
+      </SectionCard>
+
       <SectionCard
         icon={Dices}
         title="Casino rooms"
@@ -58,9 +84,15 @@ export default function CasinoSection({
               <div key={room.key} className="gm-cut bg-ink-950 px-3 py-2.5 [--cut:8px]">
                 <Toggle
                   checked={box.enabled}
-                  onChange={(enabled) => set((draft) => void (draft.randomizers[room.key].enabled = enabled))}
+                  onChange={(enabled) =>
+                    set((draft) => {
+                      draft.randomizers[room.key].enabled = enabled;
+                      // House of Secrets needs the nation wheel.
+                      if (room.key === "nation" && !enabled) draft.secrets = false;
+                    })
+                  }
                   label={room.label}
-                  description={room.hint}
+                  description={room.key === "nation" && config.secrets ? `${room.hint} Turning it off also turns off House of Secrets.` : room.hint}
                 />
                 {box.enabled && (
                   <div className="gm-fade-up mt-2 space-y-2 pl-14">
@@ -77,6 +109,8 @@ export default function CasinoSection({
                           onChange={(value) => set((draft) => void (draft.randomizers.build.rerolls.navyAir = value))}
                         />
                       </>
+                    ) : sealedRoom(room.key) ? (
+                      <p className="text-[11px] text-ink-400">Sealed in House of Secrets, so no re-rolls.</p>
                     ) : (
                       <RerollRow
                         label="Re-rolls"

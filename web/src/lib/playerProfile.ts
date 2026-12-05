@@ -1,3 +1,4 @@
+import { isSecretCasinoGame } from "@/lib/casinoSettings";
 import type { RowDataPacket } from "mysql2";
 import { currentGuildId, isHomeGuild, playerRecords } from "@/lib/currentGuild";
 import { getPool } from "@/lib/db";
@@ -394,6 +395,19 @@ interface HistoryRow extends RowDataPacket {
   game_bans: string | null;
   status: string | null;
   snapshot_done: string | null;
+  game_started: number | boolean | null;
+  /** The Casino switches, for House of Secrets. */
+  casino: string | null;
+}
+
+/** House of Secrets (docs/house-of-secrets.md): the nation stays sealed until the game starts. */
+function sealedRow(row: HistoryRow): boolean {
+  if (Number(row.game_started) || row.status === "ended" || row.status === "cancelled") return false;
+  try {
+    return isSecretCasinoGame(row.casino ? JSON.parse(row.casino) : null);
+  } catch {
+    return false;
+  }
 }
 
 interface HistoryGame extends PortfolioGame {
@@ -409,7 +423,12 @@ async function gameHistory(userId: string, guildId: string): Promise<HistoryGame
       `SELECT g.thread_id, g.mode, g.status, CAST(g.start_timestamp AS CHAR) AS start_timestamp, r.slot_key,
               CAST(JSON_EXTRACT(g.game_data, '$.present_ids') AS CHAR) AS present_ids,
               CAST(JSON_EXTRACT(g.game_data, '$.game_bans') AS CHAR) AS game_bans,
-              CAST(JSON_EXTRACT(g.game_data, '$.snapshot_done') AS CHAR) AS snapshot_done
+              CAST(JSON_EXTRACT(g.game_data, '$.snapshot_done') AS CHAR) AS snapshot_done,
+              g.game_started,
+              CAST(JSON_OBJECT('add_on', JSON_EXTRACT(g.game_data, '$.add_on'),
+                               'randomizer_only', JSON_EXTRACT(g.game_data, '$.randomizer_only'),
+                               'host_settings', JSON_EXTRACT(g.game_data, '$.host_settings'),
+                               'casino_settings', JSON_EXTRACT(g.game_data, '$.casino_settings')) AS CHAR) AS casino
        FROM game_reservations r
        JOIN games g ON g.thread_id = r.thread_id
        WHERE r.user_id = CAST(? AS UNSIGNED) AND g.guild_id = ?
@@ -439,7 +458,7 @@ async function gameHistory(userId: string, guildId: string): Promise<HistoryGame
     return {
       thread_id: row.thread_id,
       mode: row.mode || "Unknown",
-      nation: prettySlot(primary),
+      nation: sealedRow(row) ? "Sealed nation" : prettySlot(primary),
       present: attendanceTaken ? parseIdList(row.present_ids).includes(userId) : null,
       ts: startTs > 0 ? startTs : snowflakeSeconds(row.thread_id),
       banned_here: parseIdList(row.game_bans).includes(userId),

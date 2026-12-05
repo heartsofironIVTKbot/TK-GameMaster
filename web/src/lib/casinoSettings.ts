@@ -35,6 +35,12 @@ export interface CasinoConfig {
     threshold: { mode: "hours" | "custom"; seconds: number };
     degraded: { major: CasinoLevel; minor: CasinoLevel };
   };
+  /**
+   * House of Secrets (docs/house-of-secrets.md): the nation, focus path and
+   * achievement stay sealed until the host starts the game. Needs the Nation
+   * room (without the wheel, players pick their own nation).
+   */
+  secrets: boolean;
 }
 
 export type CasinoRoom = keyof CasinoConfig["randomizers"];
@@ -73,6 +79,7 @@ export function defaultCasinoConfig(): CasinoConfig {
       achievements: { enabled: true, rerolls: none(), tierFilter: [...ACHIEVEMENT_TIERS] },
     },
     locks: { enabled: false, threshold: { mode: "hours", seconds: 24 * 3600 }, degraded: { major: "verified", minor: "all" } },
+    secrets: false,
   };
 }
 
@@ -137,6 +144,7 @@ export function sanitizeCasinoConfig(raw: unknown): CasinoConfig {
       threshold: { mode: threshold.mode === "custom" ? "custom" : "hours", seconds: seconds(threshold.seconds, 24 * 3600) },
       degraded: { major: level(degraded.major, "verified"), minor: level(degraded.minor, "all") },
     },
+    secrets: source.secrets === true && enabled("nation"),
   };
 }
 
@@ -156,6 +164,21 @@ export const MAX_CO_HOSTS = 5;
  */
 export function isCasinoGame(data: { randomizer_only?: unknown; add_on?: unknown } | null | undefined): boolean {
   return Boolean(data) && (data?.randomizer_only === true || data?.add_on === "randomizer");
+}
+
+/**
+ * A House of Secrets game (docs/house-of-secrets.md): its nations stay
+ * sealed until the host starts it. Read from the game record's synced
+ * host_settings, else the setup's casino_settings (like casinoRoomsOf).
+ */
+export function isSecretCasinoGame(data: { randomizer_only?: unknown; add_on?: unknown; host_settings?: unknown; casino_settings?: unknown } | null | undefined): boolean {
+  if (!data || !isCasinoGame(data)) return false;
+  for (const source of [data.host_settings, data.casino_settings]) {
+    const settings = record(source);
+    if (Object.keys(record(settings.randomizers)).length === 0) continue;
+    return settings.secrets === true;
+  }
+  return false;
 }
 
 /** Emergency Unreserve: how long the reason must be (the bot checks the same). */

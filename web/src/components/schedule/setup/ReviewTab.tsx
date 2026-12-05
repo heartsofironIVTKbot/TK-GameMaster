@@ -201,6 +201,8 @@ export default function ReviewTab({
           </dd>
           {form.addOn === "randomizer" && (
             <>
+              <dt className="text-ink-500">House of Secrets</dt>
+              <dd className="text-ink-200">{form.casino.secrets ? "On: nation, path and achievement sealed until the start" : "Off"}</dd>
               <dt className="text-ink-500">Casino rooms</dt>
               <dd className="text-ink-200">{casinoRooms(form) || "None"}</dd>
               <dt className="text-ink-500">Step-down</dt>

@@ -108,6 +108,10 @@ export interface LobbyGameLock {
   /** Casino games: the rooms that are on, and whether the nation wheel is. */
   casino_rooms?: string[];
   casino_nation_roll?: boolean;
+  /** House of Secrets (docs/house-of-secrets.md): nations sealed until the host starts the game. */
+  casino_secrets?: boolean;
+  /** The sealed view (everyone but the host and co-hosts): who holds a sealed nation, no nations. */
+  sealed_players?: LobbyReservation[] | null;
 }
 
 /** Roster row state: how a nation relates to the active lobby. */
