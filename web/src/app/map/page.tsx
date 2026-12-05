@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import TopBar from "@/components/TopBar";
+import ResourceLinksDialog, { type ResourceKind } from "@/components/ResourceLinksDialog";
+import { Puzzle, ScrollText } from "lucide-react";
 import ReservationDrawer from "@/components/ReservationDrawer";
 import NicknameModal from "@/components/NicknameModal";
 import { useTutorialFacts } from "@/components/tutorial/TutorialProvider";
@@ -84,6 +86,8 @@ export default function Home() {
   const [games, setGames] = useState<GameLobby[]>([]);
   /** The games list refused this viewer: not signed in, or not in the game's server (lib/mapAccess.ts). */
   const [accessDenied, setAccessDenied] = useState<{ reason: "login" | "not_member"; message: string } | null>(null);
+  // House of Secrets: the closed map's own Rules / Mods buttons (its screen covers the top bar's).
+  const [closedDialog, setClosedDialog] = useState<ResourceKind | null>(null);
   const [selectedThread, setSelectedThread] = useState("");
   // The game named by ?game=<thread> (announcement / reminder links).
   const [linkedGame, setLinkedGame] = useState<string | null>(null);
@@ -911,6 +915,25 @@ export default function Home() {
               <Link href={`/casino/${encodeURIComponent(selectedThread)}`} className="gm-btn gm-btn-primary inline-flex h-11 px-6">
                 Open the Casino page
               </Link>
+              {/* The rules and mods are public: players need them before the start. */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setClosedDialog("rules")}
+                  aria-haspopup="dialog"
+                  className="gm-btn gm-btn-secondary inline-flex h-10 px-4 text-sm"
+                >
+                  <ScrollText aria-hidden /> Rules
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClosedDialog("mods")}
+                  aria-haspopup="dialog"
+                  className="gm-btn gm-btn-secondary inline-flex h-10 px-4 text-sm"
+                >
+                  <Puzzle aria-hidden /> Mods
+                </button>
+              </div>
               {games
                 .filter((game) => game.thread_id !== selectedThread && !game.sealed_map)
                 .slice(0, 3)
@@ -933,6 +956,16 @@ export default function Home() {
               </button>
             </div>
           </div>
+          {closedDialog && (
+            <ResourceLinksDialog
+              key={`${closedDialog}-${resources ? resources[closedDialog].length : "loading"}`}
+              kind={closedDialog}
+              entries={resources?.[closedDialog] ?? []}
+              loading={!resources}
+              noGame={false}
+              onClose={() => setClosedDialog(null)}
+            />
+          )}
         </div>
       )}
 
