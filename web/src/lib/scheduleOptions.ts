@@ -188,16 +188,17 @@ export function lockLevelLabel(level: LockLevel): string {
   return LOCK_LEVELS.find((entry) => entry.value === level)?.label ?? level;
 }
 
+/** Casual first: a new game starts on it (setup/model.ts initialForm). */
 export const LOGGING_MODES = [
-  {
-    value: "Strict" as const,
-    label: "Strict",
-    description: "Warn every no-show — majors ×2, minors / fillers / co-ops ×1.",
-  },
   {
     value: "Casual" as const,
     label: "Casual",
     description: "Only warn major no-shows (×2). Minors, fillers and co-ops are ignored.",
+  },
+  {
+    value: "Strict" as const,
+    label: "Strict",
+    description: "Warn every no-show — majors ×2, minors / fillers / co-ops ×1.",
   },
 ];
 

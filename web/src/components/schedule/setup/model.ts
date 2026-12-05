@@ -174,7 +174,8 @@ export function initialForm(date: string): SetupForm {
     mode: "",
     date,
     time: "20:00",
-    loggingMode: "Strict",
+    // Casual unless the host picks Strict (Niko, 2026-12-05).
+    loggingMode: "Casual",
     description: "",
     addOn: null,
     majorLevel: "Trusted",
