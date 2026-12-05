@@ -3,6 +3,7 @@ import { liveHub, type LiveClient } from "@/lib/live/hub";
 import { gameGuildOf, isSchedulerDemo } from "@/lib/scheduleStore";
 import { accessDenied, mapAccessFor } from "@/lib/mapAccess";
 import { getSession } from "@/lib/session";
+import { canViewSealedMap, sealedGameOf, sealedMapDenied } from "@/lib/sealedMap";
 
 /**
  * GET /api/live?thread_id=<id>[&known=<lobby version>] — Server-Sent Events
@@ -32,6 +33,17 @@ export async function GET(request: NextRequest) {
   // Only the game's server's members, signed in (lib/mapAccess.ts).
   const access = await mapAccessFor(await gameGuildOf(threadId).catch(() => null)).catch(() => null);
   if (access && !access.ok) return accessDenied(access);
+  // House of Secrets: a sealed game's map is only for its host, co-hosts and
+  // Host Management (lib/sealedMap.ts). Can't tell: no live feed (the map retries).
+  let canSeeSealed = false;
+  try {
+    const game = await sealedGameOf(threadId);
+    if (game?.casino) canSeeSealed = await canViewSealedMap(game, session?.discord_id);
+    if (game?.sealed && !canSeeSealed) return sealedMapDenied();
+  } catch (error) {
+    console.error("[live] House of Secrets check failed:", error);
+    return new Response(null, { status: 503 });
+  }
 
   const hub = liveHub();
   const encoder = new TextEncoder();
@@ -63,6 +75,7 @@ export async function GET(request: NextRequest) {
       const client: LiveClient = {
         id: hub.newClientId(),
         userId: session?.discord_id ?? null,
+        canSeeSealed,
         send: write,
         close,
       };

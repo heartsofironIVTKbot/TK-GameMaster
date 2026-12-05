@@ -33,6 +33,8 @@ export interface LiveClient {
   readonly id: number;
   /** Logged-in viewer's Discord id (null = anonymous). */
   readonly userId: string | null;
+  /** House of Secrets: may see a sealed game's real lobby (host, co-host, Host Management). */
+  readonly canSeeSealed?: boolean;
   /** Queue a ready SSE frame (see `sseFrame`); false when the connection is gone or hopelessly behind. */
   send(frame: string): boolean;
   close(): void;
@@ -265,7 +267,7 @@ export class LiveHub {
       const version = await lobbyVersion(room.threadId);
       if (version !== known) {
         const snapshot = await lobbySnapshot(room.threadId, version);
-        client.send(sseFrame("lobby", { ...lobbyFor(snapshot, client.userId), version }));
+        client.send(sseFrame("lobby", { ...this.lobbyView(snapshot, client), version }));
         if (room.version === null) {
           room.version = version;
           room.content = JSON.stringify(snapshot);
@@ -389,11 +391,17 @@ export class LiveHub {
     const full = sseFrame("lobby", { ...snapshot, version });
     const sealed = sseFrame("lobby", { ...lobbyFor(snapshot, null), version });
     for (const client of room.clients) {
-      if (!client.send(seesSealedNations(snapshot, client.userId) ? full : sealed)) {
+      if (!client.send(this.lobbyView(snapshot, client) === snapshot ? full : sealed)) {
         client.close();
         this.leave(room, client);
       }
     }
+  }
+
+  /** The lobby this client may see: the real one, or the sealed view (no nations). */
+  private lobbyView(snapshot: LobbySnapshot, client: LiveClient): LobbySnapshot {
+    if (!snapshot.game?.casino_secrets || client.canSeeSealed || seesSealedNations(snapshot, client.userId)) return snapshot;
+    return lobbyFor(snapshot, null);
   }
 
   private broadcast(room: Room, event: string, data: unknown): void {

@@ -47,7 +47,7 @@ five build reels and the same doctrines, so they give nothing away.
 | Casino spin, access and session replies | The nation is the placeholder `Sealed Nation`; the path and achievement are `Sealed Path` / `Sealed Achievement`. |
 | Discord audit embeds from the Casino | Nation masked (the database audit log keeps the real one). |
 | Live reservation broadcast (Casino → webhook) | Not sent for sealed nations. |
-| GameMaster map (GET `/api/reserve` and the live feed) | Everyone but the host and co-hosts gets **no nation reservations at all**, not even which nations are taken (that would narrow a player's own down), only the list of who holds a sealed nation. The host and co-hosts see the real map, with a note that only they can. |
+| GameMaster map (GET `/api/reserve`, the live feed, `/api/games`) | **Closed** to everyone but the host, co-hosts and Host Management (`lib/sealedMap.ts`, Niko 2026-12-05): no reservations, no live feed (so no viewer count), and a "House of Secrets" screen with a link to the game's Casino page. |
 | `/casino/<game>` page | "Your nation: 🔒 Sealed until the host starts the game". |
 | Player profile history | "Sealed nation" for that game. |
 | Co-op | Closed: asking for a co-op, or accepting one, would say who holds which nation (website and bot both refuse). |
@@ -90,17 +90,21 @@ on first use). The Casino shows that token the real values, marked "Host
 view". Don't send that link to the player. An unfinished run's static receipt
 link is host-only already.
 
-**Map.** `lobbyFor()` in `web/src/lib/lobbySnapshot.ts` builds the sealed
-view once per snapshot. The live hub sends two frames at most per change (the
-real one to the host and co-hosts, the sealed one to everyone else), never
-one per viewer.
+**Map.** `web/src/lib/sealedMap.ts` decides who may open a sealed game's map.
+GET `/api/reserve` and `/api/live` refuse everyone else, and `/api/games`
+marks the game `sealed_map` so the map page shows the closed screen instead
+of loading it. Co-host ids are read as text (`coHostsOf`): the bot stores
+them as numbers too long for JSON.parse.
+
+**Emergency Unreserve** for sealed players is on GameMaster's
+`/casino/<game>` page (their announcement link); the sealed receipt links
+there.
 
 ## Limits
 
 - No co-op in sealed games before the start.
 - No re-rolls of the nation, path or achievement (they're blind).
-- Host Management staff (who aren't the game's host or a co-host) see the
-  sealed map like players do. The host's rolls list still shows them every
-  player's nation.
+- A player who hasn't finished rolling is sent back into the Casino by
+  `/casino/<game>`, so they see Emergency Unreserve once they've finished.
 - The Casino's old `/host` page isn't used any more. Saving settings there
   would drop `secrets`.

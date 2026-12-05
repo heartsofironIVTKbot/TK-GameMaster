@@ -10,7 +10,8 @@ import { liveHub } from "@/lib/live/hub";
 import { accessDenied, mapAccessFor } from "@/lib/mapAccess";
 import { coopPromotions } from "@/lib/coopPromote";
 import { recordAudit } from "@/lib/auditLog";
-import { lobbyFor, lobbySnapshot, lobbyVersion, versionOf } from "@/lib/lobbySnapshot";
+import { lobbySnapshot, lobbyVersion, versionOf } from "@/lib/lobbySnapshot";
+import { canViewSealedMap, sealedGameOf, sealedMapDenied } from "@/lib/sealedMap";
 import { gameGuildOf, isSchedulerDemo } from "@/lib/scheduleStore";
 import { gameClosedRefusal, isCoopSlot, isFillerSlot, nationRefusal, parseGameData } from "@/lib/reserveRules";
 import { botNationName } from "@/lib/botNation";
@@ -157,12 +158,21 @@ export async function GET(request: NextRequest) {
 
   try {
     // Only the game's server's members, signed in (lib/mapAccess.ts).
-    const access = await mapAccessFor(await gameGuildOf(threadId));
+    const guildId = await gameGuildOf(threadId);
+    const access = await mapAccessFor(guildId);
     if (!access.ok) return accessDenied(access);
     const version = await lobbyVersion(threadId);
+    // Built once per version and shared, so checking it on every poll is cheap.
+    const snapshot = await lobbySnapshot(threadId, version);
+    // House of Secrets: the map is closed until the start, except to the host,
+    // co-hosts and Host Management (lib/sealedMap.ts). Checked before the
+    // "unchanged" reply too, so nobody keeps a view they had before.
+    if (snapshot.game?.casino_secrets) {
+      // Read fresh and exact (co-host ids are stored as numbers too long for JSON.parse).
+      const game = await sealedGameOf(threadId);
+      if (game?.sealed && !(await canViewSealedMap(game, access.userId))) return sealedMapDenied();
+    }
     if (known === version) return NextResponse.json({ unchanged: true, version });
-    // House of Secrets: sealed nations stay off the map until the start (lobbyFor).
-    const snapshot = lobbyFor(await lobbySnapshot(threadId, version), access.userId);
     return NextResponse.json({ ...snapshot, version });
   } catch (error) {
     if (error instanceof DatabaseConfigError) {

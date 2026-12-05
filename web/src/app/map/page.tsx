@@ -675,6 +675,10 @@ export default function Home() {
 
   const activeGame =
     games.find((game) => game.thread_id === selectedThread) ?? null;
+  // House of Secrets: this game's map is closed to the viewer until the host
+  // starts it (lib/sealedMap.ts; the server refuses its reservations too).
+  const mapClosed = Boolean(activeGame?.sealed_map);
+  const mapThread = mapClosed ? "" : selectedThread;
   // Casino games: the host, its co-hosts and Host Management can open players' receipts.
   const receiptGame =
     gameLock?.casino &&
@@ -718,7 +722,7 @@ export default function Home() {
       <MapViewer
         scenarioId={scenarioId}
         games={games}
-        selectedThread={selectedThread}
+        selectedThread={mapThread}
         selected={selected}
         onSelectNation={handleSelectNation}
         drawerMinimized={drawerMinimized}
@@ -745,7 +749,7 @@ export default function Home() {
         nations={nations}
         reservations={reservations}
         selected={selected}
-        selectedThread={selectedThread}
+        selectedThread={mapThread}
         scenarioId={scenarioId}
         authUser={authUser}
         hostId={activeGame?.host_id ?? null}
@@ -888,6 +892,49 @@ export default function Home() {
             : null
         }
       />
+
+      {/* House of Secrets: the map opens when the host starts the game. */}
+      {mapClosed && !accessDenied && (
+        <div className="absolute inset-0 z-[4000] flex items-center justify-center bg-ink-950/90 p-4 backdrop-blur-sm">
+          <div role="alert" className="gm-plate w-full max-w-md bg-ink-950 p-6 text-center [--cut:14px]">
+            <p className="text-4xl" aria-hidden>
+              🗝️
+            </p>
+            <h1 className="gm-title mt-2 text-[28px]">House of Secrets</h1>
+            <p className="mt-3 text-sm text-ink-300">
+              This game&apos;s map stays closed until the host starts the game: nobody knows their nation yet, you included.
+            </p>
+            <p className="mt-2 text-xs text-ink-400">
+              Your sealed receipt, and Emergency Unreserve if you can&apos;t play, are on the game&apos;s Casino page.
+            </p>
+            <div className="mt-5 flex flex-col items-center gap-2">
+              <Link href={`/casino/${encodeURIComponent(selectedThread)}`} className="gm-btn gm-btn-primary inline-flex h-11 px-6">
+                Open the Casino page
+              </Link>
+              {games
+                .filter((game) => game.thread_id !== selectedThread && !game.sealed_map)
+                .slice(0, 3)
+                .map((game) => (
+                  <button
+                    key={game.thread_id}
+                    type="button"
+                    onClick={() => setSelectedThread(game.thread_id)}
+                    className="gm-btn gm-btn-secondary inline-flex h-10 max-w-full px-5 text-sm"
+                  >
+                    <span className="truncate">See {game.thread_name?.trim() || "another game"}</span>
+                  </button>
+                ))}
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="mt-1 text-xs text-ink-400 underline-offset-2 hover:text-ink-200 hover:underline"
+              >
+                Has the host started it? Check again
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* A shared link for someone who can't see this game: say why, and nothing else. */}
       {accessDenied && (

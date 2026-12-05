@@ -11,6 +11,7 @@ import { ironLegionMemberVerified } from "@/lib/ironlegionMember";
 import { memberRoleIds } from "@/lib/memberRoles";
 import { isSchedulerDemo } from "@/lib/scheduleStore";
 import { casinoRoomsOf } from "@/lib/lobbySnapshot";
+import { coHostsOf } from "@/lib/sealedMap";
 import { moderationOptions } from "@/lib/playerIndex";
 import { settingsOf } from "@/lib/serverSettings";
 
@@ -61,6 +62,7 @@ interface GameRow extends RowDataPacket {
   status: string | null;
   game_started: number | null;
   game_data: unknown;
+  co_hosts_raw: string | null;
 }
 
 interface Row extends RowDataPacket {
@@ -112,7 +114,7 @@ export async function casinoEntry(
   }
   const db = getPool();
   const [games] = await db.query<GameRow[]>(
-    "SELECT thread_id, CAST(host_id AS CHAR) AS host_id, mode, guild_id, status, game_started, game_data FROM games WHERE thread_id = ? LIMIT 1",
+    "SELECT thread_id, CAST(host_id AS CHAR) AS host_id, mode, guild_id, status, game_started, game_data, CAST(JSON_EXTRACT(game_data, '$.co_hosts') AS CHAR) AS co_hosts_raw FROM games WHERE thread_id = ? LIMIT 1",
     [gameKey],
   );
   const game = games[0];
@@ -169,7 +171,8 @@ export async function casinoEntry(
 
   if (!nation) {
     // The host, co-hosts and Host Management: the live map, or a roll of their own.
-    const coHosts = Array.isArray(data.co_hosts) ? data.co_hosts.map(String) : [];
+    // As text: the bot stores co-host ids as numbers, too long for JSON.parse.
+    const coHosts = coHostsOf(game.co_hosts_raw);
     const hosting =
       String(game.host_id ?? "") === userId || coHosts.includes(userId) || (Boolean(viewer.isStaff) && viewer.staffGuild === guildId);
     if (hosting && !viewer.roll) return { status: "host", map_url: map };
@@ -408,14 +411,15 @@ export async function casinoRolls(gameKey: string, viewer: { id: string; isStaff
   }
   const db = getPool();
   const [games] = await db.query<Row[]>(
-    "SELECT CAST(host_id AS CHAR) AS host_id, guild_id, game_data FROM games WHERE thread_id = ? LIMIT 1",
+    "SELECT CAST(host_id AS CHAR) AS host_id, guild_id, game_data, CAST(JSON_EXTRACT(game_data, '$.co_hosts') AS CHAR) AS co_hosts_raw FROM games WHERE thread_id = ? LIMIT 1",
     [gameKey],
   );
   const game = games[0];
   const data = json(game?.game_data);
   if (!game || !isCasinoGame(data)) return { status: "denied", message: "This isn't a Casino game." };
   const guildId = game.guild_id ? String(game.guild_id) : HOME_GUILD_ID;
-  const coHosts = Array.isArray(data.co_hosts) ? data.co_hosts.map(String) : [];
+  // As text: the bot stores co-host ids as numbers, too long for JSON.parse.
+  const coHosts = coHostsOf(game.co_hosts_raw);
   const allowed = String(game.host_id ?? "") === viewer.id || coHosts.includes(viewer.id) || (viewer.isStaff && viewer.guildId === guildId);
   if (!allowed) return { status: "denied", message: "Only this game's host, its co-hosts and Host Management can see everyone's rolls." };
 
@@ -497,14 +501,15 @@ export async function casinoReceipt(
   }
   const db = getPool();
   const [games] = await db.query<Row[]>(
-    "SELECT CAST(host_id AS CHAR) AS host_id, guild_id, mode, game_data FROM games WHERE thread_id = ? LIMIT 1",
+    "SELECT CAST(host_id AS CHAR) AS host_id, guild_id, mode, game_data, CAST(JSON_EXTRACT(game_data, '$.co_hosts') AS CHAR) AS co_hosts_raw FROM games WHERE thread_id = ? LIMIT 1",
     [gameKey],
   );
   const game = games[0];
   const data = json(game?.game_data);
   if (!game || !isCasinoGame(data)) return { status: "denied", message: "This isn't a Casino game." };
   const guildId = game.guild_id ? String(game.guild_id) : HOME_GUILD_ID;
-  const coHosts = Array.isArray(data.co_hosts) ? data.co_hosts.map(String) : [];
+  // As text: the bot stores co-host ids as numbers, too long for JSON.parse.
+  const coHosts = coHostsOf(game.co_hosts_raw);
   const allowed = String(game.host_id ?? "") === viewer.id || coHosts.includes(viewer.id) || (viewer.isStaff && viewer.guildId === guildId);
   if (!allowed) return { status: "denied", message: "Only this game's host, its co-hosts and Host Management can see players' receipts." };
 

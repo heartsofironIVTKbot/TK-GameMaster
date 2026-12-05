@@ -1,4 +1,5 @@
 import { isCasinoGame, isSecretCasinoGame } from "@/lib/casinoSettings";
+import { coHostsOf } from "@/lib/sealedMap";
 import crypto from "node:crypto";
 import type { RowDataPacket } from "mysql2";
 import { HOME_GUILD_ID, isHomeGuild } from "@/lib/currentGuild";
@@ -154,6 +155,8 @@ interface GameRow extends RowDataPacket {
   host_id: string | null;
   thread_name: string | null;
   game_data: unknown;
+  /** game_data.co_hosts as text: the bot stores them as numbers, too long for JSON.parse. */
+  co_hosts_raw: string | null;
 }
 
 interface SlotRow extends RowDataPacket {
@@ -235,7 +238,8 @@ async function buildSnapshot(threadId: string): Promise<LobbySnapshot> {
   const [[gameRows], [slotRows]] = await Promise.all([
     pool.query<GameRow[]>(
       `SELECT thread_id, CAST(guild_id AS CHAR) AS guild_id, mode, status, game_started,
-              CAST(host_id AS CHAR) AS host_id, thread_name, game_data
+              CAST(host_id AS CHAR) AS host_id, thread_name, game_data,
+              CAST(JSON_EXTRACT(game_data, '$.co_hosts') AS CHAR) AS co_hosts_raw
        FROM games WHERE thread_id = ?`,
       [threadId],
     ),
@@ -308,7 +312,7 @@ async function buildSnapshot(threadId: string): Promise<LobbySnapshot> {
           draft,
           ironlegion,
           casino: isCasinoGame(gameData),
-          co_hosts: Array.isArray(gameData.co_hosts) ? gameData.co_hosts.map(String) : [],
+          co_hosts: coHostsOf(gameRow.co_hosts_raw),
           ...casinoRoomsOf(gameData),
           casino_secrets:
             isSecretCasinoGame(gameData) && !gameRow.game_started && !["ended", "cancelled"].includes(String(gameRow.status ?? "")),

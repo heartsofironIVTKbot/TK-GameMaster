@@ -37,6 +37,10 @@ export interface GameLobby {
   host_id?: string | number | null;
   /** Game already in progress (players can ask to hot-join; hosts add late joiners). */
   game_started?: boolean | number | null;
+  /** House of Secrets: nations sealed until the host starts the game. */
+  sealed?: boolean;
+  /** House of Secrets: this viewer may not open the map until the start (lib/sealedMap.ts). */
+  sealed_map?: boolean;
 }
 
 export interface LobbyReservation {
