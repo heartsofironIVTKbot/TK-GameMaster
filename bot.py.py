@@ -29710,7 +29710,8 @@ async def _build_web_schedule_fields(payload: dict, keep_day: tuple | None = Non
         return None, err
     g_time, day, week_key = time_fields
 
-    logging_mode = str(payload.get("logging_mode") or "Strict")
+    # A new game is Casual unless the host picks Strict (games saved earlier keep theirs).
+    logging_mode = str(payload.get("logging_mode") or "Casual")
     if logging_mode not in ("Strict", "Casual"):
         return None, "❌ Logging mode must be Strict or Casual."
 
