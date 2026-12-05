@@ -41,6 +41,10 @@ export type CasinoEntry =
       preview?: boolean;
       /** A co-op player: the main's name (the receipt is theirs). */
       coop_of?: string | null;
+      /** The player holds a nation and the game hasn't started: Emergency Unreserve is open to them. */
+      can_unreserve?: boolean;
+      /** House of Secrets: `nation` is the sealed label, not the nation. */
+      sealed?: boolean;
     }
   | { status: "not_casino"; map_url: string }
   /** The game's host, a co-host or Host Management without a nation: the map, or roll. */
@@ -204,7 +208,15 @@ export async function casinoEntry(
   let kind: "new" | "resume" | "receipt" = "new";
   if (nation) kind = (await runOf(db, gameKey, userId)).finished ? "receipt" : "resume";
   const token = await writeToken(db, gameKey, userId, username, player, kind);
-  return { status: "ok", kind, nation: sealed && nation ? SEALED_LABEL : nation, url: casinoLink(token, gameKey) };
+  return {
+    status: "ok",
+    kind,
+    nation: sealed && nation ? SEALED_LABEL : nation,
+    url: casinoLink(token, gameKey),
+    // Co-ops and fillers returned above, so `nation` here is the player's own.
+    can_unreserve: Boolean(nation) && !closed,
+    sealed,
+  };
 }
 
 /**

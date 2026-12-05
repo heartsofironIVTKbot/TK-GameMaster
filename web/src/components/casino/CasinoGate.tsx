@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Spinner } from "@/components/schedule/ui";
 import type { CasinoEntry } from "@/lib/casinoEntry";
+import EmergencyUnreserveDialog from "./EmergencyUnreserve";
 
 /**
  * /casino/<game>: where a Casino game's announcement sends players. Asks
@@ -29,6 +30,11 @@ export default function CasinoGate() {
   // A host who chose to roll after all (the host choice is skipped).
   const [roll, setRoll] = useState(false);
   const [filler, setFiller] = useState<{ phase: "idle" | "sending" | "sent" | "error"; message?: string }>({ phase: "idle" });
+  // Emergency Unreserve from here too: in House of Secrets games the map can't show
+  // players their nation, so this page (their announcement link) is the sure way.
+  /** The open Emergency Unreserve pop-up: what the player would lose. Kept after the page reloads behind it. */
+  const [unreserving, setUnreserving] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
 
   /** Every nation taken: ask the host for a filler spot (bot: DM with Accept / Decline). */
   const requestFiller = async () => {
@@ -82,7 +88,7 @@ export default function CasinoGate() {
     return () => {
       cancelled = true;
     };
-  }, [game, roll]);
+  }, [game, roll, reload]);
 
   return (
     <main className="flex min-h-screen w-full items-center justify-center px-4 text-ink-100">
@@ -192,6 +198,19 @@ export default function CasinoGate() {
                   <ExternalLink aria-hidden strokeWidth={1.75} />{" "}
                   {state.entry.coop_of ? `View ${state.entry.coop_of}'s receipt` : "View my receipt"}
                 </a>
+                {state.entry.can_unreserve && !state.entry.coop_of && !state.entry.preview && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      state.phase === "entry" &&
+                      state.entry.status === "ok" &&
+                      setUnreserving(state.entry.sealed ? "your sealed nation" : (state.entry.nation ?? "your nation"))
+                    }
+                    className="mt-2 rounded-lg border border-rose-400/50 bg-ink-950/85 px-3 py-1.5 text-xs font-bold text-rose-200 hover:border-rose-300 hover:text-white"
+                  >
+                    🚨 Can&apos;t play? Emergency Unreserve
+                  </button>
+                )}
               </div>
             ) : (
               <a href={state.entry.url} className="gm-btn gm-btn-primary mt-5 inline-flex">
@@ -220,6 +239,14 @@ export default function CasinoGate() {
           </>
         )}
       </section>
+      {unreserving && (
+        <EmergencyUnreserveDialog
+          threadId={game}
+          nationName={unreserving}
+          onChanged={() => setReload((count) => count + 1)}
+          onClose={() => setUnreserving(null)}
+        />
+      )}
     </main>
   );
 }
