@@ -33529,7 +33529,8 @@ async def _process_web_casino_emergency_unreserve(req: dict):
         target_id=user_id, target_name=name, game_id=key,
         details={"slots": keys if public_label == label else ["sealed"], "reason": reason, "hosts_dmed": notified}, source="web",
     )
-    return True, {"unreserved": public_label}, None
+    # The player's pop-up reads "<this> is free again".
+    return True, {"unreserved": "Your sealed nation" if public_label != label else label}, None
 
 
 async def _process_web_casino_grant(req: dict):
