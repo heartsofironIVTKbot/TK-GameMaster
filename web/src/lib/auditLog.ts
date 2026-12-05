@@ -203,9 +203,9 @@ function matches(event: AuditEvent, query: AuditQuery): boolean {
   return true;
 }
 
-function whereClause(guildId: string, query: AuditQuery): { sql: string; params: (string | number)[] } {
+function whereClause(guildId: string, query: AuditQuery, unsearchable: string[] = []): { sql: string; params: (string | number | string[])[] } {
   const parts = ["guild_id = ?"];
-  const params: (string | number)[] = [guildId];
+  const params: (string | number | string[])[] = [guildId];
   const add = (sql: string, value: string | number | undefined) => {
     if (value === undefined || value === "") return;
     parts.push(sql);
@@ -224,11 +224,23 @@ function whereClause(guildId: string, query: AuditQuery): { sql: string; params:
   add("created_at <= ?", query.to);
   add("id < ?", query.before);
   if (query.q) add("summary LIKE ?", `%${query.q.replace(/[\\%_]/g, (char) => `\\${char}`)}%`);
+  // House of Secrets (lib/auditSealing.ts): a text search must not find a
+  // sealed game's entries, or searching a nation would say who has it.
+  if (query.q && unsearchable.length > 0) {
+    parts.push("(game_id IS NULL OR game_id NOT IN (?))");
+    params.push(unsearchable);
+  }
   return { sql: parts.join(" AND "), params };
 }
 
 /** One page of events, newest first (keyset paging on id). */
-export async function queryAudit(guildId: string, query: AuditQuery, maxLimit = AUDIT_PAGE_MAX): Promise<AuditPage> {
+export async function queryAudit(
+  guildId: string,
+  query: AuditQuery,
+  maxLimit = AUDIT_PAGE_MAX,
+  /** Games a text search must skip (House of Secrets: sealed games). */
+  unsearchable: string[] = [],
+): Promise<AuditPage> {
   const limit = Math.min(Math.max(query.limit ?? AUDIT_PAGE_DEFAULT, 1), maxLimit);
   if (isSchedulerDemo()) {
     const events = demoAuditEvents().filter((event) => matches(event, query));
@@ -236,7 +248,7 @@ export async function queryAudit(guildId: string, query: AuditQuery, maxLimit = 
     return { events: page, next_before: events.length > limit ? page[page.length - 1].id : null };
   }
   try {
-    const { sql, params } = whereClause(guildId, query);
+    const { sql, params } = whereClause(guildId, query, unsearchable);
     const [rows] = await getPool().query<AuditRow[]>(
       `SELECT id, created_at, category, action, actor_id, actor_name, target_id, target_name,
               game_id, summary, details, source

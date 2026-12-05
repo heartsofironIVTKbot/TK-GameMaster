@@ -1,4 +1,5 @@
 import { isSecretCasinoGame } from "@/lib/casinoSettings";
+import { CASINO_SWITCHES_SQL, sealedNow } from "@/lib/sealedMap";
 import type { RowDataPacket } from "mysql2";
 import { currentGuildId, isHomeGuild, playerRecords } from "@/lib/currentGuild";
 import { getPool } from "@/lib/db";
@@ -509,6 +510,26 @@ function jsonValue(raw: unknown): unknown {
   }
 }
 
+interface SealRow extends RowDataPacket {
+  thread_id: string;
+  status: string | null;
+  game_started: number | boolean | null;
+  casino: string | null;
+}
+
+/** House of Secrets (docs/house-of-secrets.md): a game's nation reads "Sealed nation" until it starts. */
+async function sealRecentGames(games: PortfolioGame[]): Promise<PortfolioGame[]> {
+  const ids = [...new Set(games.map((game) => String(game.thread_id ?? "")).filter((id) => /^\d{5,32}$/.test(id)))];
+  if (ids.length === 0) return games;
+  const [rows] = await getPool().query<SealRow[]>(
+    `SELECT thread_id, status, game_started, ${CASINO_SWITCHES_SQL} AS casino FROM games WHERE thread_id IN (?)`,
+    [ids],
+  );
+  const sealed = new Set(rows.filter((row) => sealedNow(row)).map((row) => String(row.thread_id)));
+  if (sealed.size === 0) return games;
+  return games.map((game) => (sealed.has(String(game.thread_id)) ? { ...game, nation: "Sealed nation" } : game));
+}
+
 /**
  * Phase 1 fast path: the bot's precomputed player_summary row (one primary
  * key read, however long the history). Falls back to rebuilding from the
@@ -529,7 +550,8 @@ async function historyFacts(userId: string, guildId: string): Promise<HistoryFac
         total: num(row.total_games),
         attended: num(row.attended),
         tracked: num(row.attendance_tracked),
-        recent: Array.isArray(recent) ? (recent as PortfolioGame[]) : [],
+        // The bot's summary has the real nation: seal House of Secrets games here.
+        recent: await sealRecentGames(Array.isArray(recent) ? (recent as PortfolioGame[]) : []),
         banGames: banGames && typeof banGames === "object" ? (banGames as HistoryFacts["banGames"]) : {},
       };
     }

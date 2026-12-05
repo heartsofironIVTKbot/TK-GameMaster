@@ -45,11 +45,13 @@ five build reels and the same doctrines, so they give nothing away.
 | Place | Before the start |
 | --- | --- |
 | Casino spin, access and session replies | The nation is the placeholder `Sealed Nation`; the path and achievement are `Sealed Path` / `Sealed Achievement`. |
-| Discord audit embeds from the Casino | Nation masked (the database audit log keeps the real one). |
+| Discord audit embeds from the Casino | Nation masked. |
+| Website audit log (`/audit` and its export) | The rows keep the real nation (the log is append-only), but while the game is sealed every nation name in its entries reads "a sealed nation" and their details are hidden, for everyone, Host Management included (`lib/auditSealing.ts`, Niko 2026-12-05). A text search skips sealed games' entries. Everything reads in full once the game starts. |
+| Games page (roster and message recipients) | "Sealed nation" for every host but the game's host, its co-hosts and Host Management. Fillers show as usual. |
 | Live reservation broadcast (Casino → webhook) | Not sent for sealed nations. |
 | GameMaster map (GET `/api/reserve`, the live feed, `/api/games`) | **Closed** to everyone but the host, co-hosts and Host Management (`lib/sealedMap.ts`, Niko 2026-12-05): no reservations, no live feed (so no viewer count), and a "House of Secrets" screen with a link to the game's Casino page. |
 | `/casino/<game>` page | "Your nation: 🔒 Sealed until the host starts the game". |
-| Player profile history | "Sealed nation" for that game. |
+| Player profile history (Recent games too) | "Sealed nation" for that game. |
 | Co-op | Closed: asking for a co-op, or accepting one, would say who holds which nation (website and bot both refuse). |
 | Emergency Unreserve | Still works ("You lose your sealed nation"). The host's DM names the nation; the player's reply and the audit log don't. |
 | Bot reminder and removal DMs | Say "your sealed nation". |

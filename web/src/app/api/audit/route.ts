@@ -1,4 +1,5 @@
 import { auditCategoryCounts, parseAuditQuery, queryAudit } from "@/lib/auditLog";
+import { sealAuditEvents, sealedGamesOf } from "@/lib/auditSealing";
 import { currentGuildId } from "@/lib/currentGuild";
 import { DatabaseConfigError } from "@/lib/db";
 import { getHostStatus, hostStatusError } from "@/lib/hostAuth";
@@ -25,7 +26,10 @@ export async function GET(request: Request) {
     const guildId = await currentGuildId();
     const params = new URL(request.url).searchParams;
     const query = parseAuditQuery(params);
-    const page = await queryAudit(guildId, query);
+    // House of Secrets: sealed games' entries without their nations (lib/auditSealing.ts).
+    const sealed = await sealedGamesOf(guildId);
+    const page = await queryAudit(guildId, query, undefined, [...sealed.keys()]);
+    page.events = sealAuditEvents(page.events, sealed);
     const countsFor = params.get("player_counts") === "1" && query.player ? query.player : undefined;
     if (!query.before) page.counts = await auditCategoryCounts(guildId, countsFor);
     return Response.json(page, { headers: { "Cache-Control": "private, no-store" } });

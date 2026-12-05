@@ -1,4 +1,5 @@
 import { parseAuditQuery, queryAudit } from "@/lib/auditLog";
+import { sealAuditEvents, sealedGamesOf } from "@/lib/auditSealing";
 import { AUDIT_EXPORT_MAX } from "@/lib/auditTypes";
 import { currentGuildId } from "@/lib/currentGuild";
 import { DatabaseConfigError } from "@/lib/db";
@@ -35,9 +36,11 @@ export async function GET(request: Request) {
     const lines = [COLUMNS.join(",")];
     let before = query.before;
     let total = 0;
+    // House of Secrets: sealed games' entries without their nations (lib/auditSealing.ts).
+    const sealed = await sealedGamesOf(guildId);
     while (total < AUDIT_EXPORT_MAX) {
-      const page = await queryAudit(guildId, { ...query, before, limit: Math.min(1000, AUDIT_EXPORT_MAX - total) }, 1000);
-      for (const event of page.events) {
+      const page = await queryAudit(guildId, { ...query, before, limit: Math.min(1000, AUDIT_EXPORT_MAX - total) }, 1000, [...sealed.keys()]);
+      for (const event of sealAuditEvents(page.events, sealed)) {
         lines.push(
           [
             event.id,

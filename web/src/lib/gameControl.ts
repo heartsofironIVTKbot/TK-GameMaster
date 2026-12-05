@@ -38,6 +38,7 @@ import { parseRequireIronLegion } from "@/lib/ironlegion";
 import { settingsOf } from "@/lib/serverSettings";
 import { vipOpenNations } from "@/lib/vipStatus";
 import { prettySlot } from "@/lib/playerProfile";
+import { coHostsOf, sealedNow } from "@/lib/sealedMap";
 import { isSchedulerDemo, listInFlightLifecycle, type InFlightLifecycle } from "@/lib/scheduleStore";
 import { staleOpenGame } from "@/lib/gameWindow";
 import type { DirectoryMember, HostProfile } from "@/lib/scheduleTypes";
@@ -226,6 +227,14 @@ export async function getGameControl(gameId: string, viewer: HostProfile): Promi
   const started = Boolean(data.game_started);
   const confirmed = ids(data.confirmed_ids);
 
+  // House of Secrets (docs/house-of-secrets.md): until the start, only the
+  // game's host, its co-hosts and Host Management see who holds which nation
+  // (Niko, 2026-12-05). Other hosts see "Sealed nation"; fillers stay as they are.
+  const sealedFromViewer =
+    sealedNow({ game_started: data.game_started, status: raw.status, casino: data }) &&
+    !(viewer.is_staff || viewer.discord_id === raw.host_id || coHostsOf(data.co_hosts).includes(viewer.discord_id));
+  const slotName = (slot: string) => (sealedFromViewer && !slot.startsWith("_FILL_") ? SEALED_SLOT : prettySlot(slot));
+
   const bySlot = new Map<string, string[]>();
   for (const [slot, userId] of Object.entries(raw.reservations)) bySlot.set(userId, [...(bySlot.get(userId) ?? []), slot]);
   const roster: GameControlPlayer[] = [...bySlot.entries()]
@@ -236,11 +245,11 @@ export async function getGameControl(gameId: string, viewer: HostProfile): Promi
         name: nameOf(names, userId) ?? `#${userId}`,
         username: member?.username ?? null,
         avatar_url: member?.avatar_url ?? null,
-        slot: slots.map(prettySlot).join(" + "),
+        slot: slots.map(slotName).join(" + "),
         confirmed: started ? confirmed.has(userId) : null,
       };
     })
-    .sort((a, b) => a.slot.localeCompare(b.slot));
+    .sort((a, b) => a.slot.localeCompare(b.slot) || a.name.localeCompare(b.name));
 
   const samples = Array.isArray(data.presence_snapshots) ? data.presence_snapshots.length : 0;
   const level = (value: unknown): AccessLevel => ACCESS_LEVELS.find((entry) => entry === value) ?? "All Users";
@@ -314,10 +323,11 @@ export async function getGameControl(gameId: string, viewer: HostProfile): Promi
       rules: gameResourceEntries(data, "rules", standard?.rules ?? [], casino),
       casino,
     },
-    message_recipients: messageRecipients(raw, (id) => ({
-      name: nameOf(names, id) ?? `#${id}`,
-      avatar_url: names.get(id)?.avatar_url ?? null,
-    })),
+    message_recipients: messageRecipients(
+      raw,
+      (id) => ({ name: nameOf(names, id) ?? `#${id}`, avatar_url: names.get(id)?.avatar_url ?? null }),
+      sealedFromViewer,
+    ),
     messages: messageHistory.map((entry) => ({
       ts: num(entry.ts),
       by_name: nameOf(names, entry.by ? String(entry.by) : null),
@@ -472,6 +482,8 @@ export function logAnalysisRefusal(game: GameControl): string | null {
 }
 
 /** Bot's _reminder_slot_label: "_FILL_Filler_1" → "Filler 1", "Italy_coop" → "Italy (Co-op)". */
+const SEALED_SLOT = "Sealed nation";
+
 function messageSlotLabel(slot: string): string {
   if (slot.startsWith("_FILL_")) return slot.slice(6).replace(/_/g, " ");
   if (slot.includes("_coop")) return `${slot.split("_coop")[0]} (Co-op)`;
@@ -483,10 +495,13 @@ function messageSlotLabel(slot: string): string {
 function messageRecipients(
   raw: RawAttendanceGame,
   who: (id: string) => { name: string; avatar_url: string | null },
+  /** House of Secrets, and the viewer isn't the host, a co-host or Host Management. */
+  sealed = false,
 ): GameMessageRecipient[] {
   const labels = new Map<string, string[]>();
   for (const [slot, userId] of Object.entries(raw.reservations)) {
-    if (/^\d+$/.test(userId)) labels.set(userId, [...(labels.get(userId) ?? []), messageSlotLabel(slot)]);
+    const label = sealed && !slot.startsWith("_FILL_") ? SEALED_SLOT : messageSlotLabel(slot);
+    if (/^\d+$/.test(userId)) labels.set(userId, [...(labels.get(userId) ?? []), label]);
   }
   for (const userId of Object.keys(obj(obj(raw.data.draft).pool))) {
     if (/^\d+$/.test(userId) && !labels.has(userId)) labels.set(userId, ["Draft pool"]);
