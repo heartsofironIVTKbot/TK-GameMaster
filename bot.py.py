@@ -27956,16 +27956,19 @@ async def _casino_roll_watch_game(key: str, left: int, now: int) -> None:
         # Reminders by DM: the latest one that's due, once per player and step.
         sent = game.get("casino_roll_reminders") if isinstance(game.get("casino_roll_reminders"), dict) else {}
         due = [mark for mark in CASINO_ROLL_REMINDERS_BEFORE if left <= mark]
+        secret = _casino_secret(game)
         for uid, nation, stage in unfinished:
             done = set(sent.get(str(uid)) or [])
             if not due or str(due[-1]) in done:
                 continue
             member = await _web_fetch_member(uid)
             if member is not None:
+                # House of Secrets: the player mustn't learn their nation here.
+                shown = "your sealed nation" if secret else f"**{_pretty_reservation_name(nation)}**"
                 await _dm_user_safe(
                     member,
                     content=(
-                        f"🎲 Your Casino rolls for **{_pretty_reservation_name(nation)}** aren't finished yet "
+                        f"🎲 Your Casino rolls for {shown} aren't finished yet "
                         f"(you stopped at {_casino_where(stage)}). Finish them by <t:{deadline}:t> "
                         f"(<t:{deadline}:R>), or you'll be taken off the nation 30 minutes before the game.\n"
                         f"Continue here: {_casino_game_url(key)}"
@@ -28058,7 +28061,7 @@ async def _casino_remove_unfinished(key: str, game: dict, unfinished: list) -> N
             await _dm_user_safe(
                 member,
                 content=(
-                    f"🚫 You were taken off **{_pretty_reservation_name(nation)}**: your Casino rolls weren't "
+                    f"🚫 You were taken off {'your sealed nation' if _casino_secret(game) else f'**{_pretty_reservation_name(nation)}**'}: your Casino rolls weren't "
                     "finished 30 minutes before the game. If you still want to play, ask the host to add you back."
                 ),
                 label="casino unfinished removed",
@@ -28608,8 +28611,10 @@ def _fetch_receipt_dm_queue_mysql() -> list:
         cursor = conn.cursor(dictionary=True)
         try:
             cursor.execute(
+                # 500, not 100: House of Secrets rows wait in the queue
+                # until their game starts, and mustn't crowd out the rest.
                 "SELECT id, thread_id, user_id, payload FROM receipt_dm_queue "
-                "ORDER BY id ASC LIMIT 100"
+                "ORDER BY id ASC LIMIT 500"
             )
             return [dict(row) for row in cursor.fetchall()]
         except Exception:
@@ -28617,7 +28622,7 @@ def _fetch_receipt_dm_queue_mysql() -> list:
             # legacy read so online receipt DMs still flow.
             cursor.execute(
                 "SELECT id, thread_id, user_id FROM receipt_dm_queue "
-                "ORDER BY id ASC LIMIT 100"
+                "ORDER BY id ASC LIMIT 500"
             )
             return [dict(row) for row in cursor.fetchall()]
     except Exception as e:
@@ -28714,6 +28719,95 @@ def _fetch_web_session_receipt_data(thread_id: str, user_id: int) -> dict | None
                 pass
 
 
+def _fetch_secret_reveal_state(thread_id: str) -> tuple:
+    """House of Secrets (docs/house-of-secrets.md): (secret, revealed) for a
+    game — a secret game is revealed once the host started it (or it ended).
+    Read straight from the games row, so it works for every server."""
+    conn = None
+    cursor = None
+    try:
+        conn = _db_get_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT game_started, status, game_data FROM games WHERE thread_id = %s LIMIT 1",
+            (str(thread_id),),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return (False, True)
+        try:
+            data = json.loads(row.get("game_data") or "{}") if isinstance(row.get("game_data"), str) else (row.get("game_data") or {})
+        except Exception:
+            data = {}
+        if not _casino_secret(data if isinstance(data, dict) else {}):
+            return (False, True)
+        revealed = bool(row.get("game_started")) or str(row.get("status") or "").lower() in ("ended", "cancelled")
+        return (True, revealed)
+    except Exception as e:
+        # Fail closed: an unreadable game keeps its secret for now.
+        print(f"[WARN] secret reveal state read failed for {thread_id}: {e}")
+        return (True, False)
+    finally:
+        if cursor is not None:
+            try:
+                cursor.close()
+            except Exception:
+                pass
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _fetch_web_session_sealed(thread_id: str, user_id: int) -> dict:
+    """House of Secrets: the focus path / achievement the Casino drew and
+    sealed for a run (web_sessions.sealed), or {} when there are none."""
+    conn = None
+    cursor = None
+    try:
+        conn = _db_get_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT sealed FROM web_sessions WHERE game_id = %s AND user_id = %s LIMIT 1",
+            (str(thread_id), int(user_id)),
+        )
+        row = cursor.fetchone()
+        raw = (row or {}).get("sealed")
+        value = json.loads(raw) if isinstance(raw, str) and raw else {}
+        return value if isinstance(value, dict) else {}
+    except Exception:
+        # No sealed column yet (no secret game has finished a run).
+        return {}
+    finally:
+        if cursor is not None:
+            try:
+                cursor.close()
+            except Exception:
+                pass
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _reveal_sealed_results(progress: dict | None, sealed: dict) -> dict | None:
+    """Put the sealed path / achievement in place of the Casino's placeholders."""
+    if not isinstance(progress, dict):
+        return progress
+    sealed = sealed or {}
+    results = dict(progress.get("results") or {}) if isinstance(progress.get("results"), dict) else {}
+    if results.get("path") == "Sealed Path":
+        # Not drawn yet (rare): the Casino draws it when the receipt opens.
+        results["path"] = sealed.get("path") or "on your receipt"
+    if results.get("achievements") == "Sealed Achievement":
+        results["achievements"] = sealed.get("achievements") or "on your receipt"
+        if sealed.get("achievementObjective"):
+            results["achievementObjective"] = sealed["achievementObjective"]
+    return {**progress, "results": results}
+
+
 def _format_web_receipt_lines(progress: dict | None) -> str:
     """Compact House Rules summary from the web run's saved results."""
     results = (progress or {}).get("results") or {}
@@ -28774,6 +28868,8 @@ async def receipt_dm_loop():
         if not events:
             return
         processed = []
+        # House of Secrets: (secret, revealed) per game, read once per tick.
+        reveal_states: dict = {}
         for ev in events:
             ev_id = int(ev.get("id") or 0)
             thread_id = str(ev.get("thread_id") or "")
@@ -28805,6 +28901,17 @@ async def receipt_dm_loop():
                     is_vip = False
                     data = None
                 else:
+                    # HOUSE OF SECRETS — the receipt names the sealed nation,
+                    # so it waits in the queue until the host starts the game;
+                    # this loop then sends it as the reveal.
+                    if thread_id not in reveal_states:
+                        reveal_states[thread_id] = await _run_mysql_io(
+                            _fetch_secret_reveal_state, thread_id,
+                            label="receipt dm secret check",
+                        )
+                    secret_game, revealed = reveal_states[thread_id]
+                    if secret_game and not revealed:
+                        continue
                     nation = await _run_mysql_io(
                         _fetch_user_reservation_slot, thread_id, user_id,
                         label="receipt dm nation lookup",
@@ -28818,6 +28925,12 @@ async def receipt_dm_loop():
                         progress = json.loads(progress) if isinstance(progress, str) and progress else None
                     except Exception:
                         progress = None
+                    if secret_game:
+                        sealed = await _run_mysql_io(
+                            _fetch_web_session_sealed, thread_id, user_id,
+                            label="receipt dm sealed values",
+                        )
+                        progress = _reveal_sealed_results(progress, sealed)
                     username = (data or {}).get("username")
                     try:
                         role_tier = int((data or {}).get("role_tier") or 3)
@@ -28874,7 +28987,11 @@ async def receipt_dm_loop():
                     else "*This link stays valid for 3 days and can be reopened anytime.*"
                 )
                 dm_embed = discord.Embed(
-                    title="🧾 House Receipt — Casino Run Complete",
+                    title=(
+                        "🗝️ House of Secrets — Your Nation Is Revealed"
+                        if not offline and reveal_states.get(thread_id, (False, True))[0]
+                        else "🧾 House Receipt — Casino Run Complete"
+                    ),
                     description=(
                         f"**Nation:** {flag} {nation}\n"
                         f"{rules_summary}\n\n"
@@ -29668,6 +29785,9 @@ def _sanitize_casino_settings(raw, major_level: str, minor_level: str) -> dict:
             "threshold": {"mode": "custom" if threshold.get("mode") == "custom" else "hours", "seconds": seconds},
             "degraded": {"major": level(degraded.get("major"), "verified"), "minor": level(degraded.get("minor"), "all")},
         },
+        # House of Secrets (docs/house-of-secrets.md): nation, path and
+        # achievement sealed until the start — only with the nation wheel on.
+        "secrets": source.get("secrets") is True and enabled("nation"),
     }
 
 
@@ -31554,6 +31674,9 @@ async def _process_web_coop(req: dict):
     requests = _coop_requests(game)
     now = int(time.time())
 
+    if action == "coop_request" and _casino_secret(game) and not game.get("game_started"):
+        # House of Secrets: a co-op request would tell who holds which nation.
+        return False, None, "❌ This is a House of Secrets game: nations are sealed until the start, so there's no co-op."
     if action == "coop_promote":
         return await _coop_make_main(actor, key, game, str(payload.get("user_id") or ""))
     if action == "coop_kick":
@@ -32762,6 +32885,18 @@ def _is_casino_game_dict(game: dict) -> bool:
     return bool(game.get("randomizer_only") or game.get("add_on") == "randomizer")
 
 
+def _casino_secret(game: dict) -> bool:
+    """A House of Secrets game (docs/house-of-secrets.md): players' nations
+    stay sealed until the host starts it. Read from the synced host_settings,
+    else the setup's casino_settings (like _casino_boxes)."""
+    if not isinstance(game, dict) or not _is_casino_game_dict(game):
+        return False
+    for source in (game.get("host_settings"), game.get("casino_settings")):
+        if isinstance(source, dict) and isinstance(source.get("randomizers"), dict) and source.get("randomizers"):
+            return source.get("secrets") is True
+    return False
+
+
 def _can_manage_casino_game(actor, game: dict) -> bool:
     if actor is None:
         return False
@@ -33355,6 +33490,8 @@ async def _process_web_casino_emergency_unreserve(req: dict):
     await _roster_drop_player_state(key, user_id)
 
     label = _pretty_reservation_name(keys[0])
+    # House of Secrets: only the host and co-hosts learn which nation it was.
+    public_label = "their sealed nation" if _casino_secret(game) else label
     player = await _web_fetch_member(user_id)
     name = getattr(player, "display_name", None) or _audit_who(user_id) or str(user_id)
     mode = str(game.get("mode") or "Game")
@@ -33386,13 +33523,13 @@ async def _process_web_casino_emergency_unreserve(req: dict):
     _audit_log("INFO", f"web emergency unreserve thread={key} user={user_id} slots={keys} hosts_dmed={notified}")
     audit_event(
         "roster", "emergency_unreserve",
-        f"{name} used Emergency Unreserve on {label} in a Casino game"
+        f"{name} used Emergency Unreserve on {public_label} in a Casino game"
         + (f" ({game['thread_name']})" if game.get("thread_name") else ""),
         actor_id=user_id, actor_name=name if name != str(user_id) else None,
         target_id=user_id, target_name=name, game_id=key,
-        details={"slots": keys, "reason": reason, "hosts_dmed": notified}, source="web",
+        details={"slots": keys if public_label == label else ["sealed"], "reason": reason, "hosts_dmed": notified}, source="web",
     )
-    return True, {"unreserved": label}, None
+    return True, {"unreserved": public_label}, None
 
 
 async def _process_web_casino_grant(req: dict):
