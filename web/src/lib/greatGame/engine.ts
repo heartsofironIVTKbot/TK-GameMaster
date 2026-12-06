@@ -1,3 +1,4 @@
+import { R56_DRAFT_LOCKS } from "./road56";
 import { MAJOR_TEAM_NAMES, PHASES, type GGAction, type GGConfig, type GGPerson, type GGPhase, type GGState, type GGTeam, type GGTurn } from "./model";
 
 /**
@@ -69,6 +70,18 @@ export function openMinors(config: GGConfig, teams: GGTeam[]): string[] {
     for (const pick of team.picks) if (pick) taken.add(pick);
   }
   return config.pool.filter((tag) => !taken.has(tag));
+}
+
+/** The major whose team alone may pick `tag` (the ruleset's draft locks), or null. */
+export function pickLock(config: GGConfig, tag: string): string | null {
+  const major = R56_DRAFT_LOCKS[tag];
+  return major && config.majors.includes(major) ? major : null;
+}
+
+/** Whether `team` may pick `tag` under the draft locks (bans are open to everyone). */
+export function canPick(config: GGConfig, team: Pick<GGTeam, "major">, tag: string): boolean {
+  const major = pickLock(config, tag);
+  return !major || team.major === major;
 }
 
 /** "Team Soviets" once the team's major is out, else "Team <captain>". */

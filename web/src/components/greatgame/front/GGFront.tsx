@@ -11,6 +11,7 @@ import { AnthemButton, AnthemLyrics, AnthemMini, useAnthem } from "./GGAnthem";
 import GGFrontScene, { type SceneMajor } from "./GGFrontScene";
 import GGFrontSteps from "./GGFrontSteps";
 import GGRoster from "./GGRoster";
+import GGRuleset from "./GGRuleset";
 import GGTeams from "./GGTeams";
 
 /**
@@ -23,7 +24,7 @@ import GGTeams from "./GGTeams";
 /** The dates. A null time shows as "time to be announced" and counts down in days. */
 export const GG_DATES: { key: string; label: string; date: string; time: string | null; confirmed: boolean; note: string }[] = [
   { key: "draft", label: "Draft part 2", date: "2026-12-06", time: null, confirmed: true, note: "Steps 5 to 8, live on stream: bans, the minor draft, assigning players and the lock" },
-  { key: "game", label: "Game day", date: "2026-12-27", time: null, confirmed: true, note: "Seven teams, one map, Road to 56" },
+  { key: "game", label: "Game day", date: "2026-12-27", time: null, confirmed: true, note: "Seven teams, one map, Road to 56. Kickoff around 17:00 CET, live on stream" },
 ];
 
 // Neon colours for the majors on the globe before teams own them.
@@ -106,8 +107,9 @@ export default function GGFront() {
             <a href="#draft">The draft</a>
             <a href="#majors">Majors</a>
             <a href="#fairness">Fairness</a>
-            <a href="#rules" className="is-rules">
-              <BookOpen size={15} aria-hidden /> Rules
+            <a href="#rules">Draft rules</a>
+            <a href="#ruleset" className="is-rules">
+              <BookOpen size={15} aria-hidden /> Ruleset
             </a>
           </div>
         </nav>
@@ -187,6 +189,7 @@ export default function GGFront() {
         {event && event.roster.length > 0 && <Players event={event} />}
         <Steps event={event} />
         <Rules event={event} />
+        <Ruleset />
         <Majors event={event} />
         <Fairness event={event} />
         <AnthemMini anthem={anthem} showLine={!heroVisible} />
@@ -363,6 +366,18 @@ function Rules({ event }: { event: GGPublic | null }) {
           </div>
         </aside>
       </div>
+    </section>
+  );
+}
+
+function Ruleset() {
+  return (
+    <section id="ruleset" className="ggf-section">
+      <SectionHead kicker="Ruleset" title="The game-day rulebook">
+        The official rules of the match: win conditions, the timeline, the draft locks, factory boosts, refereeing, conduct, diplomacy, warfare and every military branch.
+        Host and lead referee: Tommy. Co-referee: Niko.
+      </SectionHead>
+      <GGRuleset />
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import { drawFrom } from "./draw";
-import { NEUTRAL_TEAM_COLOR, membersOf, nameOf, nationsOf, openMinors, strengthOrder, turnDeadline } from "./engine";
+import { NEUTRAL_TEAM_COLOR, canPick, membersOf, nameOf, nationsOf, openMinors, pickLock, strengthOrder, teamNameFor, turnDeadline } from "./engine";
 import { PHASES, VALID_COLOR, type GGAction, type GGActionKind, type GGPerson, type GGPhase, type GGState, type GGTeam } from "./model";
 
 /**
@@ -321,6 +321,10 @@ function decideTurn(state: GGState, actor: GGActor, body: Record<string, unknown
         if (!state.config.pool.includes(tag)) return no("That nation isn't in the pool.");
         if (state.teams.some((other) => other.ban === tag)) return no(`${nameOf(state.config, tag)} is banned.`);
         if (state.teams.some((other) => other.picks.includes(tag))) return no(`${nameOf(state.config, tag)} is already picked.`);
+        // The ruleset's draft locks (organizer fixes, with a reason in the log, may overrule them).
+        if (normal && !canPick(state.config, team, tag)) {
+          return no(`${nameOf(state.config, tag)} can only be picked by ${teamNameFor(state.config, pickLock(state.config, tag), "")}.`);
+        }
       } else if (!org) return no("Pick a nation.");
       return action({ team: team.id, round, tag }, !normal);
     }
@@ -377,7 +381,8 @@ export function timeoutAction(state: GGState, seed: string, nextSeq: number, now
     }
   }
   if (state.phase === "draft" && state.turn.team && rules.pick === "random") {
-    const open = openMinors(state.config, state.teams);
+    const turnTeam = state.teams.find((team) => team.id === state.turn.team);
+    const open = openMinors(state.config, state.teams).filter((tag) => !turnTeam || canPick(state.config, turnTeam, tag));
     if (open.length) {
       return {
         by: "system",

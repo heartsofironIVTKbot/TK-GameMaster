@@ -67,4 +67,10 @@ export const R56_NAMES: Record<string, string> = {
   SAF: "South Africa",
 };
 
+/**
+ * The Great Game 2026 ruleset's draft locks: minors only one major's team may
+ * pick (anyone may still ban them). Applies only while that major is in the event.
+ */
+export const R56_DRAFT_LOCKS: Record<string, string> = { AUS: "GER", MAN: "JAP", YUG: "ITA" };
+
 export const R56_POOL = Object.keys(R56_NAMES).filter((tag) => !R56_MAJORS.includes(tag));

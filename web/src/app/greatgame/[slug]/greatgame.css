@@ -3275,3 +3275,19 @@
   bottom: calc(var(--gg-bar-h) + 14px);
   max-width: calc(100vw - 24px);
 }
+
+/* The ruleset's draft locks in the pool: a lock and the only major that may pick it. */
+.gg-pool-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding: 2px 4px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  background: rgba(255, 179, 71, 0.14);
+  color: #ffb347;
+}
+.gg-pool-nation.is-locked {
+  opacity: 0.5;
+}

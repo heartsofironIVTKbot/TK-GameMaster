@@ -17,7 +17,7 @@ register(
     }`),
 );
 
-const { buildState, draftOrder, strengthOrder, membersOf } = await import("../src/lib/greatGame/engine.ts");
+const { buildState, canPick, draftOrder, strengthOrder, membersOf } = await import("../src/lib/greatGame/engine.ts");
 const { decide, timeoutAction, colorDistance } = await import("../src/lib/greatGame/decide.ts");
 const { commitOf, drawFrom, newSeed } = await import("../src/lib/greatGame/fairness.ts");
 const { demoConfig, DEMO_ORGANIZER } = await import("../src/lib/greatGame/demo.ts");
@@ -98,7 +98,8 @@ test("a whole night: every slot fills, turns follow the agreed orders", () => {
   for (let i = 0; i < 21; i++) {
     const team = e.state().turn.team;
     assert.equal(e.state().turn.pick, i + 1);
-    e.run(e.captain(team), { kind: "pick.set", tag: free()[0] });
+    const mine = e.state().teams.find((t) => t.id === team);
+    e.run(e.captain(team), { kind: "pick.set", tag: free().find((tag) => canPick(e.config, mine, tag)) });
   }
   assert.equal(e.state().phase_done, true);
 
@@ -312,4 +313,43 @@ test("the front page shows line-ups once the recruits are dealt, and never bans,
   hidden(e.state());
   s = run(org, { kind: "phase.set", phase: "locked" });
   assert.ok(publicView(s).teams.every((t) => t.nations.length === 4 && t.players.every((p) => p.nation)));
+});
+
+test("draft locks: Austria only for Germany, Manchuria only for Japan, Yugoslavia only for Italy; anyone can ban them", () => {
+  const e = makeEvent();
+  playToDraft(e);
+  const team = (major) => e.state().teams.find((t) => t.major === major);
+  // Bans stay open: the Soviets (first to ban) may ban Yugoslavia.
+  e.run(e.captain(e.state().turn.team), { kind: "ban.set", tag: "YUG" });
+  const bans = ["FIN", "MEX", "POL", "SPR", "IRE", "CHI"];
+  for (const tag of bans) e.run(e.captain(e.state().turn.team), { kind: "ban.set", tag });
+  e.run(e.org, { kind: "phase.set", phase: "draft" });
+  // Italy picks first: Austria and Manchuria are refused, even for an organizer on Italy's turn.
+  assert.equal(e.state().turn.team, team("ITA").id);
+  assert.match(e.run(e.captain(team("ITA").id), { kind: "pick.set", tag: "AUS" }, { expectError: true }), /only be picked by Team Germany/);
+  assert.match(e.run(e.org, { kind: "pick.set", tag: "MAN" }, { expectError: true }), /only be picked by Team Japan/);
+  e.run(e.captain(team("ITA").id), { kind: "pick.set", tag: "BEL" });
+  // Japan picks next and may take Manchuria.
+  assert.equal(e.state().turn.team, team("JAP").id);
+  e.run(e.captain(team("JAP").id), { kind: "pick.set", tag: "MAN" });
+  assert.deepEqual(team("JAP").picks.filter(Boolean), ["MAN"]);
+  // An organizer fix (explicit round, logged with its reason) may overrule a lock.
+  e.run(e.org, { kind: "pick.set", team: team("ENG").id, round: 3, tag: "AUS", reason: "host ruling" });
+  assert.equal(e.log.at(-1).override, true);
+});
+
+test("a run-out pick clock never draws a locked nation for another team", () => {
+  const e = makeEvent();
+  e.config.on_timeout.pick = "random";
+  playToDraft(e);
+  for (const tag of ["FIN", "MEX", "POL", "SPR", "IRE", "CHI", "GRE"]) e.run(e.captain(e.state().turn.team), { kind: "ban.set", tag });
+  e.run(e.org, { kind: "phase.set", phase: "draft" });
+  // Leave only Austria and one other nation open, then let Italy's clock run out many times over seeds.
+  const s = e.state();
+  const keep = new Set(["AUS", "BEL"]);
+  const narrowed = { ...s, config: { ...s.config, pool: s.config.pool.filter((tag) => keep.has(tag) || s.teams.some((t) => t.ban === tag)) } };
+  for (let seq = 1; seq <= 40; seq++) {
+    const auto = timeoutAction(narrowed, e.seed, seq, e.now() + 10_000_000);
+    assert.equal(auto?.payload.tag, "BEL");
+  }
 });

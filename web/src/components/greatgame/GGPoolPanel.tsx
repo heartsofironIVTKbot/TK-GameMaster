@@ -1,7 +1,8 @@
 "use client";
 
-import { Search } from "lucide-react";
+import { Lock, Search } from "lucide-react";
 import { useMemo, useState } from "react";
+import { pickLock } from "@/lib/greatGame/engine";
 import type { GGState } from "@/lib/greatGame/model";
 import { Flag, nationName, teamById } from "./ggUi";
 
@@ -40,12 +41,30 @@ export default function GGPoolPanel({ state, onSelect }: { state: GGState; onSel
         </label>
       </div>
       <div className="gg-pool-grid">
-        {free.map((entry) => (
-          <button key={entry.tag} type="button" className="gg-pool-nation" onClick={() => onSelect(entry.tag)} title={entry.name}>
-            <Flag tag={entry.tag} w={30} h={19} />
-            <span className="truncate">{entry.name}</span>
-          </button>
-        ))}
+        {free.map((entry) => {
+          // The ruleset's draft locks: a small lock with the only major that may pick it.
+          const lock = pickLock(state.config, entry.tag);
+          const lockTeam = lock ? state.teams.find((team) => team.major === lock) : undefined;
+          const lockedOut = Boolean(state.phase === "draft" && lockTeam && turn && turn.id !== lockTeam.id);
+          return (
+            <button
+              key={entry.tag}
+              type="button"
+              className={`gg-pool-nation ${lockedOut ? "is-locked" : ""}`}
+              onClick={() => onSelect(entry.tag)}
+              title={lockTeam ? `${entry.name}: only ${lockTeam.name} can pick it` : entry.name}
+            >
+              <Flag tag={entry.tag} w={30} h={19} />
+              <span className="truncate">{entry.name}</span>
+              {lock && (
+                <span className="gg-pool-lock" aria-label={`only ${lockTeam?.name ?? lock} can pick it`}>
+                  <Lock size={10} aria-hidden />
+                  <Flag tag={lock} w={16} h={10} />
+                </span>
+              )}
+            </button>
+          );
+        })}
         {free.length === 0 && <p className="gg-teambox-sub col-span-2 px-1">No nation matches.</p>}
       </div>
       {bans.length > 0 && (

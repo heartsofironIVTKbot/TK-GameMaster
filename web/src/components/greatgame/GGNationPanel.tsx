@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import CountryDetailsDrawer from "@/components/CountryDetailsDrawer";
+import { pickLock } from "@/lib/greatGame/engine";
 import type { GGState } from "@/lib/greatGame/model";
 import { Flag, nationName, teamById } from "./ggUi";
 import type { GGViewerInfo } from "./useGreatGame";
@@ -41,6 +42,10 @@ export default function GGNationPanel({
   const inPool = state.config.pool.includes(tag);
   const free = inPool && !owner && !bannedBy;
   const mode = state.phase === "bans" ? "ban" : state.phase === "draft" ? "pick" : null;
+  // The ruleset's draft locks: only one major's team may pick this nation (anyone may ban it).
+  const lockMajor = pickLock(state.config, tag);
+  const lockTeam = lockMajor ? (state.teams.find((team) => team.major === lockMajor) ?? null) : null;
+  const lockedOut = Boolean(mode === "pick" && lockTeam && turn && turn.id !== lockTeam.id);
 
   // The status: one line on the plate, and the drawer's header chip.
   let status: { text: string; color: string; chip: string };
@@ -50,11 +55,21 @@ export default function GGNationPanel({
   else if (!inPool) status = { text: "Locked · not part of the draft", color: "var(--gg-fg-3)", chip: "bg-ink-800 text-ink-300" };
   else
     status = {
-      text: mode === "ban" ? "In the pool · bannable" : mode === "pick" ? "In the pool · free to pick" : "In the pool",
-      color: "var(--gg-ok)",
-      chip: "bg-emerald-950/80 text-emerald-300",
+      text: lockedOut
+        ? `Only ${lockTeam!.name} can pick it`
+        : mode === "ban"
+          ? lockTeam
+            ? `In the pool · bannable · only ${lockTeam.name} can pick it`
+            : "In the pool · bannable"
+          : mode === "pick"
+            ? "In the pool · free to pick"
+            : lockTeam
+              ? `In the pool · only ${lockTeam.name} can pick it`
+              : "In the pool",
+      color: lockedOut ? "#ffb347" : "var(--gg-ok)",
+      chip: lockedOut ? "bg-amber-950/80 text-amber-300" : "bg-emerald-950/80 text-emerald-300",
     };
-  const showAction = mode && canAct && free && turn;
+  const showAction = mode && canAct && free && turn && !lockedOut;
 
   return (
     <>
@@ -107,7 +122,12 @@ export default function GGNationPanel({
             You&apos;re an organizer: this {mode === "ban" ? "bans" : "picks"} for {turn.name}, on their turn.
           </p>
         )}
-        {mode && free && !canAct && turn && (
+        {lockedOut && free && (
+          <p className="gg-dock-note">
+            Draft lock: only {lockTeam!.name} can pick {name}. {turn!.name} can pick any other free nation.
+          </p>
+        )}
+        {mode && free && !canAct && !lockedOut && turn && (
           <p className="gg-dock-note">
             {turn.name} {mode === "ban" ? "ban" : "pick"} now. Only their captain and the organizers can {mode === "ban" ? "ban" : "pick"}.
           </p>

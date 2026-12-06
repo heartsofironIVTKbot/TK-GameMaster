@@ -1,9 +1,10 @@
 "use client";
 
-import { BookOpen, Puzzle, X } from "lucide-react";
+import { BookOpen, ExternalLink, Puzzle, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { PHASES, type GGState, type TimeoutRule } from "@/lib/greatGame/model";
 import { clock } from "./ggUi";
+import { GG_PREDRAFT_CHECKS, GG_RULESET_DOC } from "./ggRuleset";
 
 /**
  * The Rules and Mods panels from the top bar: side panels like the Log.
@@ -56,7 +57,7 @@ export function draftRules(timers: GGState["config"]["timers"], rules: GGState["
     },
     {
       title: "Minor draft",
-      text: `Three rounds in snake order (${n * 3} picks): the weakest major picks first, and the order reverses each round. ${clock(timers.pick)} per pick; if the clock runs out, ${onTimeout(rules.pick, "pick")}.`,
+      text: `Three rounds in snake order (${n * 3} picks): the weakest major picks first, and the order reverses each round. Draft locks: Austria can only be picked by Team Germany, Manchuria only by Team Japan and Yugoslavia only by Team Italy (any team may ban them). ${clock(timers.pick)} per pick; if the clock runs out, ${onTimeout(rules.pick, "pick")}.`,
     },
     {
       title: "Assign players",
@@ -96,6 +97,33 @@ export function GGRules({ state, onClose }: { state: GGState; onClose: () => voi
       <p className="mt-1 text-[13px] leading-snug" style={{ color: "var(--gg-fg-2)" }}>
         Organizers can pause, add time, undo and fix mistakes. Every change shows in the Log, with its reason.
       </p>
+      <h3 className="gg-disp mt-5 text-lg font-extrabold uppercase">Game-day rulebook</h3>
+      <p className="mt-1 text-[13px] leading-snug" style={{ color: "var(--gg-fg-2)" }}>
+        The pre-draft checks, to finalize with Tommy and every captain before the minor draft:
+      </p>
+      <ul className="mt-2 grid gap-2">
+        {GG_PREDRAFT_CHECKS.map((check) => (
+          <li key={check.title} className="gg-rule">
+            <b className="gg-digit" aria-hidden>
+              {check.icon}
+            </b>
+            <div>
+              <div className="gg-disp text-[16px] font-extrabold uppercase leading-tight">{check.title}</div>
+              <p className="mt-0.5 text-[13px] leading-snug" style={{ color: "var(--gg-fg-2)" }}>
+                {check.text}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <a className="gg-btn" href="/greatgame#ruleset" target="_blank" rel="noreferrer">
+          <BookOpen size={15} aria-hidden /> Full ruleset
+        </a>
+        <a className="gg-btn" href={GG_RULESET_DOC} target="_blank" rel="noreferrer">
+          <ExternalLink size={15} aria-hidden /> Official document
+        </a>
+      </div>
     </Shell>
   );
 }
