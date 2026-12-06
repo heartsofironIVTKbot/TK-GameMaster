@@ -58,7 +58,7 @@ export default function GGNationPanel({
 
   return (
     <>
-      <div className="absolute inset-x-0 bottom-0 top-[28px] z-[1000]" style={{ pointerEvents: "none" }}>
+      <div className="gg-nation-wrap absolute inset-x-0 bottom-0 top-[28px] z-[1000]" style={{ pointerEvents: "none" }}>
         <div style={{ pointerEvents: "auto" }}>
           <CountryDetailsDrawer
             selected={{ tag, name, slot_key: null }}

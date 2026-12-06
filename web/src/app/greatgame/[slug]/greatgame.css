@@ -3113,3 +3113,165 @@
     display: none;
   }
 }
+
+/* ---------- Phones: one sheet at a time, and a tab bar along the bottom ---------- */
+.gg[data-phone] {
+  /* Sheets start under the hanging monitor and stop at the tab bar. */
+  --gg-sheet-top: 152px;
+  --gg-bar-h: 60px;
+}
+.gg[data-phone] .gg-sheet,
+.gg[data-phone] .gg-pool,
+.gg[data-phone] aside.gg-panel,
+.gg[data-phone] .gg-ctl {
+  position: absolute;
+  top: var(--gg-sheet-top);
+  bottom: var(--gg-bar-h);
+  left: 0;
+  right: 0;
+  z-index: 1060;
+  width: auto;
+  border-left: 0;
+  border-right: 0;
+  border-top: 1px solid var(--gg-line-2);
+  border-radius: 0;
+}
+.gg[data-phone] aside.gg-panel,
+.gg[data-phone] .gg-ctl {
+  z-index: 1200;
+}
+.gg[data-phone] .gg-pool-grid {
+  gap: 6px;
+}
+.gg[data-phone] .gg-pool-nation,
+.gg[data-phone] .gg-pool-banned {
+  min-height: 40px;
+  font-size: 13.5px;
+}
+.gg[data-phone] .gg-pool-search input {
+  font-size: 16px; /* 16px: iPhones don't zoom the page into the field */
+}
+
+/* A selected nation: its drawer as a bottom sheet above the tab bar, the Ban / Lock in button over it. */
+.gg[data-phone] .gg-nation-wrap {
+  top: var(--gg-sheet-top);
+  bottom: var(--gg-bar-h);
+}
+.gg[data-phone] .gg-dock {
+  bottom: calc(var(--gg-bar-h) + 14px);
+  left: 50%;
+  width: calc(100vw - 20px);
+  max-width: none;
+  gap: 8px;
+}
+.gg[data-phone] .gg-dock-plate {
+  display: none; /* the drawer's chip already says it */
+}
+.gg[data-phone] .gg-dock-glow {
+  max-width: 100%;
+}
+.gg[data-phone] .gg-dock-btn {
+  max-width: 100%;
+  height: 58px;
+  padding: 0 24px;
+  font-size: 23px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Step 7: the line-up board across the bottom. */
+.gg[data-phone] .gg-lineup {
+  left: 50%;
+  bottom: calc(var(--gg-bar-h) + 8px);
+  width: calc(100vw - 16px);
+  max-height: calc(100% - var(--gg-sheet-top) - var(--gg-bar-h) - 16px);
+  overflow-y: auto;
+}
+
+.gg-phonebar {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 1250;
+  display: flex;
+  align-items: stretch;
+  height: var(--gg-bar-h);
+  padding: 0 4px;
+  background: linear-gradient(180deg, #170c33, #0b0619);
+  border-top: 2px solid rgba(255, 43, 214, 0.55);
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.5);
+}
+.gg-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 0;
+  background: none;
+  color: var(--gg-fg-2);
+  font: 700 10.5px/1 var(--gg-body);
+  letter-spacing: 0.02em;
+  -webkit-tap-highlight-color: transparent;
+}
+.gg-tab span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gg-tab[aria-pressed="true"] {
+  color: var(--gg-cyan);
+  box-shadow: inset 0 3px 0 var(--gg-cyan);
+  background: rgba(34, 229, 255, 0.08);
+}
+.gg-phonebar-sound {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 4px;
+}
+.gg-phonebar-sound .gg-btn {
+  min-height: 36px;
+  padding: 0 8px;
+}
+.gg-phonebar .gg-music-panel {
+  top: auto;
+  bottom: calc(100% + 12px);
+  right: -2px;
+  width: min(300px, calc(100vw - 16px));
+  max-height: calc(100vh - 240px);
+  overflow-y: auto;
+}
+
+/* Step 8: the final lobby as one column between the monitor and the tab bar. */
+.gg[data-phone] .gg-finale {
+  inset: var(--gg-sheet-top) 0 var(--gg-bar-h) 0;
+  place-items: start center;
+  padding: 14px 12px 20px;
+}
+.gg[data-phone] .gg-finale-head {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+}
+.gg[data-phone] .gg-finale-head > :last-child {
+  justify-self: center;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.gg[data-phone] .gg-finale-stamp {
+  font-size: 30px;
+}
+.gg[data-phone] .gg-finale-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.gg[data-phone] .gg-finale-toggle {
+  left: 50%;
+  bottom: calc(var(--gg-bar-h) + 14px);
+  max-width: calc(100vw - 24px);
+}

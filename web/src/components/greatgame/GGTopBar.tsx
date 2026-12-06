@@ -226,6 +226,7 @@ export default function GGTopBar({
   scratchTeam = null,
   mode = "live",
   music,
+  buttons = true,
 }: {
   state: GGState;
   now: number;
@@ -240,6 +241,8 @@ export default function GGTopBar({
   mode?: "live" | "replay";
   /** The music button (live room only). */
   music?: ReactNode;
+  /** false on a phone: the buttons live in the tab bar at the bottom instead. */
+  buttons?: boolean;
 }) {
   const banner = bannerFor(state, now, scratchTeam);
   const readouts = readoutsFor(state, now, scratchTeam);
@@ -256,8 +259,8 @@ export default function GGTopBar({
   const path = neonPath(width);
 
   const accent = banner.color ?? "#ff2bd6";
-  // On the map steps the monitor is short, so the map under it stays in view.
-  const slim = state.phase === "bans" || state.phase === "draft" || state.phase === "assign";
+  // On the map steps the monitor is short, so the map under it stays in view (on a phone, always).
+  const slim = !buttons || state.phase === "bans" || state.phase === "draft" || state.phase === "assign";
   // The last ten seconds: the clock goes red and pulses, with a tick each second.
   const urgent = banner.left !== null && banner.left !== undefined && banner.left > 0 && banner.left <= 10 && !state.paused;
   const second = urgent ? Math.ceil(banner.left!) : null;
@@ -400,6 +403,7 @@ export default function GGTopBar({
       </div>
 
       {/* Right: only the space right of the notch. */}
+      {buttons && (
       <div className="@container pointer-events-none absolute right-4 top-[18px] flex justify-end" style={{ left: `calc(50% + ${NOTCH_W / 2 + 18}px)` }}>
         <div className="pointer-events-auto flex min-w-0 items-center gap-2">
           <button
@@ -430,6 +434,7 @@ export default function GGTopBar({
           {right}
         </div>
       </div>
+      )}
     </header>
   );
 }
