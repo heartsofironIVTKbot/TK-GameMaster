@@ -14,6 +14,7 @@ import type {
   StandingStatus,
   TrustedRoad,
 } from "@/lib/playerTypes";
+import { VERIFIED_TRACKS } from "@/lib/memberRolesTypes";
 import { formatRelative } from "@/lib/timeEngine";
 
 /**
@@ -209,7 +210,7 @@ export function PortfolioBody({ portfolio, playerView = false }: { portfolio: Pl
       </section>
 
       {/* Road to Trusted */}
-      <RoadCard title="Road to Trusted" hint={`${portfolio.trusted[0]?.required ?? 5} commends, Verified role, no game ban`}>
+      <RoadCard title="Road to Trusted" hint={`${portfolio.trusted[0]?.required ?? 5} commends, the mode's Verified role, no game ban`}>
         {portfolio.trusted.map((road) => (
           <TrustedRow key={road.mode} road={road} />
         ))}
@@ -398,7 +399,8 @@ function ProgressRow({ label, value, goal, barClass }: { label: string; value: n
 function TrustedRow({ road }: { road: TrustedRoad }) {
   const trusted = road.has_role ?? (road.commends >= road.required && road.verified && !road.banned);
   const blockers = [
-    !road.verified && "Needs the Verified role",
+    // Each mode has its own Verified role (RP Verified, Hist Verified), as the Roles panel shows.
+    !road.verified && `Needs ${VERIFIED_TRACKS.find((entry) => entry.track === road.mode)?.label ?? "the Verified role"}`,
     road.banned && "Game banned",
   ].filter((value): value is string => Boolean(value));
   const missing = Math.max(0, road.required - road.commends);
