@@ -4,7 +4,7 @@ import { BookOpen, ExternalLink, Puzzle, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { PHASES, type GGState, type TimeoutRule } from "@/lib/greatGame/model";
 import { clock } from "./ggUi";
-import { GG_PREDRAFT_CHECKS, GG_RULESET_DOC } from "./ggRuleset";
+import { GG_PREDRAFT_RULES, GG_RULESET_DOC } from "./ggRuleset";
 
 /**
  * The Rules and Mods panels from the top bar: side panels like the Log.
@@ -97,22 +97,17 @@ export function GGRules({ state, onClose }: { state: GGState; onClose: () => voi
       <p className="mt-1 text-[13px] leading-snug" style={{ color: "var(--gg-fg-2)" }}>
         Organizers can pause, add time, undo and fix mistakes. Every change shows in the Log, with its reason.
       </p>
-      <h3 className="gg-disp mt-5 text-lg font-extrabold uppercase">Game-day rulebook</h3>
+      <h3 className="gg-disp mt-5 text-lg font-extrabold uppercase">Ruleset</h3>
       <p className="mt-1 text-[13px] leading-snug" style={{ color: "var(--gg-fg-2)" }}>
-        The pre-draft checks, to finalize with Tommy and every captain before the minor draft:
+        To discuss with Tommy and the team captains before the draft:
       </p>
       <ul className="mt-2 grid gap-2">
-        {GG_PREDRAFT_CHECKS.map((check) => (
-          <li key={check.title} className="gg-rule">
-            <b className="gg-digit" aria-hidden>
-              {check.icon}
-            </b>
-            <div>
-              <div className="gg-disp text-[16px] font-extrabold uppercase leading-tight">{check.title}</div>
-              <p className="mt-0.5 text-[13px] leading-snug" style={{ color: "var(--gg-fg-2)" }}>
-                {check.text}
-              </p>
-            </div>
+        {GG_PREDRAFT_RULES.map((rule) => (
+          <li key={rule.n} className="gg-rule">
+            <b className="gg-digit">{rule.n}</b>
+            <p className="text-[13px] leading-snug" style={{ color: "var(--gg-fg-2)" }}>
+              {rule.text}
+            </p>
           </li>
         ))}
       </ul>

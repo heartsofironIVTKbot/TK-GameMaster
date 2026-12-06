@@ -12,6 +12,7 @@ import GGFrontScene, { type SceneMajor } from "./GGFrontScene";
 import GGFrontSteps from "./GGFrontSteps";
 import GGRoster from "./GGRoster";
 import GGRuleset from "./GGRuleset";
+import { GG_RULESET_HOSTS } from "../ggRuleset";
 import GGTeams from "./GGTeams";
 
 /**
@@ -373,9 +374,8 @@ function Rules({ event }: { event: GGPublic | null }) {
 function Ruleset() {
   return (
     <section id="ruleset" className="ggf-section">
-      <SectionHead kicker="Ruleset" title="The game-day rulebook">
-        The official rules of the match: win conditions, the timeline, the draft locks, factory boosts, refereeing, conduct, diplomacy, warfare and every military branch.
-        Host and lead referee: Tommy. Co-referee: Niko.
+      <SectionHead kicker="Ruleset" title="The Great Game 2026 ruleset">
+        The rules of the match. Host & referees: {GG_RULESET_HOSTS}.
       </SectionHead>
       <GGRuleset />
     </section>

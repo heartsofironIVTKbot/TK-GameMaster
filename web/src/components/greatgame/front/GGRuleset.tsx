@@ -1,63 +1,65 @@
 "use client";
 
 import { ExternalLink } from "lucide-react";
-import { GG_PREDRAFT_CHECKS, GG_RULESET, GG_RULESET_DOC, GG_RULESET_FACTS, splitLead, type GGRule, type GGRuleGroup } from "../ggRuleset";
+import { GG_FACTORY_BOOSTS, GG_RULESET_DOC, GG_RULESET_INTRO, GG_WAR_TIMELINE, numberedRules } from "../ggRuleset";
 
 /**
- * The front page's game-day rulebook (#ruleset): the key facts, the three
- * pre-draft checks, then every section of the official ruleset as a fold-out
- * (the first one open), with a link to the official document.
+ * The front page's ruleset (#ruleset), laid out like the official document:
+ * win conditions and the minor draft, the factory boosts and the war
+ * timeline, then the 79 numbered rules under their headings.
  */
 export default function GGRuleset() {
   return (
     <div className="ggf-rb">
-      <div className="ggf-rb-facts">
-        {GG_RULESET_FACTS.map((fact) => (
-          <div key={fact.label} className="ggf-rb-fact">
-            <small>
-              <span aria-hidden>{fact.icon}</span> {fact.label}
-            </small>
-            <b>{fact.value}</b>
-            <span>{fact.note}</span>
+      <div className="ggf-rb-top">
+        {GG_RULESET_INTRO.map((part) => (
+          <div key={part.title} className="ggf-rb-card">
+            <h3>{part.title}</h3>
+            <ul className="ggf-rb-list">
+              {part.items.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
           </div>
         ))}
+        <div className="ggf-rb-card">
+          <h3>Balancing factory boost</h3>
+          <Table table={GG_FACTORY_BOOSTS} />
+        </div>
+        <div className="ggf-rb-card">
+          <h3>War timeline</h3>
+          <Table table={GG_WAR_TIMELINE} />
+        </div>
       </div>
 
-      <div className="ggf-rb-checks">
-        <h3>⚠️ Pre-draft checks</h3>
-        <p>Reviewed and finalized with Tommy and all team captains before the minor draft begins.</p>
-        <ul>
-          {GG_PREDRAFT_CHECKS.map((check) => (
-            <li key={check.title}>
-              <b>
-                <span aria-hidden>{check.icon}</span> {check.title}
-              </b>
-              <span>{check.text}</span>
-            </li>
+      <div className="ggf-rb-card">
+        <h3>Rules</h3>
+        <div className="ggf-rb-rules">
+          {numberedRules().map((group) => (
+            <section key={group.title} className="ggf-rb-group">
+              <h4>{group.title}</h4>
+              <ol className="ggf-rb-list is-numbered" start={group.start}>
+                {group.rules.map((rule) => (
+                  <li key={rule.n}>
+                    {rule.text}
+                    {rule.discuss && <span className="ggf-rb-check">Discuss before the draft</span>}
+                    {rule.sub && (
+                      <ol className="ggf-rb-sub">
+                        {rule.sub.map((sub) => (
+                          <li key={sub}>{sub}</li>
+                        ))}
+                      </ol>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </section>
           ))}
-        </ul>
-      </div>
-
-      <div className="ggf-rb-sections">
-        {GG_RULESET.map((section, i) => (
-          <details key={section.id} id={`ruleset-${section.id}`} className="ggf-rb-section" open={i === 0}>
-            <summary>
-              <span className="ggf-rules-n">{String(i + 1).padStart(2, "0")}</span>
-              <span className="ggf-rb-title">
-                <span aria-hidden>{section.icon}</span> {section.title}
-              </span>
-            </summary>
-            <div className="ggf-rb-body">
-              {section.groups.map((group, g) => (
-                <Group key={g} group={group} />
-              ))}
-            </div>
-          </details>
-        ))}
+        </div>
       </div>
 
       <p className="ggf-rb-foot">
-        Tommy&apos;s decision is final: he may overrule, amend or interpret any rule during the match.{" "}
+        Tommy&apos;s decision is final.{" "}
         <a className="ggf-link" href={GG_RULESET_DOC} target="_blank" rel="noreferrer">
           The official ruleset <ExternalLink size={13} aria-hidden style={{ display: "inline", verticalAlign: "-1px" }} />
         </a>
@@ -66,77 +68,38 @@ export default function GGRuleset() {
   );
 }
 
-function Group({ group }: { group: GGRuleGroup }) {
-  const List = group.numbered ? "ol" : "ul";
+function Table({ table }: { table: { head: string[]; rows: string[][]; phoneHide?: number[] } }) {
+  const hide = (c: number) => (table.phoneHide?.includes(c) ? "is-phone-hidden" : undefined);
   return (
-    <div className="ggf-rb-group">
-      {group.title && <h4>{group.title}</h4>}
-      {group.intro && <p className="ggf-rb-intro">{group.intro}</p>}
-      {group.rules && (
-        <List className={`ggf-rb-list ${group.numbered ? "is-numbered" : ""}`}>
-          {group.rules.map((rule, i) => (
-            <Rule key={i} rule={rule} />
-          ))}
-        </List>
-      )}
-      {group.table && (
-        <div className="ggf-rb-table-wrap">
-          <table className="ggf-rb-table">
-            <thead>
-              <tr>
-                {group.table.head.map((cell, c) => (
-                  <th key={cell} className={group.table?.phoneHide?.includes(c) ? "is-phone-hidden" : undefined}>
+    <div className="ggf-rb-table-wrap">
+      <table className="ggf-rb-table">
+        <thead>
+          <tr>
+            {table.head.map((cell, c) => (
+              <th key={cell} className={hide(c)}>
+                {cell}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row) => (
+            <tr key={row[0]}>
+              {row.map((cell, c) =>
+                c === 0 ? (
+                  <th key={c} className={hide(c)}>
                     {cell}
                   </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {group.table.rows.map((row) => (
-                <tr key={row[0]}>
-                  {row.map((cell, c) => {
-                    const hide = group.table?.phoneHide?.includes(c) ? "is-phone-hidden" : undefined;
-                    return c === 0 ? (
-                      <th key={c} className={hide}>
-                        {cell}
-                      </th>
-                    ) : (
-                      <td key={c} className={hide}>
-                        {cell}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+                ) : (
+                  <td key={c} className={hide(c)}>
+                    {cell}
+                  </td>
+                ),
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
-  );
-}
-
-function Rule({ rule }: { rule: GGRule }) {
-  const entry = typeof rule === "string" ? { text: rule } : rule;
-  const { lead, rest } = splitLead(entry.text);
-  return (
-    <li>
-      {entry.check && <span className="ggf-rb-check">Pre-draft check</span>}
-      {lead && <b>{lead}: </b>}
-      {rest}
-      {entry.sub && (
-        <ul className="ggf-rb-sub">
-          {entry.sub.map((sub) => {
-            const part = splitLead(sub);
-            return (
-              <li key={sub}>
-                {part.lead && <b>{part.lead}: </b>}
-                {part.rest}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </li>
   );
 }
