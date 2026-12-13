@@ -292,10 +292,13 @@ async function paidByNation(guildId: string, gameId: string): Promise<Map<string
     return out;
   }
   await ensureTables();
+  // A payout the bot refused paid nothing, so it doesn't use up the bounty.
   const [rows] = await getPool().query<RowDataPacket[]>(
-    `SELECT victim_nation, SUM(delta_commends) AS total FROM wanted_ledger
-     WHERE guild_id = ? AND game_id = ? AND victim_nation IS NOT NULL AND role <> 'manual'
-     GROUP BY victim_nation`,
+    `SELECT l.victim_nation, SUM(l.delta_commends) AS total FROM wanted_ledger l
+     LEFT JOIN web_schedule_requests r ON r.request_id = l.commend_request_id
+     WHERE l.guild_id = ? AND l.game_id = ? AND l.victim_nation IS NOT NULL AND l.role <> 'manual'
+       AND (r.status IS NULL OR r.status <> 'error')
+     GROUP BY l.victim_nation`,
     [guildId, gameId],
   );
   for (const row of rows) out.set(String(row.victim_nation), num(row.total));
@@ -753,6 +756,13 @@ async function insertRequestWithId(
   reason: string,
   gameId: string | null,
 ): Promise<void> {
+  // The bot ties a commend to a game only once that game has ended, so a
+  // payout during the game goes in untied (its reason still names the game).
+  let tiedGame: string | null = null;
+  if (gameId && SNOWFLAKE_RE.test(gameId)) {
+    const game = await loadGame(gameId, host.guild_id).catch(() => null);
+    if (game && phaseOf(game, nowSec()) === "ended") tiedGame = gameId;
+  }
   await insertRequest({
     requestId,
     action: "moderation",
@@ -766,7 +776,7 @@ async function insertRequestWithId(
       mode,
       amount: Math.abs(amount),
       reason: reason.slice(0, 1000),
-      game_id: gameId && SNOWFLAKE_RE.test(gameId) ? gameId : null,
+      game_id: tiedGame,
     },
   });
 }
@@ -894,7 +904,8 @@ async function reverse(host: HostProfile, raw: unknown): Promise<WantedResult> {
         victim_nation: row.victim_nation,
         delta_stars: delta,
         stars_after: rated || delta !== 0 ? after : null,
-        delta_commends: -row.delta_commends,
+        // Nothing to take back when the bot refused the payout.
+        delta_commends: refused ? 0 : -row.delta_commends,
         commend_mode: row.commend_mode,
         commend_request_id: requestId,
         reason,
@@ -908,7 +919,7 @@ async function reverse(host: HostProfile, raw: unknown): Promise<WantedResult> {
     return out;
   });
   for (const take of takes) {
-    await insertRequestWithId(host, take.requestId, take.userId, take.amount, take.mode, `Wanted reversal: ${reason}`, take.gameId);
+    await insertRequestWithId(host, take.requestId, take.userId, take.amount, take.mode, `Wanted reversal${entry.game_name ? ` (${entry.game_name})` : ""}: ${reason}`, take.gameId);
   }
   const summary = entry.kill_id
     ? `Reversed the kill of ${entry.victim_nation ?? "a nation"}${entry.game_name ? ` in ${entry.game_name}` : ""} (${written.length} player${written.length === 1 ? "" : "s"})`
