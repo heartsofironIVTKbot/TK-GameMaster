@@ -2527,7 +2527,8 @@ MODE_CONFIG = {
         "banned_role_id": ROLE_IDS["HOI4_RP_BANNED"],
         "mod_links": [
             "[Road to 56 Mod](https://steamcommunity.com/sharedfiles/filedetails/?id=820260968)",
-            "[New TK RT56 RP Submod](https://steamcommunity.com/sharedfiles/filedetails/?id=3846729201)"
+            "[RT56 RP Sub-mod](https://steamcommunity.com/sharedfiles/filedetails/?id=2790635823)",
+            "[RT56 TK Sub-mod](https://steamcommunity.com/sharedfiles/filedetails/?id=3342783457)"
         ],
         "rule_links": [
             "[Road to 56 Ruleset](https://docs.google.com/document/d/1lstrrv8anR71-eaFWZP39Fg3dYK-c9MYLMvlZIBy2eM/edit?usp=sharing)"
@@ -35271,10 +35272,11 @@ def _public_log_channel_for_base(base_mode) -> int:
     return 0
 
 
-# TommyKay's own submods, by Steam Workshop id: never in another server's defaults.
+# TommyKay's Road to 56 submods, by Steam Workshop id: never in another server's defaults.
 TK_MOD_IDS = {
-    "3846729201",  # New TK RT56 RP Submod
-    "3342783457",  # TommyKay R56RP Submod (replaced 2026-12-01)
+    "3342783457",  # RT56 TK Sub-mod
+    "2790635823",  # RT56 RP Sub-mod (TommyKay's list again since 2026-12-13)
+    "3846729201",  # New TK RT56 RP Submod (used 2026-12-01 to 12-13)
 }
 
 
@@ -36136,10 +36138,9 @@ def _home_modes_to_add(stored) -> list[str]:
     return [key for key, _ in BUILTIN_MODES if key not in modes and key in _HOME_MODE_SEED]
 
 
-# Mods GameMaster no longer offers, by Steam Workshop id (Niko, 2026-11-26).
-RETIRED_MOD_IDS = {
-    "2790635823",  # The Road to 56 RP Submod
-}
+# Mods GameMaster no longer offers, by Steam Workshop id. Empty: the Road to
+# 56 RP Submod (2790635823), retired 2026-11-26, is back since 2026-12-13.
+RETIRED_MOD_IDS: set[str] = set()
 
 
 def _is_retired_mod(entry) -> bool:
@@ -36188,30 +36189,33 @@ async def _retire_mods() -> None:
             print(f"⚠️ Retiring mods for {gid} failed: {e}")
 
 
-# The home server's mods that moved to a new Workshop page: old id -> new entry (Niko, 2026-12-01).
+# The home server's mods that changed: old id -> the entries that take its place.
+# 2026-12-01 New TK RT56 RP Submod (3846729201) replaced TommyKay's submod;
+# 2026-12-13 Road to 56 is back to its two original submods (Niko).
 REPLACED_MODS = {
-    "3342783457": {
-        "name": "New TK RT56 RP Submod",
-        "link": "https://steamcommunity.com/sharedfiles/filedetails/?id=3846729201",
-    },
+    "3846729201": [
+        {"name": "RT56 RP Sub-mod", "link": "https://steamcommunity.com/sharedfiles/filedetails/?id=2790635823"},
+        {"name": "RT56 TK Sub-mod", "link": "https://steamcommunity.com/sharedfiles/filedetails/?id=3342783457"},
+    ],
 }
 
 
 def _with_replaced_mods(entries) -> list[dict]:
     """A mod list with replaced mods swapped in place, each new one listed once."""
     entries = list(entries or [])
-    new_ids = {_workshop_id(new) for new in REPLACED_MODS.values()}
+    new_ids = {_workshop_id(new) for news in REPLACED_MODS.values() for new in news}
     if not any(_workshop_id(entry) in REPLACED_MODS for entry in entries):
         return entries
     out, placed = [], set()
     for entry in entries:
-        entry = dict(REPLACED_MODS.get(_workshop_id(entry)) or entry)
-        mod_id = _workshop_id(entry)
-        if mod_id in new_ids:
-            if mod_id in placed:
-                continue
-            placed.add(mod_id)
-        out.append(entry)
+        for item in REPLACED_MODS.get(_workshop_id(entry)) or [entry]:
+            item = dict(item)
+            mod_id = _workshop_id(item)
+            if mod_id in new_ids:
+                if mod_id in placed:
+                    continue
+                placed.add(mod_id)
+            out.append(item)
     return out
 
 
@@ -36232,7 +36236,7 @@ async def _replace_home_mods() -> None:
                 continue
             mode["mod_links"] = _with_replaced_mods(mode["mod_links"])
             hit.append(key)
-        if hit and await _save_bot_settings(GUILD_ID, merged, summary="Standard mods: TommyKay's submod is now New TK RT56 RP Submod"):
+        if hit and await _save_bot_settings(GUILD_ID, merged, summary="Standard mods: Road to 56 is back to the RT56 RP and TK Sub-mods"):
             rt.settings = merged
             _apply_settings(rt, merged)
             print(f"⚙️ Replaced mods swapped in {', '.join(hit)}.")

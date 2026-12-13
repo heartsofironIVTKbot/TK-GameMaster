@@ -160,8 +160,8 @@ export function validatePresetInput(raw: unknown, modeNations: string[] | null):
 }
 
 /** A stored preset document (lenient: anything malformed falls back to standard). */
-/** Mods GameMaster no longer offers, by Steam Workshop id (2026-11-26): The Road to 56 RP Submod. */
-export const RETIRED_MOD_IDS = new Set(["2790635823"]);
+/** Mods GameMaster no longer offers, by Steam Workshop id. Empty: the Road to 56 RP Submod is back (2026-12-13). */
+export const RETIRED_MOD_IDS = new Set<string>();
 
 export function isRetiredMod(entry: { link: string }): boolean {
   const id = /[?&]id=(\d+)/.exec(entry.link)?.[1];
@@ -176,8 +176,11 @@ export function withoutRetiredMods(data: PresetData): PresetData {
 }
 
 /** The home server's mods that moved to a new Workshop page (as bot.py.py REPLACED_MODS). */
-export const REPLACED_MODS: Record<string, { name: string; link: string }> = {
-  "3342783457": { name: "New TK RT56 RP Submod", link: "https://steamcommunity.com/sharedfiles/filedetails/?id=3846729201" },
+export const REPLACED_MODS: Record<string, { name: string; link: string }[]> = {
+  "3846729201": [
+    { name: "RT56 RP Sub-mod", link: "https://steamcommunity.com/sharedfiles/filedetails/?id=2790635823" },
+    { name: "RT56 TK Sub-mod", link: "https://steamcommunity.com/sharedfiles/filedetails/?id=3342783457" },
+  ],
 };
 
 const workshopId = (entry: { link: string }) => /[?&]id=(\d+)/.exec(entry.link)?.[1] ?? "";
@@ -185,10 +188,10 @@ const workshopId = (entry: { link: string }) => /[?&]id=(\d+)/.exec(entry.link)?
 /** A saved home-server preset with replaced mods swapped in place, each new one listed once. */
 export function withReplacedMods(data: PresetData): PresetData {
   if (!data.mods?.some((entry) => workshopId(entry) in REPLACED_MODS)) return data;
-  const newIds = new Set(Object.values(REPLACED_MODS).map(workshopId));
+  const newIds = new Set(Object.values(REPLACED_MODS).flat().map(workshopId));
   const placed = new Set<string>();
   const mods = data.mods
-    .map((entry) => REPLACED_MODS[workshopId(entry)] ?? entry)
+    .flatMap((entry) => REPLACED_MODS[workshopId(entry)] ?? [entry])
     .filter((entry) => {
       const id = workshopId(entry);
       if (!newIds.has(id)) return true;

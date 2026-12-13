@@ -1,7 +1,9 @@
 """Retired mods and appeal tickets (Niko, 2026-11-26).
 
-1. The Road to 56 RP Submod is retired: gone from the bot's own lists, and a
-   startup step takes it out of every server's saved standard mod lists.
+1. Retiring a mod: a startup step takes it out of every server's saved
+   standard mod lists. (The Road to 56 RP Submod was retired 2026-11-26 and
+   is back on TommyKay's list since 2026-12-13, so nothing is retired now:
+   the step is tested with it retired for the test.)
    Games already announced keep their own copy; scheduled games still on the
    mode's standard list get that list (with the submod) written onto the
    slot first, so they keep it too.
@@ -38,14 +40,18 @@ TK = {"name": "New TK RT56 RP Submod", "link": "https://steamcommunity.com/share
 names = lambda links: [e["name"] for e in links or []]
 
 # --- 1a. The bot's own lists --------------------------------------------------
-check("the retired submod is recognised by its Workshop id", gm._is_retired_mod(RETIRED) and not gm._is_retired_mod(R56))
-check("the bot's own Roleplay list no longer has it", RETIRED["name"] not in names(gm._HOME_MODE_SEED["Roleplay"]["mod_links"]),
+check("nothing is retired now", not gm.RETIRED_MOD_IDS and not gm._is_retired_mod(RETIRED))
+check("the bot's own Roleplay list has the RP Sub-mod again", "RT56 RP Sub-mod" in names(gm._HOME_MODE_SEED["Roleplay"]["mod_links"]),
       gm._HOME_MODE_SEED["Roleplay"])
-check("a new server's Roleplay list no longer has it",
-      RETIRED["name"] not in names(gm._default_guild_settings("X")["modes"]["Roleplay"]["mod_links"]))
-check("the home server's first settings keep the other mods",
-      names(gm._fresh_home_settings("TK")["modes"]["Roleplay"]["mod_links"]) == ["Road to 56 Mod", "New TK RT56 RP Submod"],
+check("a new server's Roleplay list doesn't",
+      names(gm._default_guild_settings("X")["modes"]["Roleplay"]["mod_links"]) == ["Road to 56 Mod"],
+      gm._default_guild_settings("X")["modes"]["Roleplay"]["mod_links"])
+check("the home server's first settings have the three mods",
+      names(gm._fresh_home_settings("TK")["modes"]["Roleplay"]["mod_links"]) == ["Road to 56 Mod", "RT56 RP Sub-mod", "RT56 TK Sub-mod"],
       gm._fresh_home_settings("TK")["modes"]["Roleplay"]["mod_links"])
+
+# The step itself, with the submod retired for the test.
+gm.RETIRED_MOD_IDS = {"2790635823"}
 
 # --- 1b. The startup step -----------------------------------------------------
 GID = 900000000000000777
@@ -97,6 +103,7 @@ writes.clear()
 saves.clear()
 asyncio.run(gm._retire_mods())
 check("a second start does nothing", not writes and not saves, (writes, saves))
+gm.RETIRED_MOD_IDS = set()
 
 # --- 2. Appeals open tickets -----------------------------------------------------
 dm_embed = discord.Embed(title="Moderation Update (Roleplay)")

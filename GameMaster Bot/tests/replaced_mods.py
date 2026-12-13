@@ -1,9 +1,12 @@
-"""TommyKay's submod moved to a new Workshop page (Niko, 2026-12-01).
+"""Road to 56's mods on TommyKay's server (Niko).
 
-1. The bot's Roleplay list has "New TK RT56 RP Submod"; other servers'
-   defaults never do (its name no longer says TommyKay, so the id decides).
-2. A startup step swaps the old entry in the home server's saved lists only,
-   in place, and a second start does nothing.
+2026-12-01 "New TK RT56 RP Submod" replaced TommyKay's submod; 2026-12-13
+Road to 56 is back to its two original submods.
+
+1. The bot's Roleplay list is Road to 56 + RT56 RP Sub-mod + RT56 TK
+   Sub-mod; other servers' defaults are only Road to 56 (the id decides).
+2. A startup step swaps New TK RT56 RP Submod for the two sub-mods in the
+   home server's saved lists only, in place, and a second start does nothing.
 
 Loads bot.py.py without starting the bot or touching any database.
 Run from the repo root with the bot's packages installed:
@@ -28,13 +31,14 @@ def check(name, ok, detail=""):
 
 
 PAGE = "https://steamcommunity.com/sharedfiles/filedetails/?id="
-OLD = {"name": "TommyKay R56RP Submod", "link": PAGE + "3342783457"}
-NEW = {"name": "New TK RT56 RP Submod", "link": PAGE + "3846729201"}
+OLD = {"name": "New TK RT56 RP Submod", "link": PAGE + "3846729201"}
+RP = {"name": "RT56 RP Sub-mod", "link": PAGE + "2790635823"}
+TKM = {"name": "RT56 TK Sub-mod", "link": PAGE + "3342783457"}
 R56 = {"name": "Road to 56 Mod", "link": PAGE + "820260968"}
 OTHER = {"name": "Own mod", "link": PAGE + "1"}
 
 # --- 1. The bot's own lists ---------------------------------------------------
-check("the home list is Road to 56 + the new submod", gm._HOME_MODE_SEED["Roleplay"]["mod_links"] == [R56, NEW],
+check("the home list is Road to 56 + the two sub-mods", gm._HOME_MODE_SEED["Roleplay"]["mod_links"] == [R56, RP, TKM],
       gm._HOME_MODE_SEED["Roleplay"]["mod_links"])
 new_server = gm._default_guild_settings("X")["modes"]["Roleplay"]["mod_links"]
 check("a new server's list is only Road to 56", new_server == [R56], new_server)
@@ -43,10 +47,10 @@ check("a new server's runtime has only Road to 56", runtime == gm._md_links([R56
 
 # --- 2. Swapping a list -------------------------------------------------------
 swap = gm._with_replaced_mods
-check("swapped in place", swap([R56, OLD, OTHER]) == [R56, NEW, OTHER], swap([R56, OLD, OTHER]))
-check("a renamed entry with the old link is swapped too", swap([{**OLD, "name": "TK sub"}]) == [NEW])
-check("the old link with extra parameters is swapped too", swap([{**OLD, "link": OLD["link"] + "&searchtext=tk"}]) == [NEW])
-check("already added by hand: listed once", swap([R56, OLD, NEW]) == [R56, NEW], swap([R56, OLD, NEW]))
+check("swapped in place", swap([R56, OLD, OTHER]) == [R56, RP, TKM, OTHER], swap([R56, OLD, OTHER]))
+check("a renamed entry with the old link is swapped too", swap([{**OLD, "name": "TK sub"}]) == [RP, TKM])
+check("the old link with extra parameters is swapped too", swap([{**OLD, "link": OLD["link"] + "&searchtext=tk"}]) == [RP, TKM])
+check("already added by hand: listed once", swap([R56, RP, OLD, TKM]) == [R56, RP, TKM], swap([R56, RP, OLD, TKM]))
 check("other lists are unchanged", swap([R56, OTHER]) == [R56, OTHER] and swap(None) == [])
 
 # --- 3. The startup step ------------------------------------------------------
@@ -73,7 +77,7 @@ saves.clear()
 save_ok = True
 asyncio.run(gm._replace_home_mods())
 want = copy.deepcopy(saved)
-want["modes"]["Roleplay"]["mod_links"] = [R56, NEW]
+want["modes"]["Roleplay"]["mod_links"] = [R56, RP, TKM]
 check("only the home server is saved, once", [s[0] for s in saves] == [gm.GUILD_ID], [s[0] for s in saves])
 check("only that entry changed", bool(saves) and saves[0][1] == want)
 check("the runtime has it and applied it", gm._rt(gm.GUILD_ID).settings == want and applied == [want])
