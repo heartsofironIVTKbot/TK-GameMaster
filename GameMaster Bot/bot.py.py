@@ -18993,6 +18993,21 @@ async def _resolve_game_thread(guild, thread_id):
 
 
 _game_start_locks: dict[str, asyncio.Lock] = {}
+_PROCESS_STARTED_AT = int(time.time())
+
+
+async def _save_starting_game(thread_id_str: str, game: dict) -> None:
+    """Save only the game being started, and try again when the database stalls.
+    The whole games file rewrites every game and reservation: during the rush
+    before a start that took over 25s and stopped it (2026-12-13)."""
+    for attempt in range(1, 4):
+        try:
+            return await save_single_game(thread_id_str, game, rewrite_reservations=False)
+        except TimeoutError as e:
+            if attempt == 3:
+                raise
+            print(f"[WARN] saving the starting game {thread_id_str} failed (attempt {attempt}/3): {e}")
+            await asyncio.sleep(2)
 
 
 async def _game_start_core(guild, actor, thread_id_str: str, *, game_id: str, password: str, checksum: str,
@@ -19054,7 +19069,8 @@ async def _game_start_core(guild, actor, thread_id_str: str, *, game_id: str, pa
         started_at = int(fresh_game.get("game_start_started_at") or 0)
         # A start that stopped with an error doesn't block pressing Start again (2026-11-13).
         failed_at = int(fresh_game.get("game_start_failed_at") or 0)
-        if started_at and failed_at < started_at and int(time.time()) - started_at < 600:
+        # Nor does one cut off by a bot restart (2026-12-13).
+        if started_at >= _PROCESS_STARTED_AT and failed_at < started_at and int(time.time()) - started_at < 600:
             raise GameLifecycleError("ℹ️ This game is already being started.")
         fresh_game["game_start_started_at"] = int(time.time())
         fresh_game["archive_layout"] = _archive_layout_snapshot(fresh_game)
@@ -19062,7 +19078,7 @@ async def _game_start_core(guild, actor, thread_id_str: str, *, game_id: str, pa
         checksum_changed = bool(scheduled_checksum and scheduled_checksum != checksum)
         if checksum_changed:
             fresh_game["scheduled_checksum"] = checksum
-        await save_single_game(thread_id_str, fresh_game, rewrite_reservations=False)
+        await _save_starting_game(thread_id_str, fresh_game)
         games_data, game = fresh_games, fresh_game
 
     # The live game post goes up the moment the host presses Start game.
@@ -19092,7 +19108,14 @@ async def _game_start_core(guild, actor, thread_id_str: str, *, game_id: str, pa
         vc_ids,
         game_mode,
     )
-    await write_json(GAMES_FILE, games_data)
+    try:
+        await _save_starting_game(thread_id_str, game)
+    except Exception:
+        # Not saved: nothing would ever delete these, and a retry makes new ones.
+        for field in ("temp_vc_categories", "temp_vc_channels", "temp_gamer_pass_role", "reservation_vc_map"):
+            game.pop(field, None)
+        await cleanup_game_voice_channels(guild, cat_ids, vc_ids, role_id)
+        raise
 
     await progress("✅ **Channels created** — configuring permissions…")
 
@@ -19118,7 +19141,11 @@ async def _game_start_core(guild, actor, thread_id_str: str, *, game_id: str, pa
     game.pop("participation_tracker_activate_at", None)
     game.pop("participation_tracker_activated_at", None)
     game.pop("game_start_started_at", None)
-    await write_json(GAMES_FILE, games_data)
+    try:
+        await _save_starting_game(thread_id_str, game)
+    except Exception as e:
+        # The channels are up: go on, the next save stores it.
+        print(f"[WARN] could not save the start of {thread_id_str} yet: {e}")
 
 
     game_info_channel = bot.get_channel(game_info_channel_id)
@@ -19154,7 +19181,7 @@ async def _game_start_core(guild, actor, thread_id_str: str, *, game_id: str, pa
     game["attendance_log_suggestions"] = []
     game.pop("attendance_live_check", None)
     _attendance_meta(game, guild)
-    await write_json(GAMES_FILE, games_data)
+    await _save_starting_game(thread_id_str, game)
     record_attendance_event(
         thread_id_str,
         "game_started",
