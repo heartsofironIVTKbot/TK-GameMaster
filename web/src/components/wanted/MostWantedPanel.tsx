@@ -15,7 +15,12 @@ import { StarRow } from "./parts";
 const REFRESH_MS = 30_000;
 
 /** The board of a Wanted game (null while loading, or when it isn't one). */
-export function useWantedBoard(gameId: string | null): WantedBoard | null {
+/**
+ * The Wanted board of one game. `rosterKey` is any string that changes when the
+ * map's reservations change: the board reloads at once instead of waiting for
+ * the next 30-second refresh.
+ */
+export function useWantedBoard(gameId: string | null, rosterKey = ""): WantedBoard | null {
   const [state, setState] = useState<{ id: string; board: WantedBoard | null } | null>(null);
   useEffect(() => {
     if (!gameId) return undefined;
@@ -37,7 +42,7 @@ export function useWantedBoard(gameId: string | null): WantedBoard | null {
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [gameId]);
+  }, [gameId, rosterKey]);
   return gameId && state?.id === gameId ? state.board : null;
 }
 

@@ -10,7 +10,7 @@ import { demoLobbyState } from "@/lib/liveDemo";
 import { branchOfMode } from "@/lib/hostBranches";
 import { lookupMembers } from "@/lib/memberDirectory";
 import { getRequest, insertRequest, isSchedulerDemo } from "@/lib/scheduleStore";
-import type { HostProfile } from "@/lib/scheduleTypes";
+import type { DirectoryMember, HostProfile } from "@/lib/scheduleTypes";
 import {
   COOP_STARS,
   WANTED_MAX_COMMEND_CHANGE,
@@ -440,6 +440,12 @@ function ratingTime(raw: RawAttendanceGame): number {
   return num(raw.data.game_started_at) || (raw.data.game_started ? num(raw.start_timestamp) : 0) || nowSec();
 }
 
+/** A player's name as the rest of the site shows it: in-game nickname first. */
+function memberName(names: Map<string, DirectoryMember>, id: string): string {
+  const member = names.get(id);
+  return member?.ingame_nickname || member?.display_name || member?.username || `#${id}`;
+}
+
 async function buildBoard(raw: RawAttendanceGame, guildId: string, forHost: boolean): Promise<WantedBoard> {
   const seats = seatsOf(raw);
   const mains = seats.filter((seat) => seat.kind === "main");
@@ -450,12 +456,9 @@ async function buildBoard(raw: RawAttendanceGame, guildId: string, forHost: bool
     starsNow(guildId, mainIds),
     starChangesSince(guildId, mainIds, at),
     paidByNation(guildId, gameId),
-    lookupMembers(seats.map((seat) => seat.user_id), guildId),
+    lookupMembers(seats.map((seat) => seat.user_id), guildId, true),
   ]);
-  const nameOf = (id: string) => {
-    const member = names.get(id);
-    return member?.display_name || member?.username || `#${id}`;
-  };
+  const nameOf = (id: string) => memberName(names, id);
   const nations: WantedNation[] = mains.map((seat) => {
     const playerStars = current.has(seat.user_id) ? Math.max(0, (current.get(seat.user_id) ?? 0) - (since.get(seat.user_id) ?? 0)) : null;
     const coops = seats
@@ -707,8 +710,8 @@ async function recordKill(host: HostProfile, raw: unknown): Promise<WantedResult
     await insertRequestWithId(host, row.commend_request_id as string, item.userId, item.amount, mode, `Wanted bounty for ${victimNation} (${name}): ${reason}`, id);
   }
 
-  const names = await lookupMembers(people.map((entry) => entry.userId), host.guild_id);
-  const nameOf = (userId: string) => names.get(userId)?.display_name || names.get(userId)?.username || `#${userId}`;
+  const names = await lookupMembers(people.map((entry) => entry.userId), host.guild_id, true);
+  const nameOf = (userId: string) => memberName(names, userId);
   const killer = collectors[0];
   const summary = `${nameOf(killer.userId)} (${killer.seat.nation}) killed ${victimNation}${
     collectors.length > 1 ? `, helped by ${collectors.slice(1).map((entry) => `${nameOf(entry.userId)} (${entry.seat.nation})`).join(", ")}` : ""
@@ -825,8 +828,8 @@ async function adjust(host: HostProfile, raw: unknown, setTo: boolean): Promise<
   if (requestId && mode) {
     await insertRequestWithId(host, requestId, userId, commends, mode, `Wanted adjustment${game ? ` (${gameName(game)})` : ""}: ${reason}`, row.game_id);
   }
-  const names = await lookupMembers([userId], host.guild_id);
-  const who = names.get(userId)?.display_name || names.get(userId)?.username || `#${userId}`;
+  const names = await lookupMembers([userId], host.guild_id, true);
+  const who = memberName(names, userId);
   const summary = setTo
     ? `${who}'s stars set to ${row.stars_after} (${tierOf(row.stars_after)})`
     : `${who}: ${row.delta_stars !== 0 ? `${signed(row.delta_stars)} stars` : ""}${row.delta_stars !== 0 && commends !== 0 ? ", " : ""}${commends !== 0 ? `${signed(commends)} commends` : ""}`;

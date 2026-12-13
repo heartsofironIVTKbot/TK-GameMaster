@@ -142,7 +142,7 @@ export default function WantedPanel({
                 </div>
               )}
               {tool === "adjust" && <AdjustForm key={`adjust-${nonce}`} player={player} playerName={playerName} onDone={applied} />}
-              {tool === "set" && <SetForm key={`set-${nonce}`} player={player} playerName={playerName} onDone={applied} />}
+              {tool === "set" && <SetForm key={`set-${nonce}-${player.stars ?? "unrated"}`} player={player} playerName={playerName} onDone={applied} />}
             </>
           )}
 

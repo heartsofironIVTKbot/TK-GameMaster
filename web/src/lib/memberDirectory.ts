@@ -117,8 +117,12 @@ export async function searchMembers(query: string, guildId?: string): Promise<Di
   }
 }
 
-/** Names/avatars for reserved players (best effort: empty when unavailable). */
-export async function lookupMembers(ids: string[], guildId?: string): Promise<Map<string, DirectoryMember>> {
+/**
+ * Names/avatars for reserved players (best effort: empty when unavailable).
+ * `withNicknames` also reads each player's HOI4 in-game nickname, the name the
+ * map, the Host Tool and the Database show first.
+ */
+export async function lookupMembers(ids: string[], guildId?: string, withNicknames = false): Promise<Map<string, DirectoryMember>> {
   const unique = [...new Set(ids)].filter((id) => /^\d{5,25}$/.test(id));
   if (unique.length === 0) return new Map();
   if (isSchedulerDemo()) return demoMembersById(unique);
@@ -128,7 +132,7 @@ export async function lookupMembers(ids: string[], guildId?: string): Promise<Ma
       `SELECT ${COLUMNS} FROM web_member_directory WHERE guild_id = ? AND user_id IN (${idList(unique)})`,
       [guild, ...unique],
     );
-    const nicknames = new Map<string, string | null>();
+    const nicknames = withNicknames ? await nicknamesFor(rows.map((row) => row.user_id)) : new Map<string, string | null>();
     return new Map(rows.map((row) => [row.user_id, toMember(row, nicknames)]));
   } catch {
     return new Map();

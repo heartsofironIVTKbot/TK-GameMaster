@@ -693,7 +693,11 @@ export default function Home() {
       ? selectedThread
       : null;
   // Wanted games (docs/wanted-system.md): the bounties panel and each row's ★.
-  const wantedBoard = useWantedBoard(activeGame?.wanted && mapThread ? mapThread : null);
+  const wantedRosterKey = useMemo(
+    () => reservations.map((reservation) => `${reservation.slot_key}:${reservation.user_id}`).sort().join("|"),
+    [reservations],
+  );
+  const wantedBoard = useWantedBoard(activeGame?.wanted && mapThread ? mapThread : null, wantedRosterKey);
   const wantedRatings = useWantedRatings(wantedBoard);
   const lobbyName = activeGame?.thread_name?.trim() || "GameMaster · HOI4";
   const sessionTime = formatSessionTime(activeGame?.start_timestamp) || "Start time to be announced";
