@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Star } from "lucide-react";
 import "@/app/greatgame/[slug]/greatgame.css";
 import { brush, digit } from "@/app/greatgame/fonts";
@@ -99,6 +100,10 @@ export default function WantedPoster({ poster }: { poster: Poster }) {
             {new Date(poster.last_kill.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
           </p>
         )}
+
+        <Link href="/wanted" className="mt-3 inline-block text-[12px] font-semibold text-[#22e5ff] hover:underline">
+          Wanted Hall of Fame →
+        </Link>
       </div>
     </section>
   );

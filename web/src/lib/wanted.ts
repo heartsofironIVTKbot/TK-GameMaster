@@ -3,6 +3,7 @@ import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/prom
 import { getPool } from "@/lib/db";
 import { HOME_GUILD_ID } from "@/lib/currentGuild";
 import { recordAudit } from "@/lib/auditLog";
+import { TtlCache } from "@/lib/ttlCache";
 import { GAME_ACTIVITY_SQL, GAME_COLUMNS, rawGames, stableId, type GameRow, type RawAttendanceGame } from "@/lib/attendance";
 import { loadRaw, phaseOf } from "@/lib/gameControl";
 import { demoControlRaw } from "@/lib/gameControlDemo";
@@ -29,6 +30,10 @@ import {
   type WantedGameOption,
   type WantedNation,
   type WantedPlayer,
+  type WantedHall,
+  type WantedHallGame,
+  type WantedHallPerson,
+  type WantedHallRow,
   type WantedPoster,
   type WantedRole,
   type WantedRosterPlayer,
@@ -529,6 +534,211 @@ async function wantedGamesOf(userId: string, guildId: string): Promise<RawAttend
     [guildId, userId],
   );
   return rawGames(rows);
+}
+
+// --- Hall of Fame ----------------------------------------------------------------
+
+const HALL_TOP = 10;
+const HALL_GAMES = 30;
+const hallCache = new TtlCache<WantedHall>(30_000, 50);
+
+/** Every ledger row of a server, oldest first. */
+async function allLedgerRows(guildId: string): Promise<LedgerRow[]> {
+  if (isSchedulerDemo()) {
+    return demo()
+      .ledger.filter((row) => row.guild_id === guildId)
+      .sort((a, b) => a.created_at - b.created_at || a.id - b.id);
+  }
+  await ensureTables();
+  const [rows] = await getPool().query<RowDataPacket[]>(
+    "SELECT * FROM wanted_ledger WHERE guild_id = ? ORDER BY created_at ASC, id ASC LIMIT 50000",
+    [guildId],
+  );
+  return rows.map(ledgerRow);
+}
+
+/** Everyone's stars on a server, highest first. */
+async function allStars(guildId: string): Promise<{ user_id: string; stars: number }[]> {
+  if (isSchedulerDemo()) {
+    const prefix = `${guildId}:`;
+    return [...demo().stars.entries()]
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([key, stars]) => ({ user_id: key.slice(prefix.length), stars }))
+      .sort((a, b) => b.stars - a.stars);
+  }
+  await ensureTables();
+  const [rows] = await getPool().query<RowDataPacket[]>(
+    "SELECT user_id, stars FROM wanted_stars WHERE guild_id = ? AND stars > 0 ORDER BY stars DESC LIMIT 100",
+    [guildId],
+  );
+  return rows.map((row) => ({ user_id: String(row.user_id), stars: num(row.stars) }));
+}
+
+/** A server's Wanted games, newest first. */
+async function allWantedGames(guildId: string): Promise<RawAttendanceGame[]> {
+  if (isSchedulerDemo()) return demoControlRaw().filter((raw) => raw.data.wanted === true);
+  const [rows] = await getPool().query<GameRow[]>(
+    `SELECT ${GAME_COLUMNS} FROM games
+     WHERE guild_id = ? AND JSON_UNQUOTE(JSON_EXTRACT(game_data, '$.wanted')) = 'true'
+     ORDER BY ${GAME_ACTIVITY_SQL} DESC LIMIT ${HALL_GAMES * 2}`,
+    [guildId],
+  );
+  return rawGames(rows);
+}
+
+/**
+ * Who held the most stars for longest: replays every star change (reversals
+ * included, as they happened). Ties keep the player already on top.
+ */
+function longestOnTop(rows: LedgerRow[], now: number): { user_id: string; seconds: number; current: boolean } | null {
+  const stars = new Map<string, number>();
+  const held = new Map<string, number>();
+  let leader: string | null = null;
+  let since = 0;
+  for (const row of rows) {
+    if (row.stars_after === null) continue;
+    if (leader) held.set(leader, (held.get(leader) ?? 0) + Math.max(0, row.created_at - since));
+    since = row.created_at;
+    stars.set(row.user_id, row.stars_after);
+    const top = Math.max(0, ...stars.values());
+    if (top === 0) leader = null;
+    else if (!leader || (stars.get(leader) ?? 0) < top) {
+      leader = [...stars.entries()].filter(([, value]) => value === top).map(([id]) => id).sort()[0];
+    }
+  }
+  if (leader) held.set(leader, (held.get(leader) ?? 0) + Math.max(0, now - since));
+  const best = [...held.entries()].sort((a, b) => b[1] - a[1])[0];
+  return best && best[1] > 0 ? { user_id: best[0], seconds: best[1], current: best[0] === leader } : null;
+}
+
+async function buildHall(guildId: string): Promise<WantedHall> {
+  const [rows, starRows, rawList] = await Promise.all([allLedgerRows(guildId), allStars(guildId), allWantedGames(guildId)]);
+  const statuses = await requestStatuses(rows.filter((row) => row.delta_commends > 0));
+  const standing = rows.filter((row) => row.role !== "reversal" && row.reversed_by === null);
+  const paidOf = (row: LedgerRow) =>
+    (row.role === "killer" || row.role === "helper") && row.delta_commends > 0 && (!row.commend_request_id || statuses.get(row.commend_request_id)?.status !== "error")
+      ? row.delta_commends
+      : 0;
+
+  // Leaderboards.
+  const tally = (pick: (row: LedgerRow) => number) => {
+    const out = new Map<string, number>();
+    for (const row of standing) {
+      const value = pick(row);
+      if (value > 0) out.set(row.user_id, (out.get(row.user_id) ?? 0) + value);
+    }
+    return [...out.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, HALL_TOP);
+  };
+  const collected = tally(paidOf);
+  const kills = tally((row) => (row.role === "killer" ? 1 : 0));
+  const assists = tally((row) => (row.role === "helper" ? 1 : 0));
+  const deaths = tally((row) => (row.role === "victim" || row.role === "coop" ? 1 : 0));
+  const stars = starRows.filter((row) => row.stars > 0).slice(0, HALL_TOP).map((row) => [row.user_id, row.stars] as [string, number]);
+
+  // Kills, grouped.
+  const groups = new Map<string, LedgerRow[]>();
+  for (const row of standing) {
+    if (!row.kill_id) continue;
+    const list = groups.get(row.kill_id) ?? [];
+    list.push(row);
+    groups.set(row.kill_id, list);
+  }
+  const killList = [...groups.values()]
+    .map((group) => {
+      const killer = group.find((row) => row.role === "killer") ?? null;
+      return {
+        killer,
+        game_id: group[0].game_id,
+        game_name: group[0].game_name,
+        at: group[0].created_at,
+        victim_nation: group[0].victim_nation ?? "?",
+        helpers: group.filter((row) => row.role === "helper").length,
+        commends: group.reduce((sum, row) => sum + paidOf(row), 0),
+      };
+    })
+    .filter((kill) => kill.killer);
+
+  // Records.
+  const biggest = [...killList].sort((a, b) => b.commends - a.commends || a.at - b.at)[0];
+  const perGame = new Map<string, { user_id: string; game_name: string | null; kills: number }>();
+  for (const kill of killList) {
+    const key = `${kill.killer?.user_id}:${kill.game_id}`;
+    const entry = perGame.get(key) ?? { user_id: kill.killer?.user_id as string, game_name: kill.game_name, kills: 0 };
+    entry.kills += 1;
+    perGame.set(key, entry);
+  }
+  const mostInGame = [...perGame.values()].sort((a, b) => b.kills - a.kills)[0];
+  const onTop = longestOnTop(rows, nowSec());
+
+  // Games.
+  const games = rawList.filter((raw) => phaseOfGame(raw) !== "cancelled").slice(0, HALL_GAMES);
+  const boards = await Promise.all(games.map((raw) => buildBoard(raw, guildId, false).catch(() => null)));
+
+  // Names.
+  const ids = new Set<string>([...collected, ...kills, ...assists, ...deaths, ...stars].map(([id]) => id));
+  for (const kill of killList) if (kill.killer) ids.add(kill.killer.user_id);
+  if (mostInGame) ids.add(mostInGame.user_id);
+  if (onTop) ids.add(onTop.user_id);
+  for (const row of standing) if (paidOf(row) > 0) ids.add(row.user_id);
+  const names = await lookupMembers([...ids], guildId, true);
+  const person = (id: string): WantedHallPerson => ({ user_id: id, name: memberName(names, id), avatar_url: names.get(id)?.avatar_url ?? null });
+  const board = (list: [string, number][]): WantedHallRow[] => list.map(([id, value]) => ({ ...person(id), value }));
+
+  const hallGames: WantedHallGame[] = games.map((raw, index) => {
+    const id = stableId(raw);
+    const top = boards[index]?.nations[0] ?? null;
+    const earned = new Map<string, number>();
+    for (const row of standing) {
+      if (row.game_id !== id) continue;
+      const value = paidOf(row);
+      if (value > 0) earned.set(row.user_id, (earned.get(row.user_id) ?? 0) + value);
+    }
+    const earner = [...earned.entries()].sort((a, b) => b[1] - a[1])[0];
+    return {
+      game_id: id,
+      name: gameName(raw),
+      mode: raw.mode ?? "Unknown",
+      phase: phaseOfGame(raw),
+      at: num(raw.data.game_started_at) || raw.start_timestamp || null,
+      top_wanted: top ? { nation: top.nation, rating: top.rating, bounty: top.bounty, player: top.player ? person(top.player.user_id) : null } : null,
+      top_earner: earner ? { ...person(earner[0]), commends: earner[1] } : null,
+      kills: killList
+        .filter((kill) => kill.game_id === id)
+        .sort((a, b) => a.at - b.at)
+        .map((kill) => ({
+          at: kill.at,
+          victim_nation: kill.victim_nation,
+          killer: kill.killer ? person(kill.killer.user_id) : null,
+          killer_nation: kill.killer?.nation ?? null,
+          helpers: kill.helpers,
+          commends: kill.commends,
+        })),
+    };
+  });
+
+  return {
+    totals: {
+      games: games.length,
+      kills: killList.length,
+      commends: standing.reduce((sum, row) => sum + paidOf(row), 0),
+    },
+    boards: { stars: board(stars), collected: board(collected), kills: board(kills), assists: board(assists), deaths: board(deaths) },
+    records: {
+      biggest_bounty:
+        biggest && biggest.commends > 0 && biggest.killer
+          ? { ...person(biggest.killer.user_id), commends: biggest.commends, victim_nation: biggest.victim_nation, game_name: biggest.game_name, at: biggest.at }
+          : null,
+      most_kills_in_game: mostInGame ? { ...person(mostInGame.user_id), kills: mostInGame.kills, game_name: mostInGame.game_name } : null,
+      longest_on_top: onTop ? { ...person(onTop.user_id), seconds: onTop.seconds, current: onTop.current } : null,
+    },
+    games: hallGames,
+  };
+}
+
+/** A server's Wanted Hall of Fame (cached for 30 seconds; the preview is never cached). */
+export async function getWantedHall(guildId: string): Promise<WantedHall> {
+  if (isSchedulerDemo()) return buildHall(guildId);
+  return hallCache.get(guildId, () => buildHall(guildId));
 }
 
 /** A player's stars, history and the Wanted games they were in. Hosts only. */

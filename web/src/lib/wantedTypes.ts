@@ -198,6 +198,57 @@ export interface WantedPoster {
   last_kill: { victim_nation: string; game_name: string | null; at: number } | null;
 }
 
+/** One person on the Hall of Fame. */
+export interface WantedHallPerson {
+  user_id: string;
+  name: string;
+  avatar_url: string | null;
+}
+
+export interface WantedHallRow extends WantedHallPerson {
+  value: number;
+}
+
+/** One Wanted game on the Hall of Fame, with its kills in order. */
+export interface WantedHallGame {
+  game_id: string;
+  name: string;
+  mode: string;
+  phase: "announced" | "live" | "ended" | "cancelled";
+  /** When it started (or is due to). */
+  at: number | null;
+  /** The #1 Most Wanted at the start (ratings are fixed then). */
+  top_wanted: { nation: string; rating: number; bounty: number; player: WantedHallPerson | null } | null;
+  /** Who collected the most commends in it. */
+  top_earner: (WantedHallPerson & { commends: number }) | null;
+  kills: {
+    at: number;
+    victim_nation: string;
+    killer: WantedHallPerson | null;
+    killer_nation: string | null;
+    helpers: number;
+    commends: number;
+  }[];
+}
+
+/** GET /api/wanted/hall: the server's Wanted Hall of Fame (public). */
+export interface WantedHall {
+  totals: { games: number; kills: number; commends: number };
+  boards: {
+    stars: WantedHallRow[];
+    collected: WantedHallRow[];
+    kills: WantedHallRow[];
+    assists: WantedHallRow[];
+    deaths: WantedHallRow[];
+  };
+  records: {
+    biggest_bounty: (WantedHallPerson & { commends: number; victim_nation: string; game_name: string | null; at: number }) | null;
+    most_kills_in_game: (WantedHallPerson & { kills: number; game_name: string | null }) | null;
+    longest_on_top: (WantedHallPerson & { seconds: number; current: boolean }) | null;
+  };
+  games: WantedHallGame[];
+}
+
 // --- Requests ------------------------------------------------------------------
 
 export interface WantedKillPayload {

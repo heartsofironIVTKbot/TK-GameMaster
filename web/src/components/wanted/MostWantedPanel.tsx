@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { ChevronDown, Crosshair } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { canonicalName } from "@/data/nationCategories";
@@ -115,6 +116,11 @@ export default function MostWantedPanel({ board, onFocus }: { board: WantedBoard
             );
           })}
         </ol>
+      )}
+      {open && (
+        <Link href="/wanted" className="block px-3 pb-2.5 text-right text-[11.5px] font-semibold text-amber-300 hover:underline">
+          Hall of Fame →
+        </Link>
       )}
     </section>
   );

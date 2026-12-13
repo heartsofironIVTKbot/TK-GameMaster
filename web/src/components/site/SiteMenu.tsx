@@ -7,6 +7,7 @@ import {
   Globe,
   CalendarDays,
   ClipboardCheck,
+  Crosshair,
   Database,
   History,
   Layers,
@@ -39,6 +40,7 @@ export type SitePage =
   | "map"
   | "archive"
   | "roleplay"
+  | "wanted"
   | "profile"
   | "tickets"
   | "calendar"
@@ -60,6 +62,7 @@ export const PAGE_ICONS: Record<SitePage, LucideIcon> = {
   map: MapIcon,
   archive: Archive,
   roleplay: ScrollText,
+  wanted: Crosshair,
   profile: UserRound,
   tickets: Ticket,
   calendar: CalendarDays,
@@ -87,6 +90,7 @@ export interface SiteLink {
 const PLAYER_LINKS: SiteLink[] = [
   { page: "map", href: "/map", label: "Map", hint: "Reserve your nation" },
   { page: "archive", href: "/archive", label: "Archive", hint: "Every game, its players and its roleplay" },
+  { page: "wanted", href: "/wanted", label: "Wanted", hint: "The Hall of Fame: bounties, kills and the Most Wanted" },
   { page: "profile", href: "/profile", label: "My profile", hint: "Your games, commends and roles" },
   { page: "tickets", href: "/tickets", label: "My tickets", hint: "Closed tickets you can read" },
 ];

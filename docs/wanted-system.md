@@ -2,7 +2,8 @@
 
 *Planned 2026-12-13. Status: **v1 built** 2026-12-13 (setup switch, stars, the
 map, Record a kill, Adjust, Set stars, Reverse); **v2 built** 2026-12-13
-(posters, the Great Game top bar and music, Discord posts); v3 not yet.* A special game mode
+(posters, the Great Game top bar and music, Discord posts); **v3 built**
+2026-12-13 (the Hall of Fame).* A special game mode
 for TommyKay's HOI4 Sunday games, about once a month. Every player has a
 public bounty on their head. Killing someone pays commendation points outside
 the game, and stars move up and down with every kill, so strong players become
@@ -152,6 +153,22 @@ Built in v2:
   afterwards in the mode's "Live game posts" channel. Mentions show names but
   never ping.
 
+Built in v3:
+
+- **Hall of Fame** at `/wanted` (in the menu under Play as "Wanted", and linked
+  from every poster and the map's Most Wanted panel). Public, for the viewer's
+  current server, in the Great Game style:
+  - **Totals:** Wanted games, kills and commends paid.
+  - **Records:** the biggest bounty collected in one kill, the most kills in
+    one game, and the longest time at #1 Most Wanted (from replaying every star
+    change).
+  - **Leaderboards (top 10):** Most Wanted (own stars now), bounty hunters
+    (commends collected), most kills, best helpers, most killed.
+  - **Wanted games** (the latest 30, cancelled ones left out): the #1 Most
+    Wanted at the start, the top bounty hunter, and every kill in order.
+  - Clicking any player opens their Wanted poster.
+  - Reversed kills and refused payouts never count.
+
 ## How it works (technical)
 
 - **The flag.** `wanted: true` travels from the setup form
@@ -194,7 +211,9 @@ Built in v2:
 - **API:** `GET /api/wanted/games/<id>` (the board; public like the map, and
   hosts also get players' stars and the roster), `GET /api/wanted/players/<id>`
   (hosts), `GET /api/wanted/posters/<id>[?game=<id>]` (the poster; public;
-  that game's server, else the viewer's) and `POST /api/wanted` with
+  that game's server, else the viewer's), `GET /api/wanted/hall` (the Hall of
+  Fame; public; the viewer's server; built from the whole ledger and cached
+  30 seconds per server) and `POST /api/wanted` with
   `kill` / `adjust` / `set` / `reverse` (hosts).
 - **UI:** `components/wanted/` (the Database tab `WantedPanel`, `KillDialog`,
   the map's `MostWantedPanel`, the map header's `WantedTopBar` + `WantedMusic`,
@@ -220,7 +239,7 @@ Built in v2:
    Most Wanted panel, and **Record a kill** (helpers, losers, cap, reason).
    v1 also includes manual adjustment, Reverse, commend payout and the audit log.
 2. **v2 (built):** posters on profiles, the Great Game top bar and music, Discord posts.
-3. **v3:** a Hall of Fame across all Wanted games.
+3. **v3 (built):** a Hall of Fame across all Wanted games.
 
 ## Future
 
