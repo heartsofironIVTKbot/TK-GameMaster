@@ -23295,11 +23295,12 @@ async def _process_web_wanted_post(req: dict):
     if reversal:
         embed = discord.Embed(
             title=f"↩️ Bounty reversed: {victim}",
-            description=f"A host took back the kill of **{victim}**. Commends and stars below were returned.",
+            description=f"A host took back the kill of **{victim}**.",
             color=EmbedColor.NEUTRAL,
         )
-        if people:
-            embed.add_field(name="Taken back", value="\n".join(_line(p) for p in people)[:1024], inline=False)
+        changed = [p for p in people if int(p.get("commends") or 0) or int(p.get("stars") or 0)]
+        if changed:
+            embed.add_field(name="Taken back", value="\n".join(_line(p) for p in changed)[:1024], inline=False)
     else:
         killer = killers[0] if killers else None
         who = f"<@{killer['user_id']}>" if killer else "Someone"
