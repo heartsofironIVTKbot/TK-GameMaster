@@ -342,6 +342,7 @@ function requestFromRow(row: RequestRow): ScheduleRequestStatus {
       "role_scan",
       "host_dm",
       "game_message",
+      "wanted_post",
       "game_log_analysis",
       "server_setup",
     ] as const
