@@ -286,6 +286,8 @@ export interface SlotSettings {
   rules: ResourceEntry[] | null;
   mods: ResourceEntry[] | null;
   draft: DraftSettings | null;
+  /** Wanted game (docs/wanted-system.md); missing on games saved before it = false. */
+  wanted?: boolean;
   casino_settings: CasinoConfig | null;
   co_hosts: string[];
 }
@@ -349,6 +351,8 @@ export interface SchedulePayload {
   mods: ResourceEntry[] | null;
   /** Draft game: two teams (nation groups + a captain each) and the pick order; null = a normal game. */
   draft: DraftSettings | null;
+  /** Wanted game: bounties on every reserved nation (docs/wanted-system.md). */
+  wanted: boolean;
   /** Casino games: the rooms, re-rolls and step-down, in the Casino's format; null for other games. */
   casino_settings: CasinoConfig | null;
   /** Casino games: hosts who help run it (Discord ids); empty for other games. */

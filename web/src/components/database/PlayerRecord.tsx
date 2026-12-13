@@ -1,6 +1,6 @@
 "use client";
 
-import { BadgeCheck, BarChart3, ChevronLeft, Gavel, Scale, Send, UserCog, X, type LucideIcon } from "lucide-react";
+import { BadgeCheck, BarChart3, ChevronLeft, Crosshair, Gavel, Scale, Send, UserCog, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { DatabasePlayer, ModerationOptions } from "@/lib/moderationTypes";
 import type { PlayerPortfolio, PlayerProfile } from "@/lib/playerTypes";
@@ -14,15 +14,16 @@ import HostStandingPanel from "./HostStandingPanel";
 import MessagePanel from "./MessagePanel";
 import PlayerHistory from "./PlayerHistory";
 import RolesPanel from "./RolesPanel";
+import WantedPanel from "@/components/wanted/WantedPanel";
 
 /**
  * One player's record on the Database page: profile header, the full
  * portfolio (same view as the map's Portfolio card) and the actions in
- * tabs: Moderate, Roles (Verified / VIP), Host (branches and ranks; only for
- * hosts) and Message. After every action the portfolio reloads fresh.
+ * tabs: Moderate, Wanted (stars, kills and bounties: docs/wanted-system.md),
+ * Roles (Verified / VIP), Host (branches and ranks; only for hosts) and Message. After every action the portfolio reloads fresh.
  */
 
-type ActionTab = "moderate" | "roles" | "host" | "message";
+type ActionTab = "moderate" | "wanted" | "roles" | "host" | "message";
 export default function PlayerRecord({
   playerId,
   row,
@@ -96,6 +97,7 @@ export default function PlayerRecord({
 
   const tabs: { id: ActionTab; label: string; icon: LucideIcon }[] = [
     { id: "moderate", label: "Moderate", icon: Gavel },
+    { id: "wanted", label: "Wanted", icon: Crosshair },
     { id: "roles", label: "Roles", icon: BadgeCheck },
     ...(data?.host ? [{ id: "host" as const, label: "Host", icon: UserCog }] : []),
     { id: "message", label: "Message", icon: Send },
@@ -223,6 +225,8 @@ export default function PlayerRecord({
                   isSelf={isSelf}
                   onApplied={handleApplied}
                 />
+              ) : current === "wanted" ? (
+                <WantedPanel key={`${playerId}-wanted`} playerId={playerId} playerName={name} isSelf={isSelf} onApplied={handleApplied} />
               ) : current === "roles" ? (
                 <RolesPanel key={`${playerId}-roles`} playerId={playerId} playerName={name} isSelf={isSelf} onApplied={handleApplied} />
               ) : current === "host" && data.host ? (

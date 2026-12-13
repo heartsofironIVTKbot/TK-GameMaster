@@ -105,6 +105,8 @@ export interface SetupForm {
   mods: ResourceEntry[] | null;
   /** Draft game settings; null = a normal game. */
   draft: DraftForm | null;
+  /** Wanted game: bounties on every reserved nation (docs/wanted-system.md). */
+  wanted: boolean;
   /** Casino games: rooms, re-rolls and the step-down (Extras → Casino). */
   casino: CasinoConfig;
   /** Casino games: co-hosts' Discord ids. */
@@ -200,6 +202,7 @@ export function initialForm(date: string): SetupForm {
     rules: null,
     mods: null,
     draft: null,
+    wanted: false,
     casino: defaultCasinoConfig(),
     coHosts: [],
   };
@@ -314,6 +317,7 @@ export function formFromSettings(settings: SlotSettings, timeZone: string): Setu
   form.mods = settings.mods;
   if (settings.casino_settings) form.casino = sanitizeCasinoConfig(settings.casino_settings);
   form.coHosts = [...(settings.co_hosts ?? [])];
+  form.wanted = settings.wanted === true;
   if (settings.draft && settings.draft.teams.length === 2) {
     const [one, two] = settings.draft.teams.map((team) => ({
       name: team.name,
@@ -444,6 +448,7 @@ export function deriveSetup(form: SetupForm, context: SetupContext): DerivedSetu
           first_picker: form.draft.coinFlip ? null : form.draft.firstPicker,
         }
       : null,
+    wanted: form.wanted,
     casino_settings: form.addOn === "randomizer" ? form.casino : null,
     co_hosts: form.addOn === "randomizer" ? form.coHosts : [],
   };

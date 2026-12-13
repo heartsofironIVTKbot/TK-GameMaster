@@ -351,6 +351,11 @@ export function validateSchedulePayload(raw: unknown, nowSec: number): Validatio
       : [];
   if (coHosts.length > MAX_CO_HOSTS) issue("extras", `A game can have at most ${MAX_CO_HOSTS} co-hosts.`);
 
+  // Wanted game (docs/wanted-system.md): not with House of Secrets yet — the
+  // bounties need every nation visible (Niko, 2026-12-13).
+  const wanted = input.wanted === true;
+  if (wanted && casinoSettings?.secrets) issue("extras", "Wanted games can't use House of Secrets (yet): bounties need every nation visible.");
+
   if (issues.length > 0 || !layout.ok || !rules.ok || !mods.ok || !draft.ok) return { ok: false, issues };
   return {
     ok: true,
@@ -378,6 +383,7 @@ export function validateSchedulePayload(raw: unknown, nowSec: number): Validatio
       rules: rules.value,
       mods: mods.value,
       draft: draft.value,
+      wanted,
       casino_settings: casinoSettings,
       co_hosts: coHosts,
     },

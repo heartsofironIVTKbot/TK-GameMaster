@@ -177,7 +177,7 @@ export async function listControlGames(viewer: HostProfile): Promise<GameControl
 }
 
 /** One game on a server (an id from another server is "not found"). */
-async function loadRaw(gameId: string, guildId: string): Promise<RawAttendanceGame | null> {
+export async function loadRaw(gameId: string, guildId: string): Promise<RawAttendanceGame | null> {
   if (isSchedulerDemo()) {
     if (guildId !== HOME_GUILD_ID) return null;
     return demoControlRaw().find((raw) => keysOf(raw).includes(gameId)) ?? null;

@@ -27071,6 +27071,8 @@ async def _check_scheduled_announcements_for_guild():
                 "add_on": addon_value if addon_value != "none" else None,
                 "co_hosts": [str(uid) for uid in item.get("co_hosts") or []],
                 "casino_settings": item.get("casino_settings") if randomizer_only else None,
+                # Wanted game: the website reads this flag (docs/wanted-system.md).
+                "wanted": bool(item.get("wanted")),
                 "nation_layout": nation_layout,
                 "layout_disabled_nations": not_playable,
                 "managed_mods": mod_entries,
@@ -29973,7 +29975,12 @@ async def _build_web_schedule_fields(payload: dict, keep_day: tuple | None = Non
             if add_on == "randomizer" else None
         ),
         "co_hosts": _web_co_hosts(payload, add_on),
+        # Wanted game (docs/wanted-system.md): the website keeps the stars and
+        # bounties; the bot only carries the flag into the announced game.
+        "wanted": payload.get("wanted") is True,
     }
+    if fields["wanted"] and (fields["casino_settings"] or {}).get("secrets"):
+        return None, "❌ Wanted games can't use House of Secrets (yet): bounties need every nation visible."
     return fields, None
 
 

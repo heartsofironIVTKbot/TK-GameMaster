@@ -146,6 +146,8 @@ export function demoLobbies(includeStarted: boolean) {
     status: "open",
     thread_name: "Roleplay Game - Already Running",
     game_started: 1,
+    // Wanted preview (docs/wanted-system.md): bounties on its nations.
+    wanted: true,
     host_id: DEMO_MEMBERS[4].discord_id,
     start_timestamp: now - 2 * 3600,
   };

@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, GripVertical, Lock, PanelLeftClose, ShieldCheck, Users, X } from "lucide-react";
+import { ChevronRight, GripVertical, Lock, PanelLeftClose, ShieldCheck, Star, Users, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import PlayerProfilePopover, {
   reservationBadges,
@@ -82,6 +82,10 @@ interface ReservationDrawerProps {
   receiptGame?: string | null;
   /** Draft games: the pool / teams panel shown above the nations. */
   draftPanel?: ReactNode;
+  /** Wanted games: the Most Wanted panel shown above the nations. */
+  wantedPanel?: ReactNode;
+  /** Wanted games: each reserved nation's rating, by canonical nation name. */
+  wantedRatings?: ReadonlyMap<string, { rating: number; left: number; bounty: number }> | null;
   /** Reports the host-locked nations' tags (the map greys them like taken ones). */
   onHostLockedChange?: (tags: string[]) => void;
 }
@@ -159,6 +163,8 @@ export default function ReservationDrawer({
   viewerIsHost = false,
   receiptGame = null,
   draftPanel = null,
+  wantedPanel = null,
+  wantedRatings = null,
   onHostLockedChange,
 }: ReservationDrawerProps) {
   // Flags come from the scenario's own nation data, loaded on demand.
@@ -553,6 +559,7 @@ export default function ReservationDrawer({
         coops.some((coop) => hostTools.pendingSlots.has(coop.slot_key)));
     const isDropRow = dropRow === rowKey;
     const isSelected = !isFiller && selected?.tag === nation.tag;
+    const wanted = !isFiller && reservation && wantedRatings ? (wantedRatings.get(canonicalName(slot || nation.name)) ?? null) : null;
 
     return (
       <div key={rowKey}>
@@ -645,6 +652,15 @@ export default function ReservationDrawer({
 
           {/* One slot on the right: the status, or the player who holds it. */}
           <div className="flex min-w-0 max-w-[128px] shrink-0 items-center justify-end gap-1.5">
+            {wanted && (
+              <span
+                className="flex shrink-0 items-center gap-0.5 font-mono text-[11px] font-bold text-amber-300"
+                title={`Wanted: ${wanted.rating}★ · bounty ${wanted.bounty} commend${wanted.bounty === 1 ? "" : "s"}${wanted.left < wanted.bounty ? ` (${wanted.left} left)` : ""}`}
+              >
+                <Star aria-hidden className="h-3 w-3 fill-amber-300" strokeWidth={1.5} />
+                {wanted.rating}
+              </span>
+            )}
             {pending && (
               <span
                 className="gm-spin inline-block h-3 w-3 shrink-0 rounded-full border-2 border-yellow-300 border-t-transparent"
@@ -830,6 +846,8 @@ export default function ReservationDrawer({
       <div className="roster-scroll flex-1 overflow-y-auto px-1.5 pb-3">
         {/* Draft games: the shared pool, teams and whose pick it is. */}
         {draftPanel && <div className="-mx-1.5 pt-3">{draftPanel}</div>}
+        {/* Wanted games: the bounties, highest first. */}
+        {wantedPanel && <div className="-mx-1.5 pt-3">{wantedPanel}</div>}
         {sections.map((section, sectionIndex) => (
           <div key={`${section.title}-${sectionIndex}`}>
             <h3 className="px-2 pb-1 pt-3 text-xs font-semibold text-ink-500">{section.title}</h3>

@@ -195,6 +195,8 @@ export default function ReviewTab({
                   .join(" vs ")}, ${form.draft.coinFlip ? "coin toss" : `${form.draft.teams[form.draft.firstPicker].name} first`}`
               : "No"}
           </dd>
+          <dt className="text-ink-500">Wanted</dt>
+          <dd className="text-ink-200">{form.wanted ? "On: bounties on every reserved nation" : "No"}</dd>
           <dt className="text-ink-500">Add-on</dt>
           <dd className="text-ink-200">
             {addOn.label}

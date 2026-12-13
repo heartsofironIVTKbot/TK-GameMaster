@@ -77,6 +77,7 @@ function build(): DemoEntry[] {
     reservations: liveSlots,
     data: {
       game_started: true,
+      wanted: true, // Wanted preview (docs/wanted-system.md)
       game_started_at: liveStart,
       lobby_thread_id: "910000000000000001",
       snapshot_interval_minutes: 20,
@@ -127,6 +128,7 @@ function build(): DemoEntry[] {
     reservations: endSlots,
     data: {
       game_started: true,
+      wanted: true, // Wanted preview (docs/wanted-system.md)
       game_started_at: endStart,
       lobby_thread_id: "920000000000000002",
       snapshot_interval_minutes: 30,

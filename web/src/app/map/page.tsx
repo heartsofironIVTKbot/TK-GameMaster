@@ -11,6 +11,7 @@ import NicknameModal from "@/components/NicknameModal";
 import { useTutorialFacts } from "@/components/tutorial/TutorialProvider";
 import DraftJoinModal from "@/components/draft/DraftJoinModal";
 import DraftPanel from "@/components/draft/DraftPanel";
+import MostWantedPanel, { useWantedBoard, useWantedRatings } from "@/components/wanted/MostWantedPanel";
 import DraftPickDialog from "@/components/draft/DraftPickDialog";
 import { useDraftRequest, useDraftViewer } from "@/components/draft/useDraft";
 import {
@@ -691,6 +692,9 @@ export default function Home() {
     (String(activeGame?.host_id ?? "") === authUser.discord_id || gameLock.co_hosts?.includes(authUser.discord_id) || host.isStaff)
       ? selectedThread
       : null;
+  // Wanted games (docs/wanted-system.md): the bounties panel and each row's ★.
+  const wantedBoard = useWantedBoard(activeGame?.wanted && mapThread ? mapThread : null);
+  const wantedRatings = useWantedRatings(wantedBoard);
   const lobbyName = activeGame?.thread_name?.trim() || "GameMaster · HOI4";
   const sessionTime = formatSessionTime(activeGame?.start_timestamp) || "Start time to be announced";
 
@@ -764,6 +768,20 @@ export default function Home() {
         viewerIsHost={host.isHost}
         receiptGame={receiptGame}
         onHostLockedChange={setHostLockedTags}
+        wantedRatings={wantedRatings}
+        wantedPanel={
+          wantedBoard ? (
+            <MostWantedPanel
+              board={wantedBoard}
+              onFocus={(name) => {
+                const nation = nations.find((entry) => canonicalName(entry.slot_key ?? entry.name) === canonicalName(name));
+                if (!nation) return;
+                handleSelectNation(nation);
+                handleFocusNation(nation.tag);
+              }}
+            />
+          ) : null
+        }
         draftPanel={
           draft ? (
             <DraftPanel

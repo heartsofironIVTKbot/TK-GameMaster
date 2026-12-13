@@ -156,6 +156,7 @@ function settingsFromSlotData(data: Record<string, unknown>, fallbackTs: number)
     rules: preset.rules,
     mods: preset.mods,
     draft: draftFromSlotData(data),
+    wanted: data.wanted === true,
     // Casino games: the bot keeps the settings it saved for the Casino on the slot too.
     casino_settings: data.add_on === "randomizer" && data.casino_settings ? sanitizeCasinoConfig(data.casino_settings) : null,
     co_hosts: Array.isArray(data.co_hosts) ? data.co_hosts.map(String) : [],

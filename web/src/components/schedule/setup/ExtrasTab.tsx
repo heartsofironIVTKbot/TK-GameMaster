@@ -1,6 +1,6 @@
 "use client";
 
-import { BellRing, CircleOff, ClipboardCheck, Construction, Dices, Skull, Sparkles, Waves, type LucideIcon } from "lucide-react";
+import { BellRing, CircleOff, ClipboardCheck, Construction, Crosshair, Dices, Skull, Sparkles, Waves, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import ResourceListEditor from "@/components/presets/ResourceListEditor";
 import { PRESET_LIMITS, type ModeDefaults } from "@/lib/presetTypes";
@@ -193,6 +193,22 @@ export default function ExtrasTab({
 
       {form.mode && (
         <DraftSection draft={form.draft} groups={draftGroups} blocked={draftBlocked} onChange={(draft) => update({ draft })} />
+      )}
+
+      {form.mode && (
+        <SectionCard icon={Crosshair} title="Wanted" subtitle="A bounty on every reserved nation">
+          <Toggle
+            checked={form.wanted}
+            onChange={(wanted) => update({ wanted })}
+            disabled={!form.wanted && form.addOn === "randomizer" && form.casino.secrets}
+            label={form.wanted ? "Wanted game" : "Normal game"}
+            description={
+              !form.wanted && form.addOn === "randomizer" && form.casino.secrets
+                ? "Not with House of Secrets: bounties need every nation visible."
+                : "Each nation shows its stars (nation + player + co-ops) on the map. Hosts record kills on player records in the Database, during or after the game, and bounties pay commends."
+            }
+          />
+        </SectionCard>
       )}
 
       {form.mode && (

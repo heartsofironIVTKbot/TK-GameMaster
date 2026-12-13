@@ -41,6 +41,8 @@ export interface GameLobby {
   sealed?: boolean;
   /** House of Secrets: this viewer may not open the map until the start (lib/sealedMap.ts). */
   sealed_map?: boolean;
+  /** Wanted game: bounties on every reserved nation (docs/wanted-system.md). */
+  wanted?: boolean;
 }
 
 export interface LobbyReservation {
