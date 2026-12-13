@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Crosshair, Undo2, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CardTitle } from "@/components/games/labels";
 import { Field, ReasonField, SubmitButton } from "@/components/database/ActionPanel";
 import { Segmented, Spinner } from "@/components/schedule/ui";
@@ -66,6 +66,12 @@ export default function WantedPanel({
     const timer = window.setTimeout(() => setNonce((value) => value + 1), 4000);
     return () => window.clearTimeout(timer);
   }, [pending, data]);
+  // Once the bot has paid, the record's commend totals are out of date: reload them.
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (wasPending.current && !pending) onApplied();
+    wasPending.current = pending;
+  }, [pending, onApplied]);
 
   const applied = useCallback(
     (summary: string, queued: number) => {
