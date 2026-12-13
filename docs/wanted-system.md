@@ -164,8 +164,10 @@ Planned for v2:
   `moderation` request in `web_schedule_requests` (the same as the Database
   page), so Trusted roles and the Discord moderation log work as usual. The
   ledger row keeps the request id, and the Wanted history shows "waiting for
-  the bot", "paid" or the bot's refusal. Reversing a payout the bot refused
-  takes nothing back.
+  the bot", "paid" or the bot's refusal. The bot ties a commend to a game only
+  once that game has ended, so payouts during the game go in untied (their
+  reason names the game) and tied afterwards. A refused payout doesn't use up
+  the bounty, and reversing it takes nothing back.
 - **Audit:** every kill, adjustment, star setting and reversal goes into the
   audit log under the new **Wanted** category, with its reason.
 - **API:** `GET /api/wanted/games/<id>` (the board; public like the map, and
