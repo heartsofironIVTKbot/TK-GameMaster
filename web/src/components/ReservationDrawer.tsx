@@ -559,7 +559,9 @@ export default function ReservationDrawer({
         coops.some((coop) => hostTools.pendingSlots.has(coop.slot_key)));
     const isDropRow = dropRow === rowKey;
     const isSelected = !isFiller && selected?.tag === nation.tag;
-    const wanted = !isFiller && reservation && wantedRatings ? (wantedRatings.get(canonicalName(slot || nation.name)) ?? null) : null;
+    // By the reservation's own slot, as on the board: the map can call the same
+    // nation something else ("Kingdom of Belgium" for the slot "Belgium").
+    const wanted = !isFiller && reservation && wantedRatings ? (wantedRatings.get(canonicalName(reservation.slot_key)) ?? null) : null;
 
     return (
       <div key={rowKey}>

@@ -707,7 +707,8 @@ export default function Home() {
   // Most Wanted (panel or header): select the nation and show it on the map.
   const focusWantedNation = useCallback(
     (name: string) => {
-      const nation = nations.find((entry) => canonicalName(entry.slot_key ?? entry.name) === canonicalName(name));
+      const key = canonicalName(name);
+      const nation = nations.find((entry) => nationMatchKeys(entry.tag, entry.slot_key ?? "", entry.name).has(key));
       if (!nation) return;
       handleSelectNation(nation);
       handleFocusNation(nation.tag);

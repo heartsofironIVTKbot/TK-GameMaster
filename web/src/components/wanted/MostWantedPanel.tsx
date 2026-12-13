@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ChevronDown, Crosshair } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { canonicalName } from "@/data/nationCategories";
 import type { WantedBoard } from "@/lib/wantedTypes";
 import { StarRow } from "./parts";
@@ -14,36 +14,74 @@ import { StarRow } from "./parts";
  */
 
 const REFRESH_MS = 30_000;
+/** After a failed load. Spread out, so a full lobby doesn't retry all at once. */
+const RETRY_MS = 10_000;
+/** The roster changed while a load was running: load once more. */
+const CATCH_UP_MS = 1_000;
+/** A load that hangs is given up, or the board would never refresh again. */
+const TIMEOUT_MS = 20_000;
 
-/** The board of a Wanted game (null while loading, or when it isn't one). */
 /**
- * The Wanted board of one game. `rosterKey` is any string that changes when the
- * map's reservations change: the board reloads at once instead of waiting for
- * the next 30-second refresh.
+ * The Wanted board of one game (null while loading, or when it isn't one).
+ * `rosterKey` is any string that changes when the map's reservations change:
+ * the board then reloads at once instead of waiting for the next refresh.
+ *
+ * One load runs at a time and is never dropped for a newer one: in a rush of
+ * reservations every load would be dropped, and late nations got no stars. A
+ * failed load keeps the last board.
  */
 export function useWantedBoard(gameId: string | null, rosterKey = ""): WantedBoard | null {
   const [state, setState] = useState<{ id: string; board: WantedBoard | null } | null>(null);
+  const reload = useRef<(() => void) | null>(null);
+
+  // Before the loader's effect: on mount there is nothing to reload yet.
+  useEffect(() => {
+    reload.current?.();
+  }, [rosterKey]);
+
   useEffect(() => {
     if (!gameId) return undefined;
     let cancelled = false;
+    let loading = false;
+    let changed = false;
     let timer: number | null = null;
-    const load = () => {
-      fetch(`/api/wanted/games/${gameId}`, { cache: "no-store" })
-        .then((response) => (response.ok ? (response.json() as Promise<{ board?: WantedBoard }>) : null))
-        .then((body) => {
-          if (!cancelled) setState({ id: gameId, board: body?.board ?? null });
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!cancelled) timer = window.setTimeout(load, REFRESH_MS);
-        });
+    const load = async () => {
+      if (loading) {
+        changed = true;
+        return;
+      }
+      if (timer !== null) window.clearTimeout(timer);
+      loading = true;
+      changed = false;
+      let ok = false;
+      const controller = new AbortController();
+      const limit = window.setTimeout(() => controller.abort(), TIMEOUT_MS);
+      try {
+        const response = await fetch(`/api/wanted/games/${gameId}`, { cache: "no-store", signal: controller.signal });
+        if (response.ok) {
+          const body = (await response.json()) as { board?: WantedBoard };
+          ok = true;
+          if (!cancelled) setState({ id: gameId, board: body.board ?? null });
+        } else if (response.status === 404) {
+          ok = true;
+          if (!cancelled) setState({ id: gameId, board: null });
+        }
+      } catch {
+        // Offline, slow or a bad answer: keep the last board and try again.
+      }
+      window.clearTimeout(limit);
+      loading = false;
+      if (cancelled) return;
+      timer = window.setTimeout(load, !ok ? RETRY_MS * (1 + Math.random()) : changed ? CATCH_UP_MS : REFRESH_MS);
     };
-    load();
+    reload.current = load;
+    void load();
     return () => {
       cancelled = true;
+      reload.current = null;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [gameId, rosterKey]);
+  }, [gameId]);
   return gameId && state?.id === gameId ? state.board : null;
 }
 
