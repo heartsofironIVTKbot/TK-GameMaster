@@ -53,6 +53,10 @@ import type {
   RosterNation,
 } from "@/lib/types";
 
+// A Wanted game's Great Game header look: loaded only for Wanted games.
+const WantedTopBar = dynamic(() => import("@/components/wanted/WantedTopBar"), { ssr: false });
+const WantedMusic = dynamic(() => import("@/components/wanted/WantedTopBar").then((module) => module.WantedMusic), { ssr: false });
+
 const MapViewer = dynamic(() => import("@/components/MapViewer"), {
   ssr: false,
   loading: () => (
@@ -697,8 +701,19 @@ export default function Home() {
     () => reservations.map((reservation) => `${reservation.slot_key}:${reservation.user_id}`).sort().join("|"),
     [reservations],
   );
-  const wantedBoard = useWantedBoard(activeGame?.wanted && mapThread ? mapThread : null, wantedRosterKey);
+  const wantedGame = Boolean(activeGame?.wanted && mapThread);
+  const wantedBoard = useWantedBoard(wantedGame ? mapThread : null, wantedRosterKey);
   const wantedRatings = useWantedRatings(wantedBoard);
+  // Most Wanted (panel or header): select the nation and show it on the map.
+  const focusWantedNation = useCallback(
+    (name: string) => {
+      const nation = nations.find((entry) => canonicalName(entry.slot_key ?? entry.name) === canonicalName(name));
+      if (!nation) return;
+      handleSelectNation(nation);
+      handleFocusNation(nation.tag);
+    },
+    [nations, handleSelectNation, handleFocusNation],
+  );
   const lobbyName = activeGame?.thread_name?.trim() || "GameMaster · HOI4";
   const sessionTime = formatSessionTime(activeGame?.start_timestamp) || "Start time to be announced";
 
@@ -775,15 +790,7 @@ export default function Home() {
         wantedRatings={wantedRatings}
         wantedPanel={
           wantedBoard ? (
-            <MostWantedPanel
-              board={wantedBoard}
-              onFocus={(name) => {
-                const nation = nations.find((entry) => canonicalName(entry.slot_key ?? entry.name) === canonicalName(name));
-                if (!nation) return;
-                handleSelectNation(nation);
-                handleFocusNation(nation.tag);
-              }}
-            />
+            <MostWantedPanel board={wantedBoard} onFocus={focusWantedNation} />
           ) : null
         }
         draftPanel={
@@ -905,6 +912,8 @@ export default function Home() {
         inProgress={Boolean(activeGame?.game_started)}
         resources={resources}
         noGame={!selectedThread}
+        skin={wantedGame ? <WantedTopBar board={wantedBoard} onFocus={focusWantedNation} /> : null}
+        extraRight={wantedGame ? <WantedMusic /> : null}
         hostTools={
           host.isHost
             ? {

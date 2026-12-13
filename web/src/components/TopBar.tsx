@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { Puzzle, ScrollText, Wrench } from "lucide-react";
 import ResourceLinksDialog, { type ResourceKind } from "@/components/ResourceLinksDialog";
 import type { ResourceEntry } from "@/lib/presetTypes";
@@ -24,6 +24,10 @@ interface TopBarProps {
   noGame?: boolean;
   /** Hosts only: the live map host tools switch. */
   hostTools?: { enabled: boolean; isStaff?: boolean; onToggle: () => void } | null;
+  /** A themed band behind the bar (a Wanted game's Great Game look); the bar turns see-through over it. */
+  skin?: ReactNode;
+  /** Extra controls left of the viewer (the Wanted game's music). */
+  extraRight?: ReactNode;
 }
 
 /**
@@ -40,6 +44,8 @@ export default function TopBar({
   resources = null,
   noGame = false,
   hostTools = null,
+  skin = null,
+  extraRight = null,
 }: TopBarProps) {
   const viewer = useViewer();
   // The game's own lists in a pop-up (they used to open the HOI4 wiki / Workshop, never the game's).
@@ -59,8 +65,9 @@ export default function TopBar({
   );
 
   return (
-    <header className="absolute left-0 right-0 top-0 z-[1000] border-b border-ink-800 bg-ink-950">
-      <div className="grid h-14 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-2 sm:px-3 lg:grid-cols-[1fr_auto_1fr]">
+    <header className={`absolute left-0 right-0 top-0 z-[1000] ${skin ? "" : "border-b border-ink-800 bg-ink-950"}`}>
+      {skin}
+      <div className="relative grid h-14 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-2 sm:px-3 lg:grid-cols-[1fr_auto_1fr]">
         {/* Left: the mark, the site menu, the game's Rules / Mods and the Host Tool. */}
         <div className="flex min-w-0 items-center gap-1.5 justify-self-start">
           <Link href="/" aria-label="GameMaster: home" className="mr-0.5">
@@ -117,6 +124,7 @@ export default function TopBar({
 
         {/* Right: the viewer, or Log in; the menu on phones. */}
         <div className="flex min-w-0 items-center gap-2 justify-self-end">
+          {extraRight}
           {viewer?.loggedIn && (
             <Link href="/profile" title={viewer.name ? `${viewer.name}: my profile` : "My profile"} className="hidden sm:block">
               <ViewerAvatar viewer={viewer} />
@@ -132,7 +140,7 @@ export default function TopBar({
       </div>
 
       {/* Phones: the game on its own strip. */}
-      <div data-tour="map.gameInfo" className="flex h-10 items-center justify-between gap-3 border-t border-ink-800 px-3 sm:hidden">
+      <div data-tour="map.gameInfo" className="relative flex h-10 items-center justify-between gap-3 border-t border-ink-800 px-3 sm:hidden">
         <span className="gm-title min-w-0 truncate text-lg">{lobbyName}</span>
         <span className="flex shrink-0 items-center gap-2 text-[11.5px] text-ink-400">{game}</span>
       </div>

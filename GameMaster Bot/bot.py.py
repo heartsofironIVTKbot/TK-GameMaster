@@ -23257,6 +23257,95 @@ async def _process_web_host_dm(req: dict):
     }, None
 
 
+async def _process_web_wanted_post(req: dict):
+    """A Wanted bounty collected (or reversed) on the website: post it on Discord.
+
+    In the game's thread while the game runs, else in the mode's live-posts
+    channel. Mentions show names but never ping anyone.
+    """
+    payload = req.get("payload") or {}
+    actor = await _web_fetch_member(int(req.get("host_id") or 0))
+    if actor is None or not _member_is_host(actor):
+        return False, None, "❌ Only hosts can post Wanted bounties."
+    game_id = str(payload.get("game_id") or "").strip()
+    games = await _load_games_resilient()
+    key, game = _find_game_entry(games, game_id)
+    if not game:
+        return False, None, "❌ Game not found — it may have been removed."
+    key = str(key or game_id)
+    reversal = payload.get("kind") == "reversal"
+    victim = str(payload.get("victim_nation") or "a nation")[:100]
+    people = [p for p in (payload.get("people") or []) if isinstance(p, dict) and str(p.get("user_id") or "").isdigit()][:20]
+
+    def _line(p: dict) -> str:
+        nation = str(p.get("nation") or "")[:60]
+        bits = []
+        commends = int(p.get("commends") or 0)
+        stars = int(p.get("stars") or 0)
+        if commends:
+            bits.append(f"{'+' if commends > 0 else ''}{commends} commend{'s' if abs(commends) != 1 else ''}")
+        if stars:
+            bits.append(f"{'+' if stars > 0 else ''}{stars}★")
+        tail = f" — {', '.join(bits)}" if bits else ""
+        return f"<@{p['user_id']}>{f' ({nation})' if nation else ''}{tail}"
+
+    killers = [p for p in people if p.get("role") == "killer"]
+    helpers = [p for p in people if p.get("role") == "helper"]
+    others = [p for p in people if p.get("role") not in ("killer", "helper")]
+    if reversal:
+        embed = discord.Embed(
+            title=f"↩️ Bounty reversed: {victim}",
+            description=f"A host took back the kill of **{victim}**. Commends and stars below were returned.",
+            color=EmbedColor.NEUTRAL,
+        )
+        if people:
+            embed.add_field(name="Taken back", value="\n".join(_line(p) for p in people)[:1024], inline=False)
+    else:
+        killer = killers[0] if killers else None
+        who = f"<@{killer['user_id']}>" if killer else "Someone"
+        embed = discord.Embed(
+            title=f"🎯 Bounty collected: {victim}",
+            description=f"{who} killed **{victim}**" + (f" (★{int(payload.get('rating') or 0)})" if payload.get("rating") else "") + ".",
+            color=EmbedColor.DANGER,
+        )
+        if killers or helpers:
+            embed.add_field(name="Collected by", value="\n".join(_line(p) for p in killers + helpers)[:1024], inline=False)
+        if others:
+            embed.add_field(name="On the losing side", value="\n".join(_line(p) for p in others)[:1024], inline=False)
+        bounty = int(payload.get("bounty") or 0)
+        if bounty:
+            paid = min(bounty, int(payload.get("paid") or 0))
+            embed.add_field(name="Bounty", value=f"{paid} of {bounty} commends paid out", inline=True)
+    reason = str(payload.get("reason") or "").strip()[:1000]
+    if reason:
+        embed.add_field(name="Reason", value=reason, inline=False)
+    embed.add_field(name="Most Wanted", value=_map_game_url(key), inline=False)
+    embed.set_footer(text=f"Recorded by {actor.display_name} · Wanted")
+
+    running = str(game.get("status") or "").lower() not in ("ended", "cancelled")
+    channel = await _game_thread_of(game) if running else None
+    if channel is not None and channel.locked:
+        channel = None
+    if channel is None:
+        channel_id = _live_post_channel_id(game)
+        channel = bot.get_channel(channel_id) if channel_id else None
+        if channel is None and channel_id:
+            try:
+                channel = await bot.fetch_channel(channel_id)
+            except discord.HTTPException:
+                channel = None
+    if channel is None:
+        return True, {"posted": False, "summary": "No thread or live-posts channel to post in"}, None
+    try:
+        if isinstance(channel, discord.Thread) and channel.archived:
+            await channel.edit(archived=False)
+        message = await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException as e:
+        print(f"[WARN] Wanted post for game {key} failed: {e}")
+        return False, None, "❌ The bot couldn't post in that channel — check its permissions there."
+    return True, {"posted": True, "channel_id": str(channel.id), "message_id": str(message.id)}, None
+
+
 async def _process_web_game_message(req: dict):
     payload = req.get("payload") or {}
     actor = await _web_fetch_member(int(req.get("host_id") or 0))
@@ -32357,6 +32446,8 @@ _AUDIT_SELF_RECORDED = frozenset({
     # feedback_rate: who gave which rating stays private, so no audit row.
     "roster_assign", "roster_remove", "moderation", "dishonored", "host_rating", "member_roles", "feedback_rate",
     "casino_emergency_unreserve", "casino_fallback", "remove_slot",
+    # wanted_post: the website records the kill / reversal itself.
+    "wanted_post",
     *GAME_LIFECYCLE_ACTIONS,
 })
 # Request action → (audit category, audit action, what the actor did).
@@ -32539,6 +32630,8 @@ async def web_schedule_request_loop():
                 ok, result, err = await _process_web_host_dm(req)
             elif action == "game_message":
                 ok, result, err = await _process_web_game_message(req)
+            elif action == "wanted_post":
+                ok, result, err = await _process_web_wanted_post(req)
             elif action == "game_log_analysis":
                 ok, result, err = await _process_web_game_log_analysis(req)
             else:

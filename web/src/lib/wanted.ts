@@ -29,6 +29,7 @@ import {
   type WantedGameOption,
   type WantedNation,
   type WantedPlayer,
+  type WantedPoster,
   type WantedRole,
   type WantedRosterPlayer,
 } from "@/lib/wantedTypes";
@@ -531,6 +532,53 @@ async function wantedGamesOf(userId: string, guildId: string): Promise<RawAttend
 }
 
 /** A player's stars, history and the Wanted games they were in. Hosts only. */
+/** Every kill-related row of one player that still stands (not reversed, not a reversal). */
+async function standingKillRows(guildId: string, userId: string): Promise<LedgerRow[]> {
+  const roles = new Set<WantedRole>(["killer", "helper", "victim", "coop", "loser"]);
+  if (isSchedulerDemo()) {
+    return demo()
+      .ledger.filter((row) => row.guild_id === guildId && row.user_id === userId && roles.has(row.role) && row.reversed_by === null)
+      .sort((a, b) => b.created_at - a.created_at || b.id - a.id);
+  }
+  await ensureTables();
+  const [rows] = await getPool().query<RowDataPacket[]>(
+    `SELECT * FROM wanted_ledger
+     WHERE guild_id = ? AND user_id = ? AND role IN ('killer', 'helper', 'victim', 'coop', 'loser') AND reversed_by IS NULL
+     ORDER BY created_at DESC, id DESC`,
+    [guildId, userId],
+  );
+  return rows.map(ledgerRow);
+}
+
+/** A player's public Wanted poster, or null when they've never been in Wanted. */
+export async function getWantedPoster(userId: string, guildId: string): Promise<WantedPoster | null> {
+  const [current, rows] = await Promise.all([starsNow(guildId, [userId]), standingKillRows(guildId, userId)]);
+  if (!current.has(userId) && rows.length === 0) return null;
+  const statuses = await requestStatuses(rows);
+  const paid = (row: LedgerRow) => !row.commend_request_id || statuses.get(row.commend_request_id)?.status !== "error";
+  const kills = rows.filter((row) => row.role === "killer");
+  const byNation = new Map<string, number>();
+  for (const row of kills) {
+    if (row.victim_nation) byNation.set(row.victim_nation, (byNation.get(row.victim_nation) ?? 0) + 1);
+  }
+  const names = await lookupMembers([userId], guildId, true);
+  const last = kills.find((row) => row.victim_nation);
+  return {
+    user_id: userId,
+    name: memberName(names, userId),
+    avatar_url: names.get(userId)?.avatar_url ?? null,
+    stars: current.has(userId) ? (current.get(userId) as number) : null,
+    collected: rows
+      .filter((row) => (row.role === "killer" || row.role === "helper") && row.delta_commends > 0 && paid(row))
+      .reduce((sum, row) => sum + row.delta_commends, 0),
+    kills: kills.length,
+    assists: rows.filter((row) => row.role === "helper").length,
+    deaths: rows.filter((row) => row.role === "victim" || row.role === "coop").length,
+    kills_by_nation: [...byNation.entries()].map(([nation, count]) => ({ nation, count })).sort((a, b) => b.count - a.count || a.nation.localeCompare(b.nation)),
+    last_kill: last ? { victim_nation: last.victim_nation as string, game_name: last.game_name, at: last.created_at } : null,
+  };
+}
+
 export async function getWantedPlayer(userId: string, guildId: string): Promise<WantedPlayer> {
   const [current, rows, games] = await Promise.all([starsNow(guildId, [userId]), historyRows(guildId, userId), wantedGamesOf(userId, guildId)]);
   const [statuses, hosts] = await Promise.all([requestStatuses(rows), lookupMembers(rows.map((row) => row.host_id), guildId)]);
@@ -672,9 +720,11 @@ async function recordKill(host: HostProfile, raw: unknown): Promise<WantedResult
   const people = [...collectors, ...losers];
 
   const queued: { userId: string; amount: number; rowIndex: number }[] = [];
+  let paidBefore = 0;
   const rows = await withTx(host.guild_id, async (tx) => {
     // The cap is checked again under the lock: another host may have just recorded a kill.
     const paid = Math.max(0, (await paidByNation(host.guild_id, id)).get(victimNation) ?? 0);
+    paidBefore = paid;
     const left = Math.max(0, victim.bounty - paid);
     if (totalCommends > left) {
       throw new WantedError(
@@ -755,7 +805,31 @@ async function recordKill(host: HostProfile, raw: unknown): Promise<WantedResult
       reason,
     },
   });
+  await queueBountyPost(host, {
+    kind: "kill",
+    game_id: id,
+    game_name: name,
+    victim_nation: victimNation,
+    rating: victim.rating,
+    bounty: victim.bounty,
+    paid: paidBefore + totalCommends,
+    people: rows.map((row) => ({ user_id: row.user_id, nation: row.nation, role: row.role, commends: row.delta_commends, stars: row.delta_stars })),
+    reason,
+  });
   return { summary, queued: queued.length };
+}
+
+/**
+ * The Discord post for a kill or a kill's reversal (the bot puts it in the
+ * game's thread while the game runs, else in the mode's live-posts channel).
+ * A post that can't be queued never undoes the kill.
+ */
+async function queueBountyPost(host: HostProfile, payload: Record<string, unknown>): Promise<void> {
+  try {
+    await insertRequest({ requestId: crypto.randomUUID(), action: "wanted_post", slotId: null, hostId: host.discord_id, guildId: host.guild_id, payload });
+  } catch (error) {
+    console.error("[wanted] bounty post not queued:", error);
+  }
 }
 
 async function insertRequestWithId(
@@ -931,6 +1005,22 @@ async function reverse(host: HostProfile, raw: unknown): Promise<WantedResult> {
   });
   for (const take of takes) {
     await insertRequestWithId(host, take.requestId, take.userId, take.amount, take.mode, `Wanted reversal${entry.game_name ? ` (${entry.game_name})` : ""}: ${reason}`, take.gameId);
+  }
+  if (entry.kill_id && entry.game_id) {
+    await queueBountyPost(host, {
+      kind: "reversal",
+      game_id: entry.game_id,
+      game_name: entry.game_name,
+      victim_nation: entry.victim_nation,
+      people: written.map((row, index) => ({
+        user_id: row.user_id,
+        nation: row.nation,
+        role: group[index].role,
+        commends: row.delta_commends,
+        stars: row.delta_stars,
+      })),
+      reason,
+    });
   }
   const summary = entry.kill_id
     ? `Reversed the kill of ${entry.victim_nation ?? "a nation"}${entry.game_name ? ` in ${entry.game_name}` : ""} (${written.length} player${written.length === 1 ? "" : "s"})`

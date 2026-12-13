@@ -179,6 +179,7 @@ export type RequestAction =
   | "role_scan"
   | "host_dm"
   | "game_message"
+  | "wanted_post"
   | "game_log_analysis"
   | "hotjoin_request"
   | "hotjoin_cancel"

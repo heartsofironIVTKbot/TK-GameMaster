@@ -89,6 +89,7 @@ const REQUEST_LABELS: Record<RequestAction, string> = {
   role_scan: "Role check",
   host_dm: "Message to a member",
   game_message: "Message to players",
+  wanted_post: "Wanted bounty post",
   game_log_analysis: "AI chat-log analysis",
   hotjoin_request: "Hot-join request",
   hotjoin_cancel: "Hot-join withdrawal",

@@ -1,7 +1,8 @@
 # Wanted system
 
 *Planned 2026-12-13. Status: **v1 built** 2026-12-13 (setup switch, stars, the
-map, Record a kill, Adjust, Set stars, Reverse); v2 and v3 not yet.* A special game mode
+map, Record a kill, Adjust, Set stars, Reverse); **v2 built** 2026-12-13
+(posters, the Great Game top bar and music, Discord posts); v3 not yet.* A special game mode
 for TommyKay's HOI4 Sunday games, about once a month. Every player has a
 public bounty on their head. Killing someone pays commendation points outside
 the game, and stars move up and down with every kill, so strong players become
@@ -129,15 +130,27 @@ Built in v1:
   commends left on it. Clicking one shows it on the map. It refreshes every
   30 seconds.
 
-Planned for v2:
+Built in v2:
 
-- **Wanted poster** on each profile, in Great Game retro-Miami style:
-  - Discord avatar and name.
+- **Wanted poster** at the top of a player's record (their own profile, the
+  map's player pop-up and the Database record), in Great Game retro-Miami style.
+  It appears only once they've been in Wanted:
+  - Discord avatar and name (the in-game nickname first, like the rest of the site).
   - The player's current ★ (player stars only, without a tier name).
-  - A record of bounties collected, times killed and kills by nation.
-- **Great Game look:** the `/greatgame` top bar and the 12-track music player
-  on the Wanted game page.
-- **Discord:** a post for every bounty collected or reversed.
+  - Bounties collected (commends), kills, assists, times killed, kills by
+    nation and the last kill. Reversed kills and refused payouts don't count.
+- **Great Game look on Wanted maps:** the steel top bar with the neon notch.
+  The notch shows the #1 Most Wanted (nation, player, ★ rating, commends left;
+  click to show it on the map) and the commends left on the whole board.
+  Next to the avatar is the Great Game's 12-track music player. On Wanted maps
+  the music stays **off until the viewer turns it on**; their choice is then
+  remembered. Phones get the steel band only (the list is in the drawer).
+- **Discord posts:** every kill posts "🎯 Bounty collected" (killer, helpers
+  and the losing side with their commends and stars, how much of the bounty
+  is paid, the reason, a link to the map) and every kill reversal posts
+  "↩️ Bounty reversed". While the game runs the post goes in its thread;
+  afterwards in the mode's "Live game posts" channel. Mentions show names but
+  never ping.
 
 ## How it works (technical)
 
@@ -170,12 +183,25 @@ Planned for v2:
   the bounty, and reversing it takes nothing back.
 - **Audit:** every kill, adjustment, star setting and reversal goes into the
   audit log under the new **Wanted** category, with its reason.
+- **Discord posts:** after a kill or a kill's reversal the website queues a
+  `wanted_post` request (payload: kind, game, victim nation, rating, bounty,
+  paid so far, everyone's commends and stars, reason). The bot's
+  `_process_web_wanted_post` checks the host, finds the game and posts the
+  embed (`AllowedMentions.none()`): the game thread while the game runs and
+  the thread is open, else `_live_post_channel_id(game)`, else nothing. The
+  website writes the audit row, so the bot doesn't (`_AUDIT_SELF_RECORDED`).
+  A post that can't be queued never undoes the kill.
 - **API:** `GET /api/wanted/games/<id>` (the board; public like the map, and
   hosts also get players' stars and the roster), `GET /api/wanted/players/<id>`
-  (hosts), and `POST /api/wanted` with `kill` / `adjust` / `set` / `reverse`
-  (hosts).
-- **UI:** `components/wanted/` (the Database tab `WantedPanel`, `KillDialog`
-  and the map's `MostWantedPanel`).
+  (hosts), `GET /api/wanted/posters/<id>[?game=<id>]` (the poster; public;
+  that game's server, else the viewer's) and `POST /api/wanted` with
+  `kill` / `adjust` / `set` / `reverse` (hosts).
+- **UI:** `components/wanted/` (the Database tab `WantedPanel`, `KillDialog`,
+  the map's `MostWantedPanel`, the map header's `WantedTopBar` + `WantedMusic`,
+  and `WantedPoster` / `WantedPosterSlot` in `PortfolioBody`). The top bar
+  reuses the Great Game styles (`app/greatgame/[slug]/greatgame.css`, all
+  scoped to `.gg-*`) through two slots on the site `TopBar` (`skin`,
+  `extraRight`); both load only on Wanted maps.
 - **Preview mode** (`SCHEDULER_DEMO=1`): two sample Wanted games (the running
   "Roleplay #87" and the ended "Historical #41", from the Games page), and the
   map's "Already Running" lobby. Players have sample stars.
@@ -184,7 +210,8 @@ Planned for v2:
 
 1. Restart the bot (Apollo picks up `bot.py.py` from `main`). Until it runs the
    new code, a Wanted switch saved in the Calendar is dropped and the game is
-   announced as a normal one.
+   announced as a normal one, and (v2) bounty posts fail as an unknown request
+   (the kill and its commends still go through).
 2. Redeploy the website. The two tables are created the first time they're used.
 
 ## Build order
@@ -192,7 +219,7 @@ Planned for v2:
 1. **v1 (built):** the setup switch, starting stars, ratings on the map, the
    Most Wanted panel, and **Record a kill** (helpers, losers, cap, reason).
    v1 also includes manual adjustment, Reverse, commend payout and the audit log.
-2. **v2:** posters on profiles, the Great Game top bar and music, Discord posts.
+2. **v2 (built):** posters on profiles, the Great Game top bar and music, Discord posts.
 3. **v3:** a Hall of Fame across all Wanted games.
 
 ## Future

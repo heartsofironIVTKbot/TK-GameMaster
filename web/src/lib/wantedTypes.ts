@@ -176,6 +176,28 @@ export interface WantedPlayer {
   games: WantedGameOption[];
 }
 
+/**
+ * A player's public Wanted poster (profile, player pop-up, Database record):
+ * their own stars (no tier name) and their record. null when they have no
+ * Wanted record at all.
+ */
+export interface WantedPoster {
+  user_id: string;
+  name: string;
+  avatar_url: string | null;
+  /** Their own stars now (0 when rated but never moved); null = never rated. */
+  stars: number | null;
+  /** Commends collected from bounties (paid, not reversed). */
+  collected: number;
+  kills: number;
+  assists: number;
+  /** Times their nation was killed (as its player or a co-op). */
+  deaths: number;
+  /** Who they killed: each nation and how often, most first. */
+  kills_by_nation: { nation: string; count: number }[];
+  last_kill: { victim_nation: string; game_name: string | null; at: number } | null;
+}
+
 // --- Requests ------------------------------------------------------------------
 
 export interface WantedKillPayload {

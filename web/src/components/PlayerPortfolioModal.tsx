@@ -4,6 +4,7 @@ import { Check, Clock, Medal, Star, TriangleAlert, X } from "lucide-react";
 import ModeIcon from "@/components/schedule/ModeIcon";
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import WantedPosterSlot from "@/components/wanted/WantedPosterSlot";
 import type {
   BanRoad,
   DishonoredRestriction,
@@ -152,7 +153,7 @@ export default function PlayerPortfolioModal({
           {error && (
             <p className="gm-cut [--cut:7px] border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-100">{error}</p>
           )}
-          {portfolio && <PortfolioBody portfolio={portfolio} />}
+          {portfolio && <PortfolioBody portfolio={portfolio} game={game} />}
         </div>
       </div>
     </div>,
@@ -165,12 +166,24 @@ export default function PlayerPortfolioModal({
  * `playerView`: the player's own profile — staff names and the private
  * host-log links are left out ("By staff").
  */
-export function PortfolioBody({ portfolio, playerView = false }: { portfolio: PlayerPortfolio; playerView?: boolean }) {
+export function PortfolioBody({
+  portfolio,
+  playerView = false,
+  game = null,
+}: {
+  portfolio: PlayerPortfolio;
+  playerView?: boolean;
+  /** The game it's shown for (the map's player card): its server's Wanted poster. */
+  game?: string | null;
+}) {
   const attendancePercent =
     portfolio.attendance_tracked > 0 ? Math.round((portfolio.attended / portfolio.attendance_tracked) * 100) : null;
 
   return (
     <>
+      {/* Their Wanted poster, once they've been in a Wanted game. */}
+      <WantedPosterSlot playerId={portfolio.discord_id} gameId={game} />
+
       {/* Career summary */}
       <section className="grid grid-cols-2 gap-2">
         <Tile label="Total games">
