@@ -39,7 +39,7 @@ export default function WantedPoster({ poster }: { poster: Poster }) {
         aria-hidden
       />
 
-      <div className="relative">
+      <div className="@container relative">
         <div className="gg-brush" style={{ fontSize: 40, lineHeight: 1 }}>
           Wanted
         </div>
@@ -71,7 +71,7 @@ export default function WantedPoster({ poster }: { poster: Poster }) {
           </div>
         </div>
 
-        <dl className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <dl className="mt-4 grid grid-cols-2 gap-2 @lg:grid-cols-4">
           <Stat label="Bounties" value={poster.collected} unit={poster.collected === 1 ? "commend" : "commends"} tone="#22e5ff" />
           <Stat label="Kills" value={poster.kills} tone="#ff2bd6" />
           <Stat label="Assists" value={poster.assists} tone="#b46bff" />
