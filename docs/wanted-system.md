@@ -143,9 +143,8 @@ Built in v2:
 - **Great Game look on Wanted maps:** the steel top bar with the neon notch.
   The notch shows the #1 Most Wanted (nation, player, ★ rating, commends left;
   click to show it on the map) and the commends left on the whole board.
-  Next to the avatar is the Great Game's 12-track music player. On Wanted maps
-  the music stays **off until the viewer turns it on**; their choice is then
-  remembered. Phones get the steel band only (the list is in the drawer).
+  Next to the avatar is the Great Game's 12-track music player. The music is
+  on by default; turning it off is remembered. Phones get the steel band only (the list is in the drawer).
 - **Discord posts:** every kill posts "🎯 Bounty collected" (killer, helpers
   and the losing side with their commends and stars, how much of the bounty
   is paid, the reason, a link to the map) and every kill reversal posts

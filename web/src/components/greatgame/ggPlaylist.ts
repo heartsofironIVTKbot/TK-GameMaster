@@ -90,24 +90,6 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
-/**
- * Music off unless this viewer has already chosen (the Wanted map: people
- * click the map straight away, and that first click would start the music).
- * In memory only, so the draft room keeps its own "on" default.
- */
-export function preferMusicOff() {
-  load();
-  try {
-    if (window.localStorage.getItem(ON_KEY) !== null) return;
-  } catch {
-    // Storage blocked: treat it as no choice made.
-  }
-  if (!on) return;
-  on = false;
-  // Nobody listens yet when the Wanted map calls this; anyone who does gets told.
-  if (listeners.size > 0) emit();
-}
-
 export function setMusic(value: boolean) {
   on = value;
   try {

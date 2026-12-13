@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import "@/app/greatgame/[slug]/greatgame.css";
 import { brush, digit } from "@/app/greatgame/fonts";
 import GGMusic from "@/components/greatgame/GGMusic";
-import { preferMusicOff } from "@/components/greatgame/ggPlaylist";
 import type { WantedBoard } from "@/lib/wantedTypes";
 
 /**
@@ -140,15 +139,10 @@ export default function WantedTopBar({ board, onFocus }: { board: WantedBoard | 
 
 /**
  * The Great Game music button and player, for the map header's right side.
- * Off until the viewer turns it on (their choice is remembered after that).
+ * On by default, as in the draft room; turning it off is remembered.
  */
 export function WantedMusic() {
   const clock = useCallback(() => Date.now(), []);
-  // Before the player first reads the switch (this module only ever runs in the browser).
-  useState(() => {
-    preferMusicOff();
-    return true;
-  });
   return (
     <div className={`${SCOPE} hidden sm:block`}>
       <GGMusic clock={clock} duck={false} />
