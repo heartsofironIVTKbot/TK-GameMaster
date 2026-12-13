@@ -680,6 +680,10 @@ async function buildHall(guildId: string): Promise<WantedHall> {
   if (mostInGame) ids.add(mostInGame.user_id);
   if (onTop) ids.add(onTop.user_id);
   for (const row of standing) if (paidOf(row) > 0) ids.add(row.user_id);
+  for (const gameBoard of boards) {
+    const top = gameBoard?.nations[0]?.player;
+    if (top) ids.add(top.user_id);
+  }
   const names = await lookupMembers([...ids], guildId, true);
   const person = (id: string): WantedHallPerson => ({ user_id: id, name: memberName(names, id), avatar_url: names.get(id)?.avatar_url ?? null });
   const board = (list: [string, number][]): WantedHallRow[] => list.map(([id, value]) => ({ ...person(id), value }));
