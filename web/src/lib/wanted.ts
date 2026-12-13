@@ -292,16 +292,27 @@ async function paidByNation(guildId: string, gameId: string): Promise<Map<string
     return out;
   }
   await ensureTables();
-  // A payout the bot refused paid nothing, so it doesn't use up the bounty.
   const [rows] = await getPool().query<RowDataPacket[]>(
-    `SELECT l.victim_nation, SUM(l.delta_commends) AS total FROM wanted_ledger l
-     LEFT JOIN web_schedule_requests r ON r.request_id = l.commend_request_id
-     WHERE l.guild_id = ? AND l.game_id = ? AND l.victim_nation IS NOT NULL AND l.role <> 'manual'
-       AND (r.status IS NULL OR r.status <> 'error')
-     GROUP BY l.victim_nation`,
+    `SELECT victim_nation, delta_commends, commend_request_id FROM wanted_ledger
+     WHERE guild_id = ? AND game_id = ? AND victim_nation IS NOT NULL AND role <> 'manual' AND delta_commends <> 0`,
     [guildId, gameId],
   );
-  for (const row of rows) out.set(String(row.victim_nation), num(row.total));
+  // A payout the bot refused paid nothing, so it doesn't use up the bounty.
+  // (Two queries, not a join: the two tables' text columns may not share a collation.)
+  const requestIds = rows.map((row) => row.commend_request_id).filter((id): id is string => typeof id === "string" && id !== "");
+  const refused = new Set<string>();
+  if (requestIds.length > 0) {
+    const [failed] = await getPool().query<RowDataPacket[]>(
+      "SELECT request_id FROM web_schedule_requests WHERE status = 'error' AND request_id IN (?)",
+      [requestIds],
+    );
+    for (const row of failed) refused.add(String(row.request_id));
+  }
+  for (const row of rows) {
+    if (row.commend_request_id && refused.has(String(row.commend_request_id))) continue;
+    const nation = String(row.victim_nation);
+    out.set(nation, (out.get(nation) ?? 0) + num(row.delta_commends));
+  }
   return out;
 }
 
