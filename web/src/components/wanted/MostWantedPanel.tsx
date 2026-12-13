@@ -76,7 +76,8 @@ export default function MostWantedPanel({ board, onFocus }: { board: WantedBoard
       {board.nations.length === 0 ? (
         <p className="px-3 pb-3 text-xs text-ink-400">No nations reserved yet: bounties appear as players reserve.</p>
       ) : (
-        <ol className="space-y-1 px-2 pb-2">
+        // About seven rows, then it scrolls: a big game's list mustn't push the nations off screen.
+        <ol className="max-h-[17rem] space-y-1 overflow-y-auto overscroll-contain px-2 pb-2">
           {shown.map((nation, index) => {
             const paidOut = nation.left === 0 && nation.bounty > 0;
             return (
