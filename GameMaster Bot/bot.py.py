@@ -21558,6 +21558,27 @@ async def _refresh_game_thread_intros_for_guild() -> None:
             await save_single_game(str(fresh_key or key), fresh_game, rewrite_reservations=False)
 
 
+async def _refresh_game_thread_intro(game: dict, key) -> None:
+    """Rewrite the game thread's pinned intro (its host changed, 2026-12-23)."""
+    intro_id = _iid(game.get("game_thread_intro_id"))
+    if not intro_id:
+        return
+    thread = await _game_thread_of(game)
+    if thread is None:
+        return
+    try:
+        # Discord refuses edits in an archived thread: reopen it, as a post would.
+        if thread.archived and not thread.locked:
+            await thread.edit(archived=False)
+        message = await thread.fetch_message(intro_id)
+        embed, view = _game_thread_intro(game, key)
+        await message.edit(content=None, embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
+    except discord.NotFound:
+        pass
+    except discord.HTTPException as e:
+        print(f"[WARN] game thread intro update for {key} failed: {e}")
+
+
 async def _game_thread_of(game: dict | None):
     """The game's thread (None when it has none, or it's gone)."""
     thread_id = _iid((game or {}).get("game_thread_id"))
@@ -30354,7 +30375,12 @@ async def _web_edit_announced_slot(slot: dict, payload: dict, requester, new_hos
     if "description" in changes:
         game["description"] = changes["description"]["new"]
     await _refresh_announcement_after_edit(game, thread_id, changes, new_day)
+    if "host" in changes:
+        # The thread's pinned intro says who to ping.
+        await _refresh_game_thread_intro(game, thread_id)
     await write_json(GAMES_FILE, games_data)
+    # The live post shows the host and start time too.
+    mark_live_post_dirty(thread_id, "edit")
 
     async with _schedule_slot_write_lock:
         schedule_data = list(await read_json(SCHEDULE_FILE))

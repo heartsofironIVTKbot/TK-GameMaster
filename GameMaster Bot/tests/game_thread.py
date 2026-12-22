@@ -302,6 +302,22 @@ check("an old intro is edited into the embed with the map button",
 check("its 'pinned a message' notice is removed", notice.deleted is True)
 check("and it's marked done (no edit every minute)", STORE["700"].get("game_thread_intro_version") == gm.GAME_THREAD_INTRO_VERSION, STORE["700"])
 
+# --- A new host on an announced game: the pinned intro says who to ping (2026-12-23) ---
+host_intro = OldIntro()
+host_thread = FakeThread(800, "Roleplay Game - Friday", [])
+host_thread.archived = True  # Discord refuses edits in an archived thread
+host_thread.fetch_message = lambda mid: _resolve(host_intro)
+THREADS[800] = host_thread
+moved = {"game_thread_id": 800, "game_thread_intro_id": 801, "host_id": 777}
+asyncio.run(gm._refresh_game_thread_intro(moved, "1570407426308448318"))
+pings = " ".join(f.value for f in host_intro.edited["embed"].fields) if host_intro.edited else ""
+check("the intro now pings the new host", "<@777>" in pings and "<@555>" not in pings, pings)
+check("the archived thread was reopened first", host_thread.archived is False and {"archived": False} in host_thread.edits, host_thread.edits)
+check("no one is pinged by the edit", host_intro.edited and host_intro.edited["allowed_mentions"].users is False, host_intro.edited)
+host_intro.edited = None
+asyncio.run(gm._refresh_game_thread_intro({"game_thread_id": 800, "host_id": 777}, "1"))
+check("a game without an intro is left alone", host_intro.edited is None)
+
 for line in results:
     print(line)
 passed = sum(line.startswith("PASS") for line in results)
