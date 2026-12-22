@@ -56,7 +56,7 @@ export function CardTitle({
   );
 }
 
-/** "Roleplay Game - Monday - 10.19.2026 Reservations" → without the suffix. */
+/** "Roleplay Game - Monday - 19.10.2026 Reservations" → without the suffix. */
 export function gameTitle(name: string): string {
   return name.replace(/\s*Reservations\s*$/i, "").trim() || name;
 }

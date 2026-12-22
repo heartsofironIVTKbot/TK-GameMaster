@@ -139,7 +139,7 @@ check("attachments are linked", 'href="https://cdn.discordapp.com/a/save.zip"' i
 check("the title is escaped", "<title>RP &lt;Game&gt;</title>" in page)
 
 # --- Posting, closing, archiving and deleting ---
-thread = FakeThread(42, "Roleplay Game - Saturday - 11.14.2026", [
+thread = FakeThread(42, "Roleplay Game - Saturday - 14.11.2026", [
     Msg(GAMEMASTER, "Game Thread intro", 0),
     Msg(OTTO, "Which submod?", 5),
     Msg(OTTO, "pinned a message", 6, kind=discord.MessageType.pins_add),
@@ -222,7 +222,7 @@ announcement = FakeAnnouncement(500, allowed)
 THREADS[77] = FakeChannel(announcement)
 GID = str(gm.cur_gid())
 STORE = {"500": {"no_thread": True, "guild_id": GID, "status": None, "announcement_channel_id": 77,
-                 "announcement_message_id": 500, "thread_name": "Roleplay Game - Saturday - 11.14.2026", "host_id": 555}}
+                 "announcement_message_id": 500, "thread_name": "Roleplay Game - Saturday - 14.11.2026", "host_id": 555}}
 SAVES = []
 
 
@@ -252,7 +252,7 @@ check("once allowed, the thread is opened", STORE["500"].get("game_thread_id") =
 first = THREADS[500].sent[0] if THREADS[500].sent else None
 check("with the pinned intro", getattr(first, "title", "") == "💬 Game Thread" and STORE["500"].get("game_thread_intro_id") is not None
       and STORE["500"].get("game_thread_intro_version") == gm.GAME_THREAD_INTRO_VERSION, THREADS[500].sent)
-check("named after the game", THREADS[500].name == "Roleplay Game - Saturday - 11.14.2026", THREADS[500].name)
+check("named after the game", THREADS[500].name == "Roleplay Game - Saturday - 14.11.2026", THREADS[500].name)
 
 STORE["600"] = {"no_thread": True, "guild_id": GID, "status": "ended", "announcement_channel_id": 77, "announcement_message_id": 500}
 calls = announcement.calls

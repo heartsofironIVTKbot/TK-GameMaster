@@ -63,7 +63,7 @@ function clean(raw: unknown): GameThreadMessage[] {
 function demoLog(): GameThreadLog {
   const now = Math.floor(Date.now() / 1000);
   return {
-    name: "Roleplay Game - Saturday - 11.14.2026",
+    name: "Roleplay Game - Saturday - 14.11.2026",
     archived_at: now,
     messages: [
       { author: "GameMaster", avatar: null, bot: true, ts: now - 7200, content: "💬 Game Thread\nThis thread is for talking about this game.", attachments: [], embeds: [] },
