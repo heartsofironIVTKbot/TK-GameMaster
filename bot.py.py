@@ -20805,7 +20805,7 @@ class MasterHostPanel(discord.ui.View):
                     or target_channel.id
                 )
                 thread_mention = f"<#{lobby_ref}>"
-                date_str = datetime.datetime.now().strftime('%m.%d.%Y')
+                date_str = datetime.datetime.now().strftime('%d.%m.%Y')
 
                 archive_content = (
                     f"📁 **Public Log Archive** | {mode}\n"
@@ -23648,7 +23648,7 @@ async def _archive_game_chat_log(game: dict, key: str, files: list[dict]) -> tup
         lobby_ref = game.get("lobby_thread_id") or game.get("original_thread_id") or key
         content = (
             f"📁 **Public Log Archive** | {mode}\n"
-            f"**Date:** {datetime.datetime.now().strftime('%m.%d.%Y')} | **Host:** <@{game.get('host_id')}>\n"
+            f"**Date:** {datetime.datetime.now().strftime('%d.%m.%Y')} | **Host:** <@{game.get('host_id')}>\n"
             f"**Thread:** <#{lobby_ref}>\n**Game-ID:** `{key}`"
             + (f" · {len(files)} log files" if len(files) > 1 else "")
             + f"\n\n🎭 *Read everyone's roleplay and the AI results: {_rp_page_url(key)}*"
@@ -27071,7 +27071,7 @@ async def _check_scheduled_announcements_for_guild():
             # thread name (plain text, tags don't render there).
             date_str = datetime.datetime.fromtimestamp(
                 game_timestamp, tz=datetime.timezone.utc
-            ).strftime("%m.%d.%Y")
+            ).strftime("%d.%m.%Y")
 
             # --- Resolve the scheduled add-on into per-game flags (mirrors /announce_game) ---
             addon_value = _current_addon(item.get("add_on")) or "none"
@@ -30277,7 +30277,7 @@ async def _refresh_announcement_after_edit(game: dict, thread_id: str, changes: 
     if "time" in changes or "day" in changes:
         try:
             start = int(game.get("start_timestamp") or 0)
-            date_str = datetime.datetime.fromtimestamp(start, tz=datetime.timezone.utc).strftime("%m.%d.%Y")
+            date_str = datetime.datetime.fromtimestamp(start, tz=datetime.timezone.utc).strftime("%d.%m.%Y")
             if not _game_has_thread(game):
                 # Same format as the announcement loop.
                 game["thread_name"] = f"{mode} Game - {day} - {date_str}"[:100]
