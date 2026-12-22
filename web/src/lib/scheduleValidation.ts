@@ -271,7 +271,9 @@ export function validateSchedulePayload(raw: unknown, nowSec: number): Validatio
     checksum = typeof input.scheduled_checksum === "string"
       ? input.scheduled_checksum.trim().toUpperCase()
       : "";
-    if (!/^[A-Z0-9]{4}$/.test(checksum)) {
+    if (!checksum) {
+      issue("extras", "Enter the game's checksum for the reminder (Extras), or turn the reminder off.");
+    } else if (!/^[A-Z0-9]{4}$/.test(checksum)) {
       issue("extras", "The reminder checksum must be exactly 4 letters or digits.");
     }
   }

@@ -191,7 +191,8 @@ export function initialForm(date: string): SetupForm {
       minor: { enabled: false, target: "All Users", hoursBefore: 24 },
     },
     autoReminder: true,
-    checksum: randomChecksum(),
+    // Empty on purpose: the host types the in-game lobby's checksum (2026-12-23).
+    checksum: "",
     lockGroups: [group],
     activeGroupId: group.id,
     handoverTo: null,
@@ -332,15 +333,6 @@ export function formFromSettings(settings: SlotSettings, timeZone: string): Setu
     };
   }
   return form;
-}
-
-export function randomChecksum(): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let out = "";
-  for (let index = 0; index < 4; index += 1) {
-    out += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
-  return out;
 }
 
 export interface SetupContext {

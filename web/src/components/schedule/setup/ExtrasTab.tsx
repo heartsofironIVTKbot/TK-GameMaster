@@ -44,6 +44,8 @@ export default function ExtrasTab({
   hostId: string;
   gameSec: number;
 }) {
+  // The reminder needs the in-game lobby's checksum: no game is scheduled without it.
+  const checksumReady = /^[A-Z0-9]{4}$/.test(form.checksum);
   // Draft teams draft from the game's nation groups (the preset's turned-on ones, else the mode's).
   const draftGroups = form.layout
     ? form.layout.filter((group) => group.enabled).map((group) => group.name)
@@ -173,20 +175,26 @@ export default function ExtrasTab({
           checked={form.autoReminder}
           onChange={(autoReminder) => update({ autoReminder })}
           label={form.autoReminder ? "Send a reminder" : "No reminder"}
-          description="Players confirm they're coming with the code below."
+          description="Players confirm they're coming with the game's checksum below."
         />
         {form.autoReminder && (
           <div className="gm-fade-up mt-3 flex items-center gap-2">
             <input
               value={form.checksum}
               maxLength={4}
+              placeholder="····"
               onChange={(event) =>
                 update({ checksum: event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4) })
               }
               className="gm-input w-28 text-center font-mono text-lg font-semibold tracking-[0.3em] text-brand-300"
-              aria-label="Reminder code (4 letters or digits)"
+              // Red until it's a real checksum: the game can't be scheduled without it.
+              style={checksumReady ? undefined : { boxShadow: "inset 0 0 0 2px var(--color-rose-500)" }}
+              aria-invalid={!checksumReady}
+              aria-label="Game checksum (4 letters or digits)"
             />
-            <span className="text-[11px] text-ink-500">4 letters or digits</span>
+            <span className={`text-[11px] ${checksumReady ? "text-ink-500" : "font-semibold text-rose-300"}`}>
+              {checksumReady ? "4 letters or digits" : "Required: the checksum of your in-game lobby"}
+            </span>
           </div>
         )}
       </SectionCard>
