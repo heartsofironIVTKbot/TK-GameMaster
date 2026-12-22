@@ -17,6 +17,7 @@ import {
 import { useEffect, useState } from "react";
 import SiteHeader from "@/components/site/SiteHeader";
 import Avatar from "@/components/database/Avatar";
+import NameSyncButton from "@/components/database/NameSyncButton";
 import { CardTitle } from "@/components/games/labels";
 import { PortfolioBody } from "@/components/PlayerPortfolioModal";
 import { GateMessage, GateScreen, LoginScreen } from "@/components/schedule/HostGate";
@@ -40,6 +41,8 @@ type State =
 export default function ProfileApp() {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [search, setSearch] = useState("");
+  // A name just synced with Discord, until the page reloads.
+  const [syncedName, setSyncedName] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -92,7 +95,7 @@ export default function ProfileApp() {
   }
 
   const { profile, portfolio, server, viewer, ai_results: aiResults } = state.data;
-  const name = profile?.ingame_nickname || profile?.display_name || profile?.username || viewer.username;
+  const name = syncedName || profile?.ingame_nickname || profile?.display_name || profile?.username || viewer.username;
   const username = profile?.username ?? viewer.username;
   const avatarUrl = profile?.avatar_url ?? viewer.avatar_url;
   const roles = profile?.roles.slice(0, 12) ?? [];
@@ -161,6 +164,7 @@ export default function ProfileApp() {
                   </span>
                 )}
                 {portfolio.game_bans.length > 0 && <span className="gm-tag gm-tag-dot bg-rose-950 text-rose-300">Game banned</span>}
+                <NameSyncButton playerId={viewer.discord_id} guildId={server.id} self onSynced={setSyncedName} />
               </div>
             </div>
           </div>

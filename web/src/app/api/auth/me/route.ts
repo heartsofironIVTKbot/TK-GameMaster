@@ -64,8 +64,10 @@ export async function GET() {
     profile = null;
   }
 
+  // The database first: Host Management can sync a player's name, which
+  // the player's own session doesn't know about.
   const ingameNickname =
-    session.ingame_nickname ?? profile?.ingame_nickname ?? null;
+    profile?.ingame_nickname ?? session.ingame_nickname ?? null;
 
   return NextResponse.json({
     authenticated: true,

@@ -12,6 +12,7 @@ import ActionPanel from "./ActionPanel";
 import Avatar from "./Avatar";
 import HostStandingPanel from "./HostStandingPanel";
 import MessagePanel from "./MessagePanel";
+import NameSyncButton from "./NameSyncButton";
 import PlayerHistory from "./PlayerHistory";
 import RolesPanel from "./RolesPanel";
 import WantedPanel from "@/components/wanted/WantedPanel";
@@ -85,7 +86,15 @@ export default function PlayerRecord({
     onApplied();
   }, [onApplied]);
 
-  const name = profile?.ingame_nickname || profile?.display_name || row?.name || profile?.username || `#${playerId}`;
+  // A name just synced with Discord (NameSyncButton), until the record reloads.
+  const [synced, setSynced] = useState<{ id: string; name: string } | null>(null);
+  const name =
+    (synced?.id === playerId ? synced.name : null) ||
+    profile?.ingame_nickname ||
+    profile?.display_name ||
+    row?.name ||
+    profile?.username ||
+    `#${playerId}`;
   const username = profile?.username ?? row?.username ?? null;
   const avatarUrl = profile?.avatar_url ?? row?.avatar_url ?? null;
   const inServer = profile ? profile.in_server : (row?.in_server ?? true);
@@ -140,6 +149,9 @@ export default function PlayerRecord({
                 </span>
               )}
               {(data?.game_bans.length ?? 0) > 0 && <span className="gm-tag gm-tag-dot bg-rose-950 text-rose-300">Game banned</span>}
+              {(isSelf || host.is_staff) && (
+                <NameSyncButton key={playerId} playerId={playerId} self={isSelf} onSynced={(synced) => setSynced({ id: playerId, name: synced })} />
+              )}
             </div>
           </div>
           <button

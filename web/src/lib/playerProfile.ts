@@ -252,6 +252,11 @@ async function nicknameOf(userId: string, record: Record<string, unknown> | null
   return typeof raw === "string" ? raw.trim() : "";
 }
 
+/** After a name change: every server's card for the player reloads. */
+export function forgetPlayerProfile(userId: string): void {
+  profileCache.deleteWhere((key) => key.endsWith(`:${userId}`));
+}
+
 /** Discord-style profile card. Null when the bot knows nothing about the id. */
 export async function getPlayerProfile(userId: string, guildId?: string): Promise<PlayerProfile | null> {
   if (isSchedulerDemo()) return demoPlayerProfile(userId);
