@@ -1,0 +1,345 @@
+# Custom maps: hosts make their own live map
+
+*Plan, 23 Dec 2026. Stage 1 (the reader) is built and tried out by Niko. The
+first half of stage 2 (the mod library) works on Niko's PC. Nothing live uses
+either yet.*
+
+**Goal:** a host gives GameMaster their mod, checks a preview, and gets a live
+map with the right owners, colors, leaders, factories and flags. Nobody has to
+ask Niko or write code.
+
+**Rule (Niko, 23 Dec):** no new server costs.
+
+## Stage 1 results (23 Dec 2026)
+
+The reader is in `web/src/lib/mapReader/`. To try it: `localhost:3000/lab/custom-map`
+(only exists on Niko's PC, not on the live site).
+
+| Check | Result |
+| --- | --- |
+| All 38 saves on Niko's PC, versions 1.18.2 to 1.20.2 | All become finished maps. State owners, factories, leaders, divisions, ships and planes agree with a second, separate reader on the 34 it could be compared on |
+| Outlines of those 38 maps (2,685 nations) | All clean, none tangled |
+| Drawing against the mod's own map picture, 15 mod stacks | 0.15-0.20% of pixels differ, from smoothing |
+| **Files only, no save:** Road to 56 + RP + TK against a day-one save, 101 nations | State owners 1,144 of 1,144. Names, leaders, flags, ideology, party support, overlords 100%. Portraits, factories, war support 99%. **Stability and spirits 85%, resources 63%** |
+| Runs in a browser | Yes: about 3 seconds to read the mods, 1 second to build. Compared with the PC version on 5 maps, Millennium Dawn included: identical |
+| Pictures | 2,376 game pictures from 7 mod stacks decoded, all matching a standard image library. A map's pictures come to 1-2 MB |
+| Automated tests | 19 on a made-up mini game, 5 on the real game and saves. 12 faults put in on purpose were all caught |
+
+With a save, those values are read straight from it. Stability and war support are
+still worked out from it, so they need the check against the game's screens below.
+
+**Not proven yet, needs Niko:**
+
+1. Stability, war support and resources against the game's own screens, for 5 nations.
+2. A "Germany won WWII" save with a note of what was changed.
+
+Picking folders inside Program Files works (Niko, 23 Dec). Dropping them on the
+page is better: the browser's own folder window freezes the page for seconds on
+61,000 files, dropping never does.
+
+**Known gaps**
+
+- Without a save, resources and stability are close estimates, and the page says so.
+- During wars, losses and bombing move stability a little; those nations are flagged.
+- Saves made on an older mod version read fine, but new states show as empty land.
+  The page says how many.
+- Their Finest Cope lists 42 provinces in two states, so 3 states can't be drawn.
+  That is the mod's own mistake, and it's flagged.
+
+**Found on the way:** the live Millennium Dawn map shows most nations about 15
+points too little stability (the mod starts at 65%, the old script assumed 50%)
+and lists laws as spirits. Rebuilding it with the new reader fixes both.
+
+## Stage 2 so far (23 Dec 2026)
+
+Code: `web/src/lib/modLibrary/`, `/api/mod-library`. On the live site these
+addresses answer "not found". On Niko's PC the library is the folder
+`web/.mod-library` (never committed), or the Backblaze bucket when its settings
+are in `web/.env.local`. Same test page: `localhost:3000/lab/custom-map`.
+
+**How it works:** drop the game and each mod once. After that a save is enough:
+the page ticks the mods it was played with and names the ones that are missing.
+
+| Check | Result |
+| --- | --- |
+| Map from the library's copy against the mod's real folder: all 38 saves plus 16 mod starts | All 54 identical |
+| Map in the browser against the PC version, 3 Road to 56 saves | Identical |
+| Size per version | Game 77 MB, Millennium Dawn 119, Road to 56 56, RP 4, TK 2 |
+| Time to add, once per version | Game 40 s, Road to 56 33 s, Millennium Dawn 76 s, sub-mods 2 s. The page never freezes |
+| Time for a map once the mods are in | 2.3 s, then 0.1 s for each further save with the same mods |
+| Update of the TK sub-mod, changed by hand | Listed exactly what was different. An older copy did not replace the newer one |
+| Is a host's copy up to date? | File dates against Steam's: right for all 20 mods Steam reports on |
+| Automated tests | 10, including damaged, swapped and half-sent files |
+
+**Rules it follows**
+
+- A stored version never changes. An update is a new version, so a scheduled
+  game can keep the map it has.
+- Adding a version the library already has sends nothing.
+- The newest copy counts, judged by when Steam wrote its files.
+
+**Still to do in stage 2**
+
+1. Who may add: check that the sender is a host, and note who added what. Then
+   the library can be switched on for the live site (same four `B2_LIBRARY_*`
+   settings in Render).
+2. Daily Steam check with a message to Host Management.
+3. Live maps from the library: site first, then bot. The risky part: only for
+   the test server until Niko says otherwise, new tables only, and a backup
+   right before the first test (main bot and database, decided 23 Dec).
+
+**Online storage is connected (23 Dec):** a private Backblaze bucket with a key
+that reaches nothing else. The five mods above are in it, every file compared
+after sending.
+
+## The mod library
+
+GameMaster keeps a trimmed copy of every mod it knows. For each one it stores:
+
+- **The finished result:** state owners, colors, leaders, ideology, stability, war
+  support, resources, factories, army, navy, air, national spirits, flags and
+  portraits. This is what the live map shows. About 4-42 MB of images per mod today.
+- **The small text files it came from,** so a sub-mod can be stacked on top without
+  the host uploading Road to 56 again.
+
+Music, 3D models, focus icons and the rest are never copied. Road to 56 is
+1,378 MB on Steam; its images on the site are 27 MB.
+
+It's kept in online storage (Backblaze, already used for backups), not on the
+bot's own disk: the website needs it too. Today's 10 maps are 198 MB in total.
+Checked 23 Dec: the first 10 GB are free, and so are downloads up to three times
+what is stored. All 20 mods on Niko's PC would take 1-2 GB. The backups share
+this allowance.
+
+### When a mod updates
+
+1. The bot asks Steam once a day when each mod last changed. Free, no key needed
+   (tested 23 Dec: the dates match the copies installed on Niko's PC).
+2. If one changed, Host Management gets a message: "Road to 56 updated on
+   17.12.2026. Update the map?"
+3. Anyone in Host Management who has the mod picks its folder. Steam has already
+   downloaded the new version for them.
+4. GameMaster shows only what changed ("1 new nation, 3 states changed owner,
+   12 spirits changed") and they press Publish.
+5. Scheduled games keep the version they started with unless the host switches.
+
+Focus trees aren't shown on the map, so an update that only adds one changes
+nothing here. Step 3 needs a person because Steam has no free way for the bot to
+download the mod itself. Optional later: a small helper on Niko's PC that does
+steps 3-4 whenever the PC is on. Mods hidden on Steam can't be watched
+("Europe vs Africa" is one), so those are updated by hand.
+
+## What the tests showed
+
+The scripts that made today's 10 maps already do most of the reading. They were
+run, unchanged, on mods installed on Niko's PC (output went to a temp folder).
+
+| Test | Result |
+| --- | --- |
+| State owners: Road to 56 + RP + TK sub-mods, stacked, against a real 1 Jan 1936 save | **1,144 of 1,144 right** |
+| Same save against today's live Road to 56 map | 1,142 right, 1 wrong (713), 1 missing (1144) |
+| "1939 Europe vs. 2026 Africa", a mod the scripts had never seen | All 1,081 states drawn, 49 nations, each with a name, leader, portrait, flag and divisions. See `custom-maps-sample.png` |
+| Time for one map | About 1 minute on Niko's PC |
+| Upload size (text files and flags, zipped) | 3 MB and 8 MB for two sub-mods. Portraits and big mods add more |
+| Memory for one map | About 1.1 GB (the website server has 512 MB) |
+
+**Faults these first tests found** (all fixed in stage 1)
+
+- Only one mod can be read at a time. Hosts use stacks.
+- 16 of 49 colors were guesses. The wasteland, for one, has a color in its own
+  country file that the script didn't use.
+- The wasteland ("Neutral Zone") became a huge playable nation.
+
+## Scenarios painted inside the game (the main use)
+
+A host opens Road to 56 with its sub-mods, repaints the world with the host tool
+("What if Germany won WWII"), saves, and drops the save on the website.
+
+**Is a save enough? Yes, together with the mods it used.** The save says what
+the world looks like now; the mods hold the shapes, texts and pictures.
+
+| Shown on the map | Comes from |
+| --- | --- |
+| State owners, renamed states | Save |
+| Factories and dockyards | Save |
+| Ideology, party support | Save |
+| Stability, war support | **Both:** base value in the save, plus bonuses from spirits and the ruling party's support (today's scripts already do this math) |
+| Leader | Save (name and which portrait) |
+| Army, navy, air force, manpower | Save |
+| National spirits | Save says which; text, effects and icons from the mods |
+| Nation name, color, flag | Save says which version (e.g. `HUN_EMPIRE`); the rest from the mods |
+| Resources | **Both:** mod files, plus changes in the save |
+| State shapes, portrait and flag pictures | Mods |
+
+Checked 23 Dec on two of Niko's own saves with Road to 56 + RP + TK ("please
+work", 80 nations; "Total War V6.5", 52 nations). **Every nation had an owner
+list, ideology, leader, stability, war support and spirits.**
+`custom-maps-from-save.png` is Total War V6.5 drawn from the save.
+
+The RP sub-mod's host tool changes states, cores, politics, party support,
+stability, war support, puppets and factions. The save stores all the parts the
+map shows.
+
+### Conditions
+
+1. **Any normal save works.** Hosts change no settings and don't relaunch (see
+   "Reading normal saves").
+2. **All its mods must be in the library.** The save lists them by name. If one is
+   missing, the website names it and asks for its folder.
+3. **Same mod version.** "Total War V6.5" was made before Road to 56 added states;
+   17 of today's states aren't in it. The library keeps old versions once it has
+   them; otherwise the host re-saves on the current version.
+
+### Still to prove
+
+See "Stage 1 results": the numbers against the game's own screens.
+
+### Reading normal saves
+
+HOI4 saves in a binary format: names and values are readable, but field names are
+number codes. The reader uses a list of the codes it needs. That list is not in
+the project, because it isn't ours to publish and the repository is public: it
+is in the private Backblaze bucket (`save-codes.json`).
+
+Tested 23 Dec on Niko's own saves:
+
+- **All 34 binary saves on Niko's PC opened**: game versions 1.18.2 to 1.20.2,
+  with Road to 56, Kaiserreich, Great War Redux and Europe vs Africa. The codes
+  were the same in every version.
+- Every nation had its ideology, leader, stability, war support and spirits.
+
+If a game update ever changes the codes, the website says so instead of showing
+wrong data, and the list has to be updated. Until then hosts can use a readable
+save.
+
+### Choosing the mods
+
+1. The host drops in the save. The website reads its mod list and ticks the ones
+   already in the library.
+2. Missing mods get an **Add from my PC** button. Steam names mod folders with
+   numbers, so the page says exactly which one to pick when it knows
+   ("open folder 820260968"), or takes a zip or a local mod folder.
+3. The host can untick, add or reorder mods. The save's list looks alphabetical,
+   not in load order, so the order comes from what each mod says it depends on,
+   and the host can correct it.
+4. Mods that don't affect the map (FPS Map, Modifier Icons) can be skipped.
+5. A mod added once stays in the library for everyone on the server.
+
+### What a save can't tell us
+
+Anything the host plans but didn't do in the game, such as which nations are
+playable, or a description. Those are set on the website.
+
+## How a host uses it
+
+A new **Maps** page, with a **Make a map** button. There are three ways to start:
+
+1. **From a save.** The main way: for scenarios painted in game, and rehosts.
+2. **From a mod.** Drop in the mod folder or a zip, and pick what it runs on
+   (Vanilla, Road to 56, Kaiserreich...). Sub-mods can be stacked and reordered.
+3. **From an existing map.** No mod needed: paint states, rename nations, pick
+   colors and flags. This is how "Roman Empire vs Napoleonic France" gets made
+   when no mod exists.
+
+Then:
+
+4. **Wait** with the page open, with real progress.
+5. **Check.** The map opens with a short list of only the things GameMaster is
+   unsure about: "Neutral Zone owns 400 states and has no factories. Playable?"
+6. **Fix** anything by clicking it (same tools as option 3).
+7. **Publish.** The map appears when scheduling a game, next to the built-in ones.
+
+## How it stays accurate
+
+HOI4 mods are code, so no reader can promise 100% on every mod. Three layers:
+
+1. **Read the files as the game does:** load order, replaced folders, start
+   date, start-of-game effects.
+2. **Say what's uncertain.** Guessed colors, missing leaders, nations with no
+   factories and day-one events that move land are flagged, never hidden.
+3. **Exact check (optional).** The host starts the game once, saves on day one
+   and drops the save in. GameMaster compares every state and shows, for example,
+   "1,144 of 1,144 match", or fixes the ones that don't. The browser reads the
+   save, so only state owners are sent, not the save or its player names.
+
+**Target:** 95% or more of states right from files alone, on every test mod;
+100% with a day-one save.
+
+## How it works inside
+
+```
+Host's browser                    File storage             Live map and bot
+reads the mod folder,       -->   mod library,       -->   show it
+makes the map, sends result       flags, portraits
+        |                                                       |
+        +------------- database: map list, versions, nations ---+
+```
+
+- **Host's browser does the work.** It reads the folder, keeps what's needed and
+  makes the map on the host's own computer. The website only receives the result,
+  so there's no server to pay for and live games aren't slowed down.
+- **State shapes are reused.** Drawing is the heavy step (about 1.1 GB of memory).
+  A sub-mod that keeps its base mod's map can reuse the stored shapes.
+- **Proven in stage 1:** this runs well in a browser.
+- **File storage:** Backblaze, in a separate bucket from the backups.
+- **Database:** only the list of maps, their versions and their nations.
+
+### Changes to what exists
+
+- The site and the bot both have the 10 maps written into their code. Both must
+  also accept a map from the database. **This is the riskiest part**, because
+  reservations, locks, presets, Wanted, the archive and the Casino all use it.
+- A custom map game is still **Roleplay** or **Historical** underneath, so
+  commends, warnings, access rules and Discord channels work as they do now.
+- The bot uses nation *names*, so two nations can't share one. The builder makes
+  names unique.
+- **A game keeps the map version it was scheduled with.** Editing a map never
+  moves players in a live game.
+
+### Safety
+
+- Mods are only read, never run. The website checks everything the browser sends:
+  file types, sizes, counts and values.
+- Names and images are public to players, so every map shows who made it, and
+  Host Management can hide one at once.
+
+## Build order
+
+Each stage is useful alone and is approved separately.
+
+| Stage | What | Done when |
+| --- | --- | --- |
+| **1. Reader** | Saves, mod stacks, start dates, real colors, empty zones, uncertainty list, save check, and proof that it runs in a browser. No live changes. | A "Germany won WWII" save matches the game screen by screen, and the test mods reach the target against day-one saves |
+| **2. Mod library** | Storage, daily Steam check, "what changed" screen; site and bot read maps from the library. | Road to 56 is updated from its folder without code, and a game on the Europe vs Africa map runs start to finish on a test server |
+| **3. Make a map** | Maps page, save, folder or zip, progress, preview, publish. | A host makes a map without help |
+| **4. Fixing tools** | Paint states, rename, colors, flags, leaders; start from an existing map. | "Roman Empire vs Napoleonic France" can be made with no mod |
+| **5. Extras** | Share maps between servers, optional auto-update helper on Niko's PC. | |
+
+Stage 1 comes first because everything depends on its accuracy, and it can't
+break anything live.
+
+## Test mods
+
+Already installed: Road to 56 with both sub-mods, Kaiserreich, Millennium Dawn,
+Novum Vexillum, The Fire Rises, Their Finest Bruh + Cope, Hearts of Oak 2,
+Horstorical, BFFU 2, Great War, Great War Redux, The Great Curfuffle, Europe vs
+Africa. Each needs one day-one save for an exact score. Only Road to 56 has one.
+
+## Risks
+
+| Risk | Answer |
+| --- | --- |
+| Events move land on day one | Flag it and ask for a day-one save |
+| A HOI4 update changes the save codes | They held from 1.18.2 to 1.20.2. Detected, never guessed |
+| Big mods (Millennium Dawn class) are slow or large | Built-in bases are already stored, so hosts add only their sub-mod |
+| Someone uploads offensive names or images | Maker shown, Host Management can hide it, audit log |
+
+## Choices, with the suggested answer
+
+| Question | Suggestion |
+| --- | --- |
+| Who can add mods to the library? | **Decided 23 Dec: any host** |
+| Who can make maps? | Any host makes drafts; Host Management approves the first publish |
+| Who sees a map? | Only its own server, until sharing arrives in stage 5 |
+| Monthly cost | Nothing new: fits Backblaze's free 10 GB. Old versions no game uses are deleted before that fills up |
+| Old maps | Archive after 6 months unused, never while a game uses them |

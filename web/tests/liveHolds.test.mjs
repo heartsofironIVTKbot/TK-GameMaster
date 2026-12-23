@@ -8,7 +8,9 @@ import { test } from "node:test";
 
 const stub = `export const invalidateLobby = () => {};
 export const lobbyVersion = async () => "v1";
-export const lobbySnapshot = async () => ({ reservations: [] });`;
+export const lobbySnapshot = async () => ({ reservations: [] });
+export const lobbyFor = (snapshot) => snapshot;
+export const seesSealedNations = () => true;`;
 register(
   `data:text/javascript,${encodeURIComponent(`
 export async function resolve(specifier, context, next) {

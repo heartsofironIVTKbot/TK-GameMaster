@@ -1,0 +1,173 @@
+// Where the mod library lives: a private Backblaze bucket, or without one a
+// folder on the developer's PC (web/.mod-library, never committed).
+import fs from "node:fs/promises";
+import path from "node:path";
+import { Bucket, readBucketSettings } from "./bucket.ts";
+import type { SaveCodes } from "../mapReader/binaryFormat.ts";
+import { FINGERPRINT, PART_NAME, type LibraryVersion } from "./libraryTypes.ts";
+
+export interface LibraryStore {
+  versions(): Promise<LibraryVersion[]>;
+  /** Add a version, or replace what is known about it. */
+  saveVersion(version: LibraryVersion): Promise<void>;
+  putFile(fingerprint: string, name: string, bytes: Uint8Array): Promise<void>;
+  /** Null when there is no such file. */
+  fileSize(fingerprint: string, name: string): Promise<number | null>;
+  readFile(fingerprint: string, name: string, start: number, size: number): Promise<Uint8Array>;
+  /** What the numbers in the game's normal saves mean. */
+  saveCodes(): Promise<SaveCodes | null>;
+}
+
+const CODES = "save-codes.json";
+
+const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+
+export class LocalLibraryStore implements LibraryStore {
+  private readonly root: string;
+  /** Saves wait for each other, so that none overwrites another. */
+  private saving: Promise<void> = Promise.resolve();
+
+  constructor(root: string) {
+    this.root = root;
+  }
+
+  async versions(): Promise<LibraryVersion[]> {
+    try {
+      return JSON.parse(await fs.readFile(this.index(), "utf8")) as LibraryVersion[];
+    } catch (error) {
+      if (isMissing(error)) return [];
+      throw error;
+    }
+  }
+
+  saveVersion(version: LibraryVersion): Promise<void> {
+    const save = this.saving.then(async () => {
+      const others = (await this.versions()).filter((known) => known.fingerprint !== version.fingerprint);
+      await this.write(this.index(), JSON.stringify([...others, version], null, 1));
+    });
+    this.saving = save.catch(() => {});
+    return save;
+  }
+
+  putFile(fingerprint: string, name: string, bytes: Uint8Array): Promise<void> {
+    return this.write(this.file(fingerprint, name), bytes);
+  }
+
+  async fileSize(fingerprint: string, name: string): Promise<number | null> {
+    try {
+      return (await fs.stat(this.file(fingerprint, name))).size;
+    } catch (error) {
+      if (isMissing(error)) return null;
+      throw error;
+    }
+  }
+
+  async readFile(fingerprint: string, name: string, start: number, size: number): Promise<Uint8Array> {
+    const file = await fs.open(this.file(fingerprint, name));
+    try {
+      const bytes = new Uint8Array(size);
+      const { bytesRead } = await file.read(bytes, 0, size, start);
+      return bytes.subarray(0, bytesRead);
+    } finally {
+      await file.close();
+    }
+  }
+
+  async saveCodes(): Promise<SaveCodes | null> {
+    try {
+      return JSON.parse(await fs.readFile(path.join(this.root, CODES), "utf8")) as SaveCodes;
+    } catch (error) {
+      if (isMissing(error)) return null;
+      throw error;
+    }
+  }
+
+  private index(): string {
+    return path.join(this.root, "versions.json");
+  }
+
+  private file(fingerprint: string, name: string): string {
+    if (!FINGERPRINT.test(fingerprint) || !PART_NAME.test(name)) throw new Error("Not a library file");
+    return path.join(this.root, fingerprint, name);
+  }
+
+  /** Written under another name first: a file is there in full or not at all. */
+  private async write(target: string, contents: string | Uint8Array): Promise<void> {
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    const draft = `${target}.${crypto.randomUUID()}.tmp`;
+    await fs.writeFile(draft, contents);
+    await fs.rename(draft, target);
+  }
+}
+
+/** In the bucket: mods/<fingerprint>/<file>, and one small list entry per
+ * version in versions/, so that two hosts adding mods never collide. */
+export class BucketLibraryStore implements LibraryStore {
+  private readonly bucket: Bucket;
+  /** Entries already read, for as long as the bucket has them unchanged. */
+  private known = new Map<string, { etag: string; version: LibraryVersion }>();
+
+  constructor(bucket: Bucket) {
+    this.bucket = bucket;
+  }
+
+  async versions(): Promise<LibraryVersion[]> {
+    const entries = await this.bucket.list("versions/");
+    const read = await Promise.all(
+      entries.map(async ({ key, etag }) => {
+        const before = this.known.get(key);
+        if (before?.etag === etag) return [key, before] as const;
+        const bytes = await this.bucket.get(key);
+        return bytes && ([key, { etag, version: JSON.parse(new TextDecoder().decode(bytes)) as LibraryVersion }] as const);
+      }),
+    );
+    this.known = new Map(read.filter((entry) => entry !== null));
+    return [...this.known.values()].map(({ version }) => version);
+  }
+
+  saveVersion(version: LibraryVersion): Promise<void> {
+    if (!FINGERPRINT.test(version.fingerprint)) throw new Error("Not a library version");
+    return this.bucket.put(`versions/${version.fingerprint}.json`, new TextEncoder().encode(JSON.stringify(version)));
+  }
+
+  putFile(fingerprint: string, name: string, bytes: Uint8Array): Promise<void> {
+    return this.bucket.put(this.file(fingerprint, name), bytes);
+  }
+
+  async fileSize(fingerprint: string, name: string): Promise<number | null> {
+    const key = this.file(fingerprint, name);
+    // A listed version never changes, so its list entry is enough.
+    const listed = this.known.get(`versions/${fingerprint}.json`)?.version.files.find((file) => file.name === name);
+    return listed?.size ?? this.bucket.size(key);
+  }
+
+  async readFile(fingerprint: string, name: string, start: number, size: number): Promise<Uint8Array> {
+    const bytes = await this.bucket.get(this.file(fingerprint, name), { start, size });
+    if (!bytes) throw new Error("This library file is gone");
+    return bytes;
+  }
+
+  async saveCodes(): Promise<SaveCodes | null> {
+    const bytes = await this.bucket.get(CODES);
+    return bytes && (JSON.parse(new TextDecoder().decode(bytes)) as SaveCodes);
+  }
+
+  private file(fingerprint: string, name: string): string {
+    if (!FINGERPRINT.test(fingerprint) || !PART_NAME.test(name)) throw new Error("Not a library file");
+    return `mods/${fingerprint}/${name}`;
+  }
+}
+
+let store: LibraryStore | null = null;
+
+/** Null on the live site, until it checks who may add mods. */
+export function getLibraryStore(): LibraryStore | null {
+  if (process.env.NODE_ENV === "production") return null;
+  if (!store) {
+    const settings = readBucketSettings(process.env);
+    store = settings
+      ? new BucketLibraryStore(new Bucket(settings))
+      : new LocalLibraryStore(path.join(/* turbopackIgnore: true */ process.cwd(), ".mod-library"));
+  }
+  return store;
+}

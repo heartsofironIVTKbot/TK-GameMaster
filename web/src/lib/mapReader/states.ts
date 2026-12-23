@@ -1,0 +1,96 @@
+// The mod's own list of states: which provinces each one has, and who owns
+// it when no save says otherwise.
+import { asNumber, asText, Block } from "./block.ts";
+import type { GameFiles } from "./gameFiles.ts";
+
+export interface StateDefinition {
+  id: number;
+  /** Localisation key, e.g. STATE_64. */
+  name: string;
+  provinces: number[];
+  /** Mountains, desert and the like that nobody can enter. */
+  impassable: boolean;
+  /** Owner on the chosen start date. */
+  owner: string | null;
+  /** The province with the biggest city. */
+  mainProvince: number | null;
+  /** Value of that city in victory points. */
+  victoryPoints: number;
+  buildings: Record<string, number>;
+  resources: Record<string, number>;
+  category: string | null;
+  landmarks: { building: string; province: number }[];
+  /** The file's day-one instructions, for the ones that come with conditions. */
+  history: Block | null;
+}
+
+const DATE = /^(\d+)\.(\d+)\.(\d+)/;
+
+function dateNumber(text: string): number | null {
+  const match = DATE.exec(text);
+  return match ? Number(match[1]) * 10000 + Number(match[2]) * 100 + Number(match[3]) : null;
+}
+
+function applyHistory(state: StateDefinition, history: Block, cities: Map<number, number>): void {
+  for (const [key, value] of history.entries()) {
+    if (key === "owner" || key === "transfer_state_to") state.owner = asText(value) ?? state.owner;
+    else if (key === "buildings" && value instanceof Block) {
+      for (const [building, level] of value.entries()) {
+        if (level instanceof Block && building !== null && /^\d+$/.test(building)) {
+          for (const name of level.keys) {
+            if (name?.startsWith("landmark_")) state.landmarks.push({ building: name, province: Number(building) });
+          }
+        }
+        const amount = asNumber(level);
+        if (building !== null && amount !== undefined) state.buildings[building] = amount;
+      }
+    } else if (key === "victory_points" && value instanceof Block) {
+      const [province, points] = value.items().map(asNumber);
+      if (province !== undefined) cities.set(province, points ?? 0);
+    }
+  }
+}
+
+/** Every state in the stack, as it stands on `date` (YYYY.M.D). */
+export async function loadStates(files: GameFiles, date = "1936.1.1"): Promise<Map<number, StateDefinition>> {
+  const states = new Map<number, StateDefinition>();
+  const start = dateNumber(date) ?? 19360101;
+  for (const file of await files.parseFolder("history/states")) {
+    for (const block of file.blocks("state")) {
+      const id = block.number("id");
+      if (id === undefined || !Number.isInteger(id) || id <= 0 || id > 65535) continue;
+      const state: StateDefinition = {
+        id,
+        name: block.text("name") ?? `STATE_${id}`,
+        provinces: (block.block("provinces")?.items() ?? []).map(asNumber).filter((province) => province !== undefined),
+        impassable: block.text("impassable") === "yes",
+        owner: null,
+        mainProvince: null,
+        victoryPoints: 0,
+        buildings: {},
+        resources: {},
+        category: block.text("state_category") ?? null,
+        landmarks: [],
+        history: block.block("history") ?? null,
+      };
+      for (const [resource, amount] of block.block("resources")?.entries() ?? []) {
+        if (resource !== null) state.resources[resource] = asNumber(amount) ?? 0;
+      }
+      const history = block.block("history");
+      const cities = new Map<number, number>();
+      if (history) {
+        applyHistory(state, history, cities);
+        const later = [...history.entries()]
+          .map(([key, value]) => ({ when: key === null ? null : dateNumber(key), value }))
+          .filter((entry) => entry.when !== null && entry.when <= start && entry.value instanceof Block)
+          .sort((a, b) => a.when! - b.when!);
+        for (const entry of later) applyHistory(state, entry.value as Block, cities);
+      }
+      const ranked = [...cities].filter(([province]) => state.provinces.includes(province)).sort((a, b) => b[1] - a[1]);
+      state.mainProvince = ranked[0]?.[0] ?? state.provinces[0] ?? null;
+      state.victoryPoints = ranked[0]?.[1] ?? 0;
+      states.set(id, state);
+    }
+  }
+  return states;
+}

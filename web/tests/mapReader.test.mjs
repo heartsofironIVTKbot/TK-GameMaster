@@ -1,0 +1,383 @@
+// Run from web\:  node --test tests/mapReader.test.mjs
+// The custom map reader, tried on a tiny made-up game where every right
+// answer is known (2026-12-23).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { isGame, isMod, openPickedFile, readDropped, sortPickedFiles } from "../src/lib/mapReader/browserFolder.ts";
+import { buildCustomMap, openMapSource } from "../src/lib/mapReader/customMap.ts";
+import { GameFiles, isUsefulFile } from "../src/lib/mapReader/gameFiles.ts";
+import { readPicture } from "../src/lib/mapReader/pictures.ts";
+import { readSave, SaveFormatError } from "../src/lib/mapReader/saveData.ts";
+import { toSiteMap } from "../src/lib/mapReader/siteShape.ts";
+import { signedArea } from "../src/lib/mapReader/stateShapes.ts";
+import { parseTextString } from "../src/lib/mapReader/textFormat.ts";
+import { baseGame, definitionCsv, memoryFolder, provinceOf, provincesBmp, saveText, SQUARE, TEST_CODES, tga, toBinary, toBytes, WORLD } from "./support/fakeGame.mjs";
+
+const read = (options) => readSave(toBytes(saveText(options)));
+const openStack = async (mods = [], changes = {}) => openMapSource(await GameFiles.open(baseGame(changes), mods));
+const messages = (map, tag) => map.doubts.filter((doubt) => doubt.tag === tag).map((doubt) => doubt.message);
+const featureOf = (map, tag) => map.map.features.find((feature) => feature.properties.tag === tag);
+/** Land minus holes must be this many squares of the drawing. Outlines are
+ * smoothed by up to half a pixel, so on average a quarter along the way. */
+function assertSquares(feature, expected) {
+  const { tag } = feature.properties;
+  let area = 0;
+  let length = 0;
+  for (const polygon of feature.geometry.coordinates) {
+    for (const [index, ring] of polygon.entries()) {
+      area += Math.abs(signedArea(ring)) * (index === 0 ? 1 : -1);
+      for (let i = 1; i < ring.length; i++) length += Math.hypot(ring[i][0] - ring[i - 1][0], ring[i][1] - ring[i - 1][1]);
+    }
+  }
+  const off = Math.abs(area - expected * SQUARE ** 2);
+  assert.ok(off <= length / 4, `${tag}: ${area / SQUARE ** 2} squares instead of ${expected}`);
+}
+
+test("game text: comments, quotes, kinds of blocks and a stray bracket", () => {
+  const root = parseTextString('\ufeffa = 1 # note } \nname = "x # \\"y\\" }" color = rgb { 1 2 3 } list = { A B } } after = yes a = 2 limit = { num > 3 }');
+  assert.deepEqual(root.all("a"), ["1", "2"]);
+  assert.equal(root.text("name"), 'x # "y" }');
+  assert.deepEqual(root.block("color").items(), ["rgb", "1", "2", "3"]);
+  assert.deepEqual(root.block("list").items(), ["A", "B"]);
+  assert.equal(root.text("after"), "yes");
+  assert.equal(root.block("limit").text("num"), ">3");
+});
+
+test("a save reads the same as text and as numbers", () => {
+  const text = saveText({ mods: ["My Mod"] });
+  const fromText = readSave(toBytes(text));
+  const fromNumbers = readSave(toBinary(text), TEST_CODES);
+  assert.equal(fromText.format, "text");
+  assert.equal(fromNumbers.format, "binary");
+  assert.deepEqual({ ...fromNumbers, format: null }, { ...fromText, format: null });
+  assert.equal(fromText.date, "1938.4.21");
+  assert.deepEqual(fromText.mods, ["My Mod"]);
+  assert.equal(fromText.states.find((state) => state.id === 7).owner, null);
+  assert.deepEqual([...fromText.countries.keys()], ["AAA", "CCC", "DDD"], "BBB lost all its land");
+  assert.equal(fromText.countries.get("AAA").parties[0].leader.name, "AAA_boss");
+});
+
+test("a damaged or wrong file is refused, never half read", () => {
+  // The last line is a checksum; everything up to there is needed.
+  const text = toBytes(saveText());
+  for (let length = 7; length < text.length - 32; length += 13) {
+    assert.throws(() => readSave(text.subarray(0, length)), /stops before its end/, `text cut to ${length} of ${text.length} bytes`);
+  }
+  const numbers = toBinary(saveText());
+  for (let length = 7; length < numbers.length - 32; length += 13) {
+    assert.throws(() => readSave(numbers.subarray(0, length), TEST_CODES), SaveFormatError, `numbers cut to ${length} of ${numbers.length} bytes`);
+  }
+  assert.throws(() => readSave(numbers), /can't be read right now/, "without the list of codes");
+  assert.throws(() => readSave(toBytes("PK\u0003\u0004 zipped")), /Unzip it/);
+  assert.throws(() => readSave(toBytes("a holiday photo")), /not a Hearts of Iron IV save/);
+  assert.throws(() => readSave(new Uint8Array()), SaveFormatError);
+});
+
+test("random bytes in a save never hang or crash the reader", () => {
+  const whole = toBinary(saveText());
+  let seed = 7;
+  const random = (below) => (seed = (seed * 48271) % 2147483647) % below;
+  for (let round = 0; round < 400; round++) {
+    const broken = whole.slice();
+    for (let i = 0; i < 4; i++) broken[7 + random(broken.length - 7)] = random(256);
+    try {
+      readSave(broken, TEST_CODES);
+    } catch (error) {
+      assert.ok(error instanceof SaveFormatError, `${error.stack}`);
+    }
+  }
+});
+
+test("mods stack like in the game", async () => {
+  const child = memoryFolder("2", {
+    "descriptor.mod": 'name = "Child" dependencies = { "Parent" } replace_path = "history/units"',
+    "common/ideas/a.txt": "child",
+  });
+  const parent = memoryFolder("1", {
+    "descriptor.mod": 'name = "Parent" remote_file_id = "123"',
+    "common/ideas/a.txt": "parent",
+    "Common/Ideas/B.txt": "parent",
+    "history/units/x.txt": "parent",
+    "history/units/deep/y.txt": "parent",
+  });
+  const base = memoryFolder("base", {
+    "common/ideas/a.txt": "base",
+    "common/ideas/c.txt": "base",
+    "dlc/dlc001_x/common/ideas/c.txt": "dlc",
+    "integrated_dlc/dlc002_y/common/ideas/c.txt": "older dlc",
+  });
+  const files = await GameFiles.open(base, [child, parent]);
+  const text = async (path) => new TextDecoder().decode((await files.read(path)) ?? new Uint8Array());
+  assert.deepEqual(files.mods.map((mod) => mod.name), ["Parent", "Child"], "a mod comes after the mod it needs");
+  assert.equal(await text("common/ideas/a.txt"), "child");
+  assert.equal(await text("common/ideas/b.txt"), "parent", "capital letters do not matter");
+  assert.equal(await text("common/ideas/c.txt"), "dlc");
+  assert.equal(files.has("history/units/x.txt"), false, "replace_path empties the folder");
+  assert.equal(files.has("history/units/deep/y.txt"), true, "but not the folders inside it");
+  assert.equal(files.mods[0].workshopId, "123");
+});
+
+test("picking a folder of mods gives one entry per mod", () => {
+  const file = (path) => ({ name: path.split("/").pop(), webkitRelativePath: path });
+  const several = sortPickedFiles([
+    file("394360/111/descriptor.mod"), file("394360/111/common/ideas/a.txt"), file("394360/111/music/loud.ogg"),
+    file("394360/222/descriptor.mod"), file("394360/not-a-mod/common/ideas/a.txt"),
+  ]);
+  assert.deepEqual(several.map((folder) => [folder.name, [...folder.files.keys()]]), [
+    ["111", ["descriptor.mod", "common/ideas/a.txt"]],
+    ["222", ["descriptor.mod"]],
+  ]);
+  const one = sortPickedFiles([file("111/descriptor.mod"), file("111/gfx/flags/AAA.tga")]);
+  assert.deepEqual(one.map((folder) => [folder.name, folder.files.size]), [["111", 2]]);
+});
+
+test("dropped folders are walked without opening what a map never needs", async () => {
+  const listed = [];
+  const file = (name) => ({ name, isFile: true, isDirectory: false, file: (done) => done({ name, text: async () => "inside" }) });
+  const folder = (name, inside) => ({
+    name, isFile: false, isDirectory: true,
+    createReader: () => {
+      listed.push(name);
+      // Like a real browser: a few at a time, then nothing.
+      const left = [...inside];
+      return { readEntries: (done) => done(left.splice(0, 2)) };
+    },
+  });
+  const mod = (name) => folder(name, [file("descriptor.mod"), folder("common", [folder("ideas", [file("a.txt"), file("b.txt"), file("c.txt")])]), folder("music", [file("a.ogg")])]);
+  const game = folder("Hearts of Iron IV", [
+    file("hoi4.exe"), folder("sound", [file("a.wav")]), folder("map", [file("provinces.bmp"), file("heightmap.bmp")]),
+    folder("common", [folder("defines", [file("00_defines.lua")])]), folder("gfx", [folder("models", [file("a.dds")]), folder("flags", [file("A.tga")])]),
+  ]);
+  let counted = 0;
+  const { folders, saves } = await readDropped(
+    [game, mod("111"), folder("394360", [mod("222"), folder("junk", [file("a.txt")]), file("loose.txt")]), file("my.hoi4"), file("photo.png")],
+    (files) => (counted = files),
+  );
+  assert.deepEqual(folders.map((found) => found.name), ["Hearts of Iron IV", "111", "222"]);
+  assert.deepEqual(folders.map((found) => [isGame(found), isMod(found)]), [[true, false], [false, true], [false, true]]);
+  assert.deepEqual([...folders[0].files.keys()].sort(), ["common/defines/00_defines.lua", "gfx/flags/A.tga", "map/provinces.bmp"]);
+  assert.equal(folders[1].files.size, 4);
+  assert.equal(counted, 3 + 4 + 4);
+  assert.deepEqual(saves.map((save) => save.name), ["my.hoi4"]);
+  for (const name of ["sound", "models", "music"]) assert.equal(listed.includes(name), false, `${name} was opened`);
+  assert.equal(await (await openPickedFile(folders[1].files.get("descriptor.mod"))).text(), "inside");
+});
+
+test("only files a map can need are kept", () => {
+  for (const path of ["common/ideas/a.txt", "gfx/hoi4tgw_portraits/a.dds", "map/provinces.bmp", "dlc/dlc028/gfx/flags/a.tga", "localisation/replace/a.yml"]) {
+    assert.equal(isUsefulFile(path), true, path);
+  }
+  for (const path of ["music/a.ogg", "gfx/models/a.dds", "gfx/loadingscreens/a.dds", "hoi4.exe", "map/heightmap.bmp", "sound/common/a.txt"]) {
+    assert.equal(isUsefulFile(path), false, path);
+  }
+});
+
+test("a save becomes a map: land, names, leaders, flags, numbers", async () => {
+  const source = await openStack();
+  const map = await buildCustomMap(source, read());
+  assert.deepEqual(map.map.features.map((feature) => feature.properties.tag), ["AAA", "CCC", "DDD", "VOID"]);
+  const { AAA, CCC, DDD } = map.nations;
+  assert.equal(AAA.name, "Kingdom of Alpha");
+  assert.equal(AAA.leaderName, "King Alf");
+  assert.equal(AAA.flag, "gfx/flags/aaa_neutrality.tga");
+  assert.equal(AAA.portrait, "gfx/leaders/aaa/boss.dds");
+  assert.deepEqual(AAA.ideology, { key: "neutrality", name: "Non-Aligned", share: 60, breakdown: { neutrality: 60, democratic: 40 } });
+  // 50 base + 10 spirit + 5 leader + 60% × 15 for the ruling party.
+  assert.equal(AAA.stability, 74);
+  assert.equal(AAA.warSupport, 35);
+  assert.equal(AAA.industry.civilianFactories, 1 + 2 + 4);
+  assert.deepEqual(AAA.spirits.map((spirit) => [spirit.name, spirit.description, spirit.icon]), [
+    ["Proud Nation", "We are proud.", "gfx/interface/ideas/proud.dds"],
+  ]);
+  assert.equal(CCC.name, "Free State", "color codes are taken out");
+  assert.equal(CCC.portrait, null);
+  assert.match(messages(map, "CCC").join(), /portrait is missing/);
+  assert.equal(DDD.leaderName, "");
+  assert.match(messages(map, "DDD").join(), /no leader/);
+  assert.match(messages(map, "DDD").join(), /No flag/);
+  assert.deepEqual(featureOf(map, "VOID").properties, { tag: "VOID", name: "Void", slot_key: null, color: "#4b5563" });
+});
+
+test("shapes cover exactly the land they should", async () => {
+  const map = await buildCustomMap(await openStack(), read());
+  const count = (wanted) => [...WORLD.join("")].filter((letter) => wanted.includes(letter)).length;
+  for (const [tag, provinces] of [["AAA", "abd"], ["CCC", "cf"], ["DDD", "e"], ["VOID", "gh"]]) {
+    const feature = featureOf(map, tag);
+    assertSquares(feature, count(provinces));
+    for (const ring of feature.geometry.coordinates.flat()) {
+      assert.deepEqual(ring[0], ring.at(-1), "outlines are closed");
+      const corners = ring.slice(0, -1).map(String);
+      assert.equal(new Set(corners).size, corners.length, `${tag}: an outline passes no point twice`);
+    }
+  }
+  assert.equal(featureOf(map, "VOID").geometry.coordinates.length, 2, "two islands");
+  const heights = featureOf(map, "AAA").geometry.coordinates.flat(2).map(([, y]) => y);
+  assert.deepEqual([Math.min(...heights), Math.max(...heights)], [3 * SQUARE, 6 * SQUARE], "north is up");
+  const [x, y] = map.capitals.AAA;
+  assert.ok(x > SQUARE && x < 3 * SQUARE && y > 4 * SQUARE && y < 6 * SQUARE, "the capital lies in its own province, counted from the bottom");
+});
+
+/** A world of just AAA (province a) and BBB (province b, if drawn). */
+async function drawTwo(rows) {
+  const only = (letter) => `state = { id = ${letter === "a" ? 1 : 2} provinces = { ${provinceOf(letter, rows)} } history = { owner = ${letter === "a" ? "AAA" : "BBB"} } }`;
+  const empty = Object.fromEntries([3, 4, 5, 6, 7].map((id) => [`history/states/${id}-${["Three", "Four", "Five", "Six", "Seven"][id - 3]}.txt`, ""]));
+  const source = await openStack([], {
+    ...empty,
+    "map/definition.csv": definitionCsv(rows), "map/provinces.bmp": provincesBmp(rows),
+    "history/states/1-One.txt": only("a"), "history/states/2-Two.txt": rows.join("").includes("b") ? only("b") : "",
+  });
+  return buildCustomMap(source, null);
+}
+
+test("land inside other land leaves a hole", async () => {
+  const map = await drawTwo(["~~~~~", "~aaa~", "~aba~", "~aaa~", "~~~~~"]);
+  assert.equal(featureOf(map, "AAA").geometry.coordinates[0].length, 2);
+  assertSquares(featureOf(map, "AAA"), 8);
+  assertSquares(featureOf(map, "BBB"), 1);
+});
+
+test("a lake that touches the sea at one corner does not tangle the outline", async () => {
+  for (const rows of [
+    ["~~~~~", "~aaa~", "~a~a~", "~aa~~", "~~~~~"],
+    ["~~~~~", "~~aa~", "~a~a~", "~aaa~", "~~~~~"],
+    ["~~~~~", "~~a~~", "~a~a~", "~~a~~", "~~~~~"],
+  ]) {
+    const feature = featureOf(await drawTwo(rows), "AAA");
+    assertSquares(feature, rows.join("").replaceAll("~", "").length);
+    for (const ring of feature.geometry.coordinates.flat()) {
+      const corners = ring.slice(0, -1).map(String);
+      assert.equal(new Set(corners).size, corners.length, `${rows.join("/")}: an outline passes no point twice`);
+    }
+  }
+});
+
+test("without a save the mod's own opening is played", async () => {
+  const source = await openStack();
+  assert.deepEqual(source.startDates, [
+    { name: "THE_START", date: "1936.1.1", isDefault: true },
+    { name: "LATER", date: "1939.8.14", isDefault: false },
+  ]);
+  const early = await buildCustomMap(source, null);
+  assert.equal(early.date, "1936.1.1");
+  assert.equal(early.nations.AAA.stability, 74);
+  assert.equal(early.nations.AAA.warSupport, 25, "an else inside its if");
+  assert.equal(early.nations.AAA.resources.steel, 13, "10 in the ground, infrastructure adds 15% per level");
+  assert.equal(early.nations.CCC.overlord, "AAA");
+  assert.match(messages(early, null).join(), /Made without a save/);
+  assertSquares(featureOf(early, "BBB"), 4);
+  const late = await buildCustomMap(source, null, "1939.8.14");
+  assert.equal(late.nations.AAA.stability, 100, "90 + 10 + 5 + 9 stops at 100");
+  // State 4 changes hands in January 1939.
+  assertSquares(featureOf(late, "BBB"), 6);
+});
+
+test("the order files are listed in changes nothing", async () => {
+  // The leader's picture is given by name only, and three countries have it.
+  const copies = Object.fromEntries(["zzz", "bbb", "aaa"].map((tag) => [`gfx/leaders/${tag}/shared.dds`, tga(4, 4)]));
+  const base = baseGame(copies);
+  const text = saveText().replace("gfx/leaders/aaa/boss.dds", "shared.dds").replace("gfx/leaders/ccc/boss.dds", "shared.dds");
+  const maps = [];
+  for (const files of [base.files, base.files.toReversed()]) {
+    const source = await openMapSource(await GameFiles.open({ ...base, files }, []));
+    maps.push(await buildCustomMap(source, readSave(toBytes(text))));
+  }
+  assert.equal(maps[0].nations.AAA.portrait, "gfx/leaders/aaa/shared.dds", "a country's own folder comes first");
+  assert.equal(maps[0].nations.CCC.portrait, "gfx/leaders/aaa/shared.dds");
+  assert.deepEqual(maps[1], maps[0]);
+});
+
+test("no two nations share a name", async () => {
+  const map = await buildCustomMap(await openStack(), null);
+  assert.equal(map.nations.BBB.name, "Free State (BBB)");
+  assert.equal(map.nations.CCC.name, "Free State (CCC)");
+  assert.equal(featureOf(map, "BBB").properties.slot_key, "Free State (BBB)");
+});
+
+test("colors: the game's own, unless neighbors would look the same", async () => {
+  const map = await buildCustomMap(await openStack(), null);
+  const color = (tag) => featureOf(map, tag).properties.color.toLowerCase();
+  assert.equal(color("AAA"), "#c82828");
+  assert.equal(color("BBB"), "#283cc8");
+  assert.notEqual(color("DDD"), "#2a3ecb", "DDD touches BBB and was nearly the same blue");
+  assert.notEqual(color("CCC"), "#0ac80a", "a puppet wears a shade of its overlord's color");
+  const parts = [1, 3, 5].map((at) => parseInt(color("CCC").slice(at, at + 2), 16));
+  assert.ok(parts[0] > parts[1] * 1.5 && parts[0] > parts[2] * 1.5, `${color("CCC")} is still red`);
+});
+
+test("a mod's own rules count", async () => {
+  const mod = memoryFolder("1", {
+    "descriptor.mod": 'name = "Rules"',
+    "common/defines/zz.lua": "NDefines.NCountry.BASE_STABILITY_PARTY_POPULARITY_FACTOR = 0\n-- NDefines.NCountry.BASE_STABILITY_PARTY_POPULARITY_FACTOR = 0.9",
+  });
+  const map = await buildCustomMap(await openStack([mod]), read({ mods: ["Rules"] }));
+  assert.equal(map.nations.AAA.stability, 65);
+  assert.deepEqual(map.mods, ["Rules"]);
+});
+
+test("a host is told what does not add up", async () => {
+  const mod = memoryFolder("1", { "descriptor.mod": 'name = "Extra"' });
+  const map = await buildCustomMap(await openStack([mod]), read({ mods: ["Missing One"], owners: { 99: "AAA" } }));
+  const all = messages(map, null).join("\n");
+  assert.match(all, /played with these mods too: Missing One/);
+  assert.match(all, /not played with: Extra/);
+  assert.match(all, /disagree about 1 states/);
+  await assert.rejects(
+    async () => openMapSource(await GameFiles.open(memoryFolder("Documents", { "common/a.txt": "" }), [])),
+    /game folder is the one called/,
+  );
+});
+
+test("the finished map fits the live site", async () => {
+  const custom = await buildCustomMap(await openStack(), read());
+  const site = toSiteMap(custom, (path) => `/custom/${path}`, { flag: (tag) => `no-flag-${tag}`, portrait: (name, tag) => `no-face-${tag}` });
+  const xs = site.map.features.flatMap((feature) => feature.geometry.coordinates.flat(2)).map(([x]) => x);
+  const scale = 1408 / (WORLD[0].length * SQUARE);
+  assert.ok(Math.abs(Math.min(...xs) - SQUARE * scale) < 0.01);
+  assert.ok(Math.abs(site.capitals.AAA[0] - custom.capitals.AAA[0] * scale) < 0.01, "capitals move along with the land");
+  const { AAA, DDD } = site.scenario.nations;
+  assert.equal(AAA.flagUrl, "/custom/gfx/flags/aaa_neutrality.tga");
+  assert.equal(AAA.nationalSpirits[0].iconUrl, "/custom/gfx/interface/ideas/proud.dds");
+  assert.equal("icon" in AAA.nationalSpirits[0], false);
+  assert.deepEqual(AAA.ideology.breakdown, { democratic: 40, fascism: 0, communism: 0, neutrality: 60 });
+  assert.equal(DDD.flagUrl, "no-flag-DDD");
+  assert.equal(DDD.leader.portraitUrl, "no-face-DDD");
+});
+
+test("pictures: TGA and DDS in the kinds mods use", () => {
+  const pixel = (bytes, x = 0, y = 0) => {
+    const picture = readPicture(bytes);
+    assert.equal(picture?.kind, "pixels");
+    const at = (y * picture.pixels.width + x) * 4;
+    return [...picture.pixels.data.subarray(at, at + 4)];
+  };
+  assert.deepEqual(pixel(tga(3, 2, [200, 30, 40, 128])), [200, 30, 40, 128]);
+
+  // Packed: two repeated red pixels, then a blue and a green one.
+  const packed = new Uint8Array([0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 24, 0, 0x81, 0, 0, 255, 0x01, 255, 0, 0, 0, 255, 0]);
+  assert.deepEqual(pixel(packed, 1, 1), [255, 0, 0, 255], "rows run from the bottom up");
+  assert.deepEqual(pixel(packed, 0, 0), [0, 0, 255, 255]);
+  assert.deepEqual(pixel(packed, 1, 0), [0, 255, 0, 255]);
+
+  const dds = (code, bits, masks, body) => {
+    const bytes = new Uint8Array(128 + body.length);
+    const view = new DataView(bytes.buffer);
+    bytes.set(toBytes("DDS "));
+    view.setUint32(12, 4, true);
+    view.setUint32(16, 4, true);
+    view.setUint32(80, code ? 4 : masks[3] ? 0x41 : 0x40, true);
+    if (code) bytes.set(toBytes(code), 84);
+    view.setUint32(88, bits, true);
+    masks.forEach((mask, index) => view.setUint32(92 + index * 4, mask, true));
+    bytes.set(body, 128);
+    return bytes;
+  };
+  const raw = new Uint8Array(64);
+  raw.set([10, 20, 30, 40]);
+  assert.deepEqual(pixel(dds(null, 32, [0xff0000, 0xff00, 0xff, 0xff000000], raw)), [30, 20, 10, 40]);
+  // Red and blue, with the first pixel in between.
+  assert.deepEqual(pixel(dds("DXT1", 0, [0, 0, 0, 0], [0x00, 0xf8, 0x1f, 0x00, 2, 0, 0, 0])), [170, 0, 85, 255]);
+  assert.deepEqual(pixel(dds("DXT5", 0, [0, 0, 0, 0], [200, 100, 1, 0, 0, 0, 0, 0, 0x00, 0xf8, 0x1f, 0x00, 0, 0, 0, 0])), [255, 0, 0, 100]);
+  assert.equal(readPicture(dds("DXT5", 0, [0, 0, 0, 0], [200, 100])), null, "a cut-off picture");
+  assert.equal(readPicture(new Uint8Array()), null);
+  assert.deepEqual(readPicture(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0])), { kind: "ready", type: "image/png" }, "a PNG called .dds");
+});
