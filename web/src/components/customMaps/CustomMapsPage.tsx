@@ -1,14 +1,33 @@
 "use client";
 
 import { FileUp, Lock, Map as MapIcon, RefreshCw, WifiOff, Wrench } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
-import CustomMapsApp from "@/components/customMaps/CustomMapsApp";
 import { GateMessage, GateScreen, LoginScreen } from "@/components/schedule/HostGate";
 import { Spinner } from "@/components/schedule/ui";
 import { fetchLibrary, LibraryError } from "@/lib/modLibrary/libraryClient";
 import type { LibraryMod } from "@/lib/modLibrary/libraryTypes";
 
 const TITLE = "Custom maps";
+
+function Opening({ text }: { text: string }) {
+  return (
+    <div className="flex items-center gap-3 text-ink-300">
+      <Spinner className="h-5 w-5 text-brand-400" />
+      <span className="text-sm font-semibold">{text}…</span>
+    </div>
+  );
+}
+
+// The map drawing only runs in a browser, and only people let in need it.
+const CustomMapsApp = dynamic(() => import("@/components/customMaps/CustomMapsApp"), {
+  ssr: false,
+  loading: () => (
+    <GateScreen page="maps" title={TITLE}>
+      <Opening text="Opening the map maker" />
+    </GateScreen>
+  ),
+});
 
 /** Not HostGate: mod developers may come in too. The server decides. */
 export default function CustomMapsPage() {
@@ -45,10 +64,7 @@ export default function CustomMapsPage() {
   return (
     <GateScreen page="maps" title={TITLE}>
       {!error ? (
-        <div className="flex items-center gap-3 text-ink-300">
-          <Spinner className="h-5 w-5 text-brand-400" />
-          <span className="text-sm font-semibold">Opening the mod library…</span>
-        </div>
+        <Opening text="Opening the mod library" />
       ) : error.status === 403 ? (
         <GateMessage
           icon={Lock}

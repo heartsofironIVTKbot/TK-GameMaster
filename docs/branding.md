@@ -98,6 +98,16 @@ and starts; Schedule is in the footer on every step. The map uses the preset
 editor's border glows: purple for the lock group being edited, blue for the
 others, red on not-playable nations when "Show not playable" is on.
 
+**Custom maps** (`components/customMaps/`): laid out like the game setup. The
+map is a blank world in one dark teal until there is something to show, then
+the nations fade in over it. The whole page takes dropped files. Five steps:
+Save game, Mods, Nations, Check, Finish; the last three open once there is a
+map. A click on a nation opens the live map's own panel (`NationFacts.tsx`),
+so hosts check exactly what players see. Not playable is grey, majors get a
+blue border while that tool is on, things to check are yellow. Saved maps are
+cards along the bottom, drawn from the real map (`MapThumb.tsx`). The logic is
+in `useMapMaker.ts`, apart from the look.
+
 **Server setup** (`docs/design/servers.html`): a 272px list on the left
 holds the ten setup steps (during setup) or Dashboard, Health, the
 sections and History (once set up); each entry has its line icon from
@@ -237,7 +247,7 @@ ink-950, in light and dark system modes alike) and panels stay solid, so it
 only shows in the margins and gaps. The front page's globe renders on a
 see-through canvas over it (no stars of its own), and the hero fades out
 at its foot, so the sky runs unbroken from the top. It doesn't run on the full-screen map
-or the two map editors. Like the globe it keeps moving with reduced motion
+or the three map editors. Like the globe it keeps moving with reduced motion
 on; it pauses while the tab is hidden. The other layers (drift, satellites,
 grid, aurora) can be compared at `/lab/background` (dev only).
 
@@ -252,8 +262,8 @@ plate, a stand-in until the real logo.
 - `web/src/components/site/SiteMenu.tsx`: **☰ Menu**, every page grouped (Play,
   Host, Servers), shown to who can use it. The map's top bar uses the same
   menu. Add a page here once and it's everywhere.
-- The two full-screen map editors (game setup, preset editor) keep their own
-  compact bar, with the menu button in it.
+- The three full-screen map editors (game setup, preset editor, custom maps)
+  keep their own compact bar, with the menu button in it.
 
 ## Discord bot
 

@@ -509,6 +509,76 @@ const GAME_SETUP: Tour = {
   ],
 };
 
+const CUSTOM_MAPS: Tour = {
+  id: "custom-maps",
+  version: 1,
+  title: "Making a map",
+  summary: "From a save game or a mod to a map your players can reserve on.",
+  paths: ["/custom-maps"],
+  auto: "visit",
+  anchor: "maps.stage",
+  steps: [
+    {
+      title: "Make your own live map",
+      body: "Any save game or mod becomes a map your players can reserve on. The world starts out blank, and your map fills it in.",
+    },
+    {
+      target: "maps.stage",
+      placement: "right",
+      title: "Drop files anywhere",
+      body:
+        "Drag a **save game** from Windows Explorer onto this page and let go. **Mod folders** work the same way. " +
+        "Prefer a button? **Pick a save** does the same.",
+    },
+    {
+      target: "maps.step.save",
+      placement: "left",
+      title: "Save game",
+      body: "What the map shows: the world **as it was in a save**, or the **start of the game** with the mods you pick.",
+    },
+    {
+      target: "maps.step.mods",
+      placement: "left",
+      title: "Mods",
+      body:
+        "A save switches on its own mods by itself. A mod that isn't on the list yet is added once, and is then there for every host.\n\n" +
+        "A **yellow line** means Steam has a newer version: drop its folder again.",
+    },
+    {
+      target: "maps.footer",
+      placement: "top",
+      title: "Make the map",
+      body: "Press **Make the map** and wait a few seconds. The next three steps open once it's there.",
+    },
+    {
+      target: "maps.step.nations",
+      placement: "left",
+      title: "Nations",
+      body:
+        "Who can be reserved, and who is a **major**. Click a nation to see everything players will see.\n\n" +
+        "For many at once, use the buttons at the top left of the map: they make every click switch **Playable** or **Major**.",
+    },
+    {
+      target: "maps.step.check",
+      placement: "left",
+      title: "Check",
+      body: "The few things GameMaster wasn't sure about. Compare them with the game and tick them off.",
+    },
+    {
+      target: "maps.step.finish",
+      placement: "left",
+      title: "Finish",
+      body: "Give it a name and save it. From then on it's in the game setup, under **Map**.",
+    },
+    {
+      target: "maps.saved",
+      placement: "top",
+      title: "Saved maps",
+      body: "Click one to look at it, or to remove it. A saved map never changes, so games already scheduled on it are safe.",
+    },
+  ],
+};
+
 const GAMES: Tour = {
   id: "games",
   version: 2,
@@ -1149,6 +1219,7 @@ export const TOURS: Tour[] = [
   MAP_HOST_TOOL,
   CALENDAR,
   GAME_SETUP,
+  CUSTOM_MAPS,
   GAMES,
   PRESETS,
   PRESET_EDITOR,

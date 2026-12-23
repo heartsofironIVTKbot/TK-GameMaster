@@ -1,0 +1,97 @@
+"use client";
+
+import { ArrowLeft, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useMemo, type ReactNode } from "react";
+import NationFacts from "@/components/NationFacts";
+import { Toggle } from "@/components/schedule/ui";
+import { placeholderFlag, placeholderPortrait, type CountryScenarioData, type IdeologyInfo } from "@/data/scenarioData";
+import { Note } from "./parts";
+import { usePictures } from "./pictures";
+import type { MadeMap, MapMaker } from "./useMapMaker";
+
+/** Holds a picture's place until it is there. */
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+/** One nation, opened over the panel: its name on top, then what players see. */
+export function NationSheet({
+  name,
+  flagUrl,
+  scenario,
+  ideologies,
+  onBack,
+  children,
+}: {
+  name: string;
+  flagUrl: string;
+  /** Null while it loads. */
+  scenario: CountryScenarioData | null;
+  ideologies?: Record<string, IdeologyInfo>;
+  onBack: () => void;
+  children?: ReactNode;
+}) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onBack();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onBack]);
+  return (
+    <section id="nation" aria-label={name} className="roster-scroll h-full space-y-4 overflow-y-auto p-3.5">
+      <div>
+        <button type="button" onClick={onBack} className="gm-btn gm-btn-quiet -ml-2 h-8 px-2 text-xs">
+          <ArrowLeft aria-hidden strokeWidth={1.75} /> Back
+        </button>
+        <div className="mt-2 flex items-center gap-3">
+          {/* eslint-disable-next-line @next/next/no-img-element -- small, and often made in this tab */}
+          <img src={flagUrl || BLANK} alt="" className="gm-cut h-10 w-16 shrink-0 bg-ink-800 object-cover [--cut:7px]" />
+          <h2 className="gm-title min-w-0 break-words text-[28px]">{name}</h2>
+        </div>
+      </div>
+      {children}
+      <div className="space-y-[18px]">
+        <h3 className="border-t border-ink-800 pt-4 text-sm font-semibold text-ink-100">What players see</h3>
+        {scenario ? <NationFacts scenario={scenario} ideologies={ideologies} /> : <p className="text-xs text-ink-500">Loading nation details…</p>}
+      </div>
+    </section>
+  );
+}
+
+/** A nation of the map being made, with its two switches. */
+export default function NationPanel({ maker, made, tag, onBack }: { maker: MapMaker; made: MadeMap; tag: string; onBack: () => void }) {
+  const nation = made.map.nations[tag];
+  const choice = maker.nations.find((entry) => entry.tag === tag);
+  const raw = made.scenario.nations[tag];
+  const paths = useMemo(() => [...new Set([nation.flag, nation.portrait, ...nation.spirits.map((spirit) => spirit.icon)])].filter((path) => path !== null), [nation]);
+  // Flags are shown larger than the game draws them.
+  const widthOf = useCallback((path: string) => (path === nation.flag ? 256 : undefined), [nation]);
+  const pictures = usePictures(made.pictures, paths, widthOf);
+  const scenario = useMemo((): CountryScenarioData => {
+    const picture = (path: string | null | undefined, missing: string) => (!path ? missing : pictures ? (pictures.get(path) ?? missing) : BLANK);
+    return {
+      ...raw,
+      flagUrl: picture(nation.flag, placeholderFlag(tag)),
+      leader: { ...raw.leader, portraitUrl: picture(nation.portrait, placeholderPortrait(nation.leaderName, tag)) },
+      nationalSpirits: raw.nationalSpirits.map((spirit, index) => ({ ...spirit, iconUrl: picture(nation.spirits[index]?.icon, "") || undefined })),
+    };
+  }, [raw, nation, tag, pictures]);
+  const doubts = made.map.doubts.filter((doubt) => doubt.tag === tag);
+  const set = (patch: { playable?: boolean; major?: boolean }) => maker.choose(new Set([tag]), patch);
+  return (
+    <NationSheet name={choice?.name ?? nation.name} flagUrl={scenario.flagUrl} scenario={scenario} ideologies={made.scenario.ideologies} onBack={onBack}>
+      {choice && (
+        <div className="gm-cut space-y-3 bg-ink-900 p-3.5 [--cut:10px]">
+          <Toggle checked={choice.playable} onChange={(playable) => set({ playable })} label="Playable" description={choice.playable ? "Players can reserve it." : "On the map, but greyed out."} />
+          <Toggle checked={choice.major} onChange={(major) => set({ major })} label="Major" description="Listed first, and follows the rules for majors." />
+        </div>
+      )}
+      {doubts.length > 0 && (
+        <Note tone="warning" icon={TriangleAlert}>
+          {doubts.map((doubt, index) => (
+            <p key={index}>{doubt.message}</p>
+          ))}
+        </Note>
+      )}
+    </NationSheet>
+  );
+}

@@ -700,6 +700,32 @@ body {
   animation: gmSpin 0.9s linear infinite;
 }
 
+/* Work whose end nobody knows yet: a block going back and forth (WorkBar). */
+@keyframes gmWorkUnknown {
+  from {
+    transform: translateX(0) scaleX(0.25);
+  }
+  to {
+    transform: translateX(75%) scaleX(0.25);
+  }
+}
+.gm-work-unknown {
+  animation: gmWorkUnknown 1.1s ease-in-out infinite alternate;
+}
+
+/* Custom maps: the nations fill in over the blank world. */
+@keyframes gmMapReveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.gm-map-reveal {
+  animation: gmMapReveal 0.9s ease-out both;
+}
+
 /* Range slider: brand filled track (the filled share comes from --fill). */
 .gm-range {
   -webkit-appearance: none;
@@ -764,7 +790,8 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .gm-fade-up,
   .gm-slide-in,
-  .gm-live-ping {
+  .gm-live-ping,
+  .gm-map-reveal {
     animation: none;
   }
 }

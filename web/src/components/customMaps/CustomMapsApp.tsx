@@ -1,435 +1,338 @@
 "use client";
 
 /**
- * Custom maps: add the game and mods to the library once, then drop a save
- * and see the finished map with the list of things to check.
+ * Custom maps: a big map on the left, blank until there is something to show,
+ * and the steps that fill it on the right. The logic is in useMapMaker.ts.
  */
 
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import MapPreview from "@/components/customMaps/MapPreview";
-import NationPreview from "@/components/customMaps/NationPreview";
-import SaveMapForm from "@/components/customMaps/SaveMapForm";
-import SavedMapsList from "@/components/customMaps/SavedMapsList";
-import SiteHeader from "@/components/site/SiteHeader";
 import {
-  droppedEntries, isGame, isMod, readDropped, sortPickedFiles, type PickedFolder,
-} from "@/lib/mapReader/browserFolder";
-import type { CustomMap } from "@/lib/mapReader/customMap";
-import { MapReader } from "@/lib/mapReader/workerClient";
-import { fetchSavedMaps, type SavedMaps } from "@/lib/customMaps/savedMapClient";
-import { saveMap } from "@/lib/customMaps/saveMap";
-import { addToLibrary, fetchLibrary } from "@/lib/modLibrary/libraryClient";
-import { matchSaveMods, type LibraryMod } from "@/lib/modLibrary/libraryTypes";
-import { compareMaps, describeChanges } from "@/lib/modLibrary/mapChanges";
+  ChevronRight, CircleAlert, FileUp, Flag, FolderPlus, Gamepad2, Layers, ListChecks, Map as MapIcon, PanelRightOpen, Save, type LucideIcon,
+} from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { BrandMark, MenuButton, PAGE_ICONS, ViewerAvatar } from "@/components/site/SiteMenu";
+import { useViewer } from "@/components/site/viewer";
+import { useTutorialFacts } from "@/components/tutorial/TutorialProvider";
+import type { ListedMap } from "@/lib/customMaps/savedMap";
+import type { LibraryMod } from "@/lib/modLibrary/libraryTypes";
+import NationPanel from "./NationPanel";
+import { MessageStrip, WorkBar } from "./parts";
+import SavedMapPanel from "./SavedMapPanel";
+import SavedShelf from "./SavedShelf";
+import Stage, { type Tool } from "./Stage";
+import CheckStep from "./steps/CheckStep";
+import FinishStep from "./steps/FinishStep";
+import ModsStep from "./steps/ModsStep";
+import NationsStep from "./steps/NationsStep";
+import SaveStep from "./steps/SaveStep";
+import { useMapMaker } from "./useMapMaker";
+import { gameDay } from "./words";
 
-const STEAM = "C:\\Program Files (x86)\\Steam\\steamapps";
-const GAME_PATH = `${STEAM}\\common\\Hearts of Iron IV`;
-/** The mods most test saves were played with. */
-const MOD_PATHS = [
-  { name: "Road to 56", path: `${STEAM}\\workshop\\content\\394360\\820260968` },
-  { name: "Road to 56 RP", path: `${STEAM}\\workshop\\content\\394360\\2790635823` },
-  { name: "TommyKay sub-mod", path: `${STEAM}\\workshop\\content\\394360\\3342783457` },
+type StepId = "save" | "mods" | "nations" | "check" | "finish";
+
+const STEPS: { id: StepId; label: string; icon: LucideIcon; needsMap: boolean }[] = [
+  { id: "save", label: "Save game", icon: FileUp, needsMap: false },
+  { id: "mods", label: "Mods", icon: Layers, needsMap: false },
+  { id: "nations", label: "Nations", icon: Flag, needsMap: true },
+  { id: "check", label: "Check", icon: ListChecks, needsMap: true },
+  { id: "finish", label: "Finish", icon: Save, needsMap: true },
 ];
-const SAVES_PATH = "%USERPROFILE%\\Documents\\Paradox Interactive\\Hearts of Iron IV\\save games";
+const NONE: ReadonlySet<number> = new Set();
 
-function Step({ number, title, done, children }: { number: number; title: string; done: boolean; children: ReactNode }) {
+/** Shown while files are dragged over the page: it takes them anywhere. */
+function DropOverlay({ busy }: { busy: boolean }) {
+  const kinds: { icon: LucideIcon; title: string; text: string }[] = [
+    { icon: FileUp, title: "A save game", text: "Ends in .hoi4" },
+    { icon: FolderPlus, title: "Mod folders", text: "Named like 820260968" },
+    { icon: Gamepad2, title: "The game folder", text: "Hearts of Iron IV" },
+  ];
   return (
-    <li className="gm-plate space-y-3 p-4">
-      <h2 className="font-semibold">
-        {number}. {title} {done && <span className="text-brand-400">✓</span>}
-      </h2>
-      {children}
-    </li>
-  );
-}
-
-interface PickButtonProps {
-  id: string;
-  label: string;
-  folder?: boolean;
-  disabled: boolean;
-  onWait: (text: string | null) => void;
-  onPick: (files: FileList) => void;
-}
-
-function PickButton({ id, label, folder = false, disabled, onWait, onPick }: PickButtonProps) {
-  const input = useRef<HTMLInputElement>(null);
-  /** Whether the folder window is open or its answer still on the way. */
-  const asking = useRef(false);
-  const choose = () => {
-    if (!input.current) return;
-    // The same folder can be picked again after a mistake.
-    input.current.value = "";
-    if (folder) {
-      asking.current = true;
-      onWait("Waiting for you to pick a folder…");
-      // The page only hears about the folder once the browser has listed all
-      // of it. The window closing is the first sign that this has begun.
-      const closed = () => {
-        if (asking.current) onWait("The browser is listing the files. Big folders take up to a minute…");
-      };
-      window.addEventListener("focus", closed, { once: true });
-    }
-    input.current.click();
-  };
-  useEffect(() => {
-    const element = input.current;
-    const cancel = () => {
-      asking.current = false;
-      onWait(null);
-    };
-    element?.addEventListener("cancel", cancel);
-    return () => element?.removeEventListener("cancel", cancel);
-  }, [onWait]);
-  return (
-    <div>
-      <button type="button" className="gm-btn gm-btn-secondary" disabled={disabled} onClick={choose}>
-        {label}
-      </button>
-      <input
-        ref={input} id={id} type="file" className="hidden" multiple={folder} accept={folder ? undefined : ".hoi4"}
-        {...((folder ? { webkitdirectory: "" } : {}) as Record<string, string>)}
-        onChange={(event) => {
-          asking.current = false;
-          if (event.target.files?.length) onPick(event.target.files);
-          else onWait(null);
-        }}
-      />
+    <div className="pointer-events-none fixed inset-0 z-[6100] grid place-items-center bg-ink-950/85 p-6">
+      <div aria-hidden className="absolute inset-4 border-2 border-dashed border-brand-400" />
+      <div className="text-center">
+        <p className="gm-title text-[clamp(36px,6vw,64px)]">{busy ? "One thing at a time" : "Let go to add it"}</p>
+        {busy ? (
+          <p className="mt-3 text-ink-300">Something is still being worked on. Try again when it is done.</p>
+        ) : (
+          <ul className="mt-7 flex flex-wrap justify-center gap-x-9 gap-y-4 text-left">
+            {kinds.map(({ icon: Icon, title, text }) => (
+              <li key={title} className="flex items-center gap-3">
+                <Icon aria-hidden className="h-6 w-6 text-brand-400" strokeWidth={1.5} />
+                <span>
+                  <span className="block text-sm font-semibold text-ink-100">{title}</span>
+                  <span className="block text-xs text-ink-400">{text}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }
 
-/** Paste it into the folder window's address bar to jump straight there. */
-function CopyPath({ path }: { path: string }) {
-  const [copied, setCopied] = useState(false);
-  /** Some browsers don't let a page copy: then the path is there to copy by hand. */
-  const [refused, setRefused] = useState(false);
-  if (refused) return <p className="select-all break-all text-xs text-ink-300">{path}</p>;
-  return (
-    <button
-      type="button" className="block text-left text-xs text-ink-300 underline decoration-dotted hover:text-ink-100"
-      onClick={() => void navigator.clipboard.writeText(path).then(() => setCopied(true), () => setRefused(true))}
-    >
-      {copied ? "Copied. Paste it into the folder window." : `Copy path: …${path.slice(path.lastIndexOf("\\"))}`}
-    </button>
-  );
-}
-
-/** What the save on screen was played with. */
-interface Save {
-  name: string;
-  mods: string[];
-  date: string | null;
-}
-
-const day = (time: number) => new Date(time).toLocaleDateString("en-GB").replaceAll("/", ".");
-const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
-
 /** `start`: what the library held when the page opened. */
 export default function CustomMapsApp({ start }: { start: LibraryMod[] }) {
-  const [reader, setReader] = useState<MapReader | null>(null);
-  const [library, setLibrary] = useState(start);
-  /** Keys of the mods the map is made with. */
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  const [save, setSave] = useState<Save | null>(null);
-  const [status, setStatus] = useState(
-    start.length > 0
-      ? "The library is ready. Drop a save, or tick mods and press Make the map."
-      : "Drop the game folder and your mods below. Each is needed only once.",
-  );
-  /** What is being waited for right now, shown with a spinner. */
-  const [waiting, setWaiting] = useState<string | null>(null);
-  const [over, setOver] = useState(false);
-  const [map, showMap] = useState<CustomMap | null>(null);
-  /** Counts the maps made, so each starts with a fresh form. */
-  const [mapNumber, setMapNumber] = useState(0);
+  const viewer = useViewer();
+  useTutorialFacts({ helpInBar: true });
+  const [step, setStep] = useState<StepId>("save");
+  const [wantsSave, setWantsSave] = useState(true);
+  const [tool, setTool] = useState<Tool>("look");
   const [selected, setSelected] = useState<string | null>(null);
-  const [saved, setSaved] = useState<SavedMaps | null>(null);
-  const [changes, setChanges] = useState<{ title: string; lines: string[] } | null>(null);
-  /** Fingerprints the reader has open, so another save opens nothing again. */
-  const opened = useRef("");
+  const [focus, setFocus] = useState<{ tag: string; nonce: number } | null>(null);
+  /** A saved map, opened to look at. */
+  const [viewing, setViewing] = useState<ListedMap | null>(null);
+  const [shelfOpen, setShelfOpen] = useState(false);
+  /** Ticked off on the checklist, for the map with this number. */
+  const [looked, setLooked] = useState<{ number: number; done: ReadonlySet<number> }>({ number: 0, done: NONE });
+  const [over, setOver] = useState(false);
+  /** Phones: the panel lies over the map. */
+  const [panelOpen, setPanelOpen] = useState(false);
 
-  useEffect(() => {
-    const current = new MapReader((step, done, total) => setWaiting(`${step} (${done.toLocaleString("en")} of ${total.toLocaleString("en")})…`));
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- a worker can only be started in the browser
-    setReader(current);
-    return () => current.stop();
+  const maker = useMapMaker(start, (kind) => {
+    setViewing(null);
+    setSelected(null);
+    setStep(kind);
+    if (kind === "save") setWantsSave(true);
+  });
+  const { made, stale, game, save, work, busy, message, name, nations, justSaved, saved } = maker;
+
+  const select = useCallback((tag: string | null, move = false) => {
+    setSelected(tag);
+    if (!tag) return;
+    if (move) setFocus({ tag, nonce: Date.now() });
+    setPanelOpen(true);
   }, []);
-
-  const setMap = (made: CustomMap) => {
-    showMap(made);
-    setMapNumber((number) => number + 1);
+  const selectOnMap = useCallback((tag: string) => select(tag), [select]);
+  const deselect = useCallback(() => setSelected(null), []);
+  const show = (map: ListedMap | null) => {
+    setViewing(map);
+    setSelected(null);
+    setFocus(null);
+  };
+  const goTo = (next: StepId) => {
+    setStep(next);
+    setSelected(null);
+  };
+  const make = async () => {
+    show(null);
+    if (!(await maker.make())) return;
+    setTool("look");
+    setStep("nations");
   };
 
-  const showSaved = () =>
-    fetchSavedMaps()
-      .then(setSaved)
-      .catch(() => {}); // The rest of the page works without the list.
-  useEffect(() => {
-    void showSaved();
-  }, []);
+  const done = made && looked.number === made.number ? looked.done : NONE;
+  const unchecked = made ? made.map.doubts.length - done.size : 0;
+  const index = STEPS.findIndex((entry) => entry.id === step);
+  const canSave = name.trim() !== "" && nations.some((nation) => nation.playable);
+  const picked = selected && made && !viewing && made.map.nations[selected] ? selected : null;
 
-  const run = async (text: string, work: (reader: MapReader) => Promise<string>) => {
-    if (!reader) return;
-    setWaiting(text);
-    try {
-      setStatus(await work(reader));
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
-    } finally {
-      setWaiting(null);
-    }
-  };
+  // Without a save the map shows the first day, but only when that was asked for.
+  const waitsForSave = wantsSave && !save;
+  const canMake = !busy && game !== null && !waitsForSave;
+  let status = "";
+  if (!game) status = "The library needs the game first";
+  else if (waitsForSave) status = step === "mods" ? "Pick a save, or switch on the mods to play" : "";
+  else if (stale) status = "The map is from before your last change";
+  else if (step === "finish" && !justSaved && !name.trim()) status = "It needs a name";
+  const makes = !made || stale;
 
-  const take = async (current: MapReader, folders: readonly PickedFolder[], saves: readonly File[]): Promise<string> => {
-    const said: string[] = [];
-    let mods = library;
-    let given = save;
-    for (const folder of folders.filter((entry) => isGame(entry) || isMod(entry))) {
-      const { version, known } = await addToLibrary(current, folder, mods, (step, done, total) => setWaiting(`${folder.name}: ${step} (${done + 1} of ${total})…`));
-      mods = await fetchLibrary();
-      setLibrary(mods);
-      const mod = mods.find((entry) => entry.versions.some((other) => other.fingerprint === version.fingerprint));
-      const old = mod?.versions[0].fingerprint !== version.fingerprint;
-      said.push(`${version.name} ${known ? "was already in the library" : old ? "was added, but the library has a newer one" : "was added"}`);
-      if (mod?.outdated) said.push("Steam has a newer version of it: start the game launcher once, then drop the folder again");
-      if (mod && !mod.isGame && !save) setTicked((keys) => new Set([...keys, mod.key]));
-    }
-    if (saves.length > 0) {
-      const { mods: names, date } = await current.readSave(saves[0]);
-      given = { name: saves[0].name, mods: names, date };
-      setSave(given);
-      said.push(`${given.name} is ready`);
-    }
-    if (given && (saves.length > 0 || folders.length > 0)) {
-      const { found } = matchSaveMods(given.mods, mods);
-      setTicked(new Set(found.map((mod) => mod.key)));
-    }
-    return said.length > 0
-      ? `${said.join(". ")}.`
-      : 'Nothing usable there. It has to be the "Hearts of Iron IV" game folder, a numbered mod folder such as 820260968, or a .hoi4 save.';
-  };
+  const next = STEPS[index + 1];
+  const nextButton = (primary: boolean) =>
+    next && (
+      <button type="button" disabled={next.needsMap && !made} onClick={() => goTo(next.id)} className={`gm-btn h-10 ${primary ? "gm-btn-primary" : "gm-btn-secondary px-3"}`}>
+        Next: {next.label} <ChevronRight aria-hidden strokeWidth={1.75} />
+      </button>
+    );
+  const makeButton = (primary: boolean) => (
+    <button id="read" type="button" disabled={!canMake} onClick={() => void make()} className={`gm-btn h-10 ${primary ? "gm-btn-primary" : "gm-btn-secondary px-3"}`}>
+      {made ? "Make it again" : "Make the map"}
+    </button>
+  );
+  let buttons;
+  if (step === "save" || step === "mods") {
+    buttons = (
+      <>
+        {step === "save" && makes && nextButton(false)}
+        {makes ? makeButton(true) : nextButton(true)}
+      </>
+    );
+  } else if (step === "finish") {
+    buttons = justSaved ? (
+      <button type="button" onClick={() => goTo("save")} className="gm-btn gm-btn-secondary h-10">
+        Make another map
+      </button>
+    ) : (
+      <>
+        {stale && makeButton(false)}
+        <button type="submit" form="save-map" disabled={busy || !canSave} className="gm-btn gm-btn-primary h-10">
+          <Save aria-hidden strokeWidth={1.75} /> Save the map
+        </button>
+      </>
+    );
+  } else {
+    buttons = (
+      <>
+        {stale && makeButton(false)}
+        {nextButton(true)}
+      </>
+    );
+  }
 
-  const drop = (event: DragEvent) => {
+  // Caught on the window, not on this page: the guided tour lies on top of it,
+  // and a file let go there would otherwise be opened by the browser.
+  const dropped = useEffectEvent((event: DragEvent) => {
     event.preventDefault();
     setOver(false);
-    if (waiting) return;
-    const entries = droppedEntries(event.dataTransfer.items);
-    let shown = 0;
-    void run("Looking through the folder…", async (current) => {
-      const { folders, saves } = await readDropped(entries, (files) => {
-        const now = performance.now();
-        if (now - shown < 100) return;
-        shown = now;
-        setWaiting(`Looking through the folder: ${files.toLocaleString("en")} files…`);
-      });
-      return take(current, folders, saves);
-    });
-  };
-
-  const pick = (files: FileList) => void run("Sorting the files…", (current) => take(current, sortPickedFiles(files), []));
-
-  const game = library.find((mod) => mod.isGame);
-  const others = library.filter((mod) => !mod.isGame);
-
-  /** `versionOf` says which version of each mod to use. */
-  const open = async (current: MapReader, versionOf: (mod: LibraryMod) => LibraryMod["versions"][number]) => {
-    if (!game) throw new Error("The library needs the game folder first.");
-    const versions = [game, ...others.filter((mod) => ticked.has(mod.key))].map(versionOf);
-    const stack = versions.map((version) => version.fingerprint).join();
-    if (opened.current === stack) return;
-    opened.current = "";
-    await current.open(versions[0], versions.slice(1));
-    opened.current = stack;
-  };
-
-  const make = () =>
-    void run("Opening the mods…", async (current) => {
-      const start = performance.now();
-      await open(current, (mod) => mod.versions[0]);
-      setWaiting("Drawing the map…");
-      const built = await current.build();
-      setMap(built);
-      setSelected(null);
-      setChanges(null);
-      return (
-        `Done in ${((performance.now() - start) / 1000).toFixed(1)} s: ${Object.keys(built.nations).length} nations. ` +
-        `Load order: ${built.mods.join(" → ") || "base game only"}.`
-      );
-    });
-
-  const compare = (mod: LibraryMod) =>
-    void run("Opening the older version…", async (current) => {
-      await open(current, (entry) => entry.versions[entry.key === mod.key ? 1 : 0]);
-      const before = await current.build();
-      setWaiting("Opening the newer version…");
-      await open(current, (entry) => entry.versions[0]);
-      const after = await current.build();
-      setMap(after);
-      setSelected(null);
-      const lines = describeChanges(compareMaps(before, after));
-      setChanges({
-        title: `${mod.name}: ${day(mod.versions[1].filesDate)} → ${day(mod.versions[0].filesDate)}`,
-        lines: lines.length > 0 ? lines : ["Nothing the map shows has changed."],
-      });
-      return "Compared. The map below is the newer version.";
-    });
-
-  const busy = waiting !== null || !reader;
-  const nation = selected && map ? map.nations[selected] : null;
-  const missing = save ? matchSaveMods(save.mods, library).missing : [];
-  const versionLine = (mod: LibraryMod) => {
-    const [{ filesDate, files, addedBy }] = mod.versions;
-    return `${day(filesDate)} · ${megabytes(files.reduce((sum, file) => sum + file.size, 0))}${addedBy ? ` · by ${addedBy}` : ""}`;
-  };
+    if (!busy && event.dataTransfer) maker.drop(event.dataTransfer.items);
+  });
+  useEffect(() => {
+    const dragged = (event: DragEvent) => {
+      event.preventDefault();
+      if (event.dataTransfer?.types.includes("Files")) setOver(true);
+    };
+    const left = (event: DragEvent) => {
+      if (!event.relatedTarget) setOver(false);
+    };
+    const drop = (event: DragEvent) => dropped(event);
+    window.addEventListener("dragover", dragged);
+    window.addEventListener("dragleave", left);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", dragged);
+      window.removeEventListener("dragleave", left);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
+  const PageIcon = PAGE_ICONS.maps;
+  const title = viewing ? viewing.name : made ? name.trim() || "New map" : "Custom maps";
+  const subtitle = viewing ? "Saved map" : made ? `New map${made.map.date ? `, ${gameDay(made.map.date)}` : ""}` : "Live maps from any mod and save";
   return (
-    <div
-      className="min-h-screen w-full text-ink-100 accent-brand-400"
-      onDragOver={(event) => {
-        event.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
-      }}
-      onDrop={drop}
-    >
-      <SiteHeader page="maps" title="Custom maps" subtitle="Live maps from any mod and save" />
-      <main className="mx-auto max-w-[1600px] space-y-4 p-4 text-sm">
-      <div className={`border-2 border-dashed p-6 text-center ${over ? "border-brand-400 bg-ink-900" : "border-ink-700"}`}>
-        <p className="font-semibold">Drag the game folder, mod folders or a save here from Windows Explorer</p>
-        <p className="mt-1 text-ink-300">
-          Several at once is fine. The game and each mod go into the library and are needed only once.
-        </p>
-      </div>
-      <ol className="grid gap-4 lg:grid-cols-3">
-        <Step number={1} title="Library" done={game !== undefined}>
-          <ul id="library" className="space-y-2">
-            {game && (
-              <li>
-                <span className="text-brand-400">✓</span> {game.name} <span className="text-ink-300">{versionLine(game)}</span>
-              </li>
-            )}
-            {others.map((mod) => (
-              <li key={mod.key}>
-                <label className="flex items-start gap-2">
-                  <input
-                    type="checkbox" className="mt-0.5" checked={ticked.has(mod.key)} disabled={busy}
-                    onChange={(event) => {
-                      const next = new Set(ticked);
-                      if (event.target.checked) next.add(mod.key);
-                      else next.delete(mod.key);
-                      setTicked(next);
-                    }}
-                  />
-                  <span>
-                    {mod.name} <span className="text-ink-300">{versionLine(mod)}</span>
-                  </span>
-                </label>
-                {mod.outdated && mod.steamDate && <p className="pl-6 text-amber-300">Updated on Steam on {day(mod.steamDate)}. Drop its folder again.</p>}
-                {mod.versions.length > 1 && (
-                  <button type="button" className="pl-6 text-ink-300 underline hover:text-ink-100" disabled={busy || !game} onClick={() => compare(mod)}>
-                    What changed since {day(mod.versions[1].filesDate)}?
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-          {!game && <CopyPath path={GAME_PATH} />}
-          {MOD_PATHS.filter((mod) => !library.some((known) => known.workshopId && mod.path.endsWith(known.workshopId))).map((mod) => (
-            <div key={mod.path}>
-              <p className="text-ink-300">{mod.name}</p>
-              <CopyPath path={mod.path} />
-            </div>
-          ))}
-          <PickButton id="folder" folder label="Pick a folder instead" disabled={busy} onWait={setWaiting} onPick={pick} />
-        </Step>
-        <Step number={2} title="Save game" done={save !== null}>
-          <CopyPath path={SAVES_PATH} />
-          <PickButton
-            id="save-file" label={save ? "Pick another save" : "Pick a save"} disabled={busy} onWait={setWaiting}
-            onPick={(files) => void run("Reading the save…", (current) => take(current, [], [...files]))}
-          />
-          {save ? (
-            <>
-              <p className="text-ink-300">{save.name}, {save.date}</p>
-              {missing.length > 0 && (
-                <p id="missing" className="text-amber-300">
-                  Not in the library: {missing.join(", ")}. Drop their folders, or skip them if they change nothing on the map.
-                </p>
-              )}
-              <button
-                type="button" className="text-ink-300 underline hover:text-ink-100" disabled={busy}
-                onClick={() =>
-                  void run("One moment…", async (current) => {
-                    await current.readSave(null);
-                    setSave(null);
-                    return "The map will show the mod's own start.";
-                  })
-                }
-              >
-                Without a save
-              </button>
-            </>
-          ) : (
-            <p className="text-ink-300">Optional. Without one you get the mod&apos;s own start.</p>
+    <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-ink-950 text-sm text-ink-100">
+      <header className="relative z-[1100] flex h-14 shrink-0 items-center gap-3 border-b border-ink-800 bg-ink-950 px-3 sm:px-4">
+        <Link href="/" aria-label="GameMaster: home">
+          <BrandMark size={30} />
+        </Link>
+        <PageIcon aria-hidden className="hidden h-5 w-5 shrink-0 text-brand-400 sm:block" strokeWidth={1.75} />
+        <div className="min-w-0 leading-tight">
+          <p className="gm-title truncate text-[24px]">{title}</p>
+          <p className="truncate text-xs text-ink-400">{subtitle}</p>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {/* Room for the Help button (it sits here, see useTutorialFacts). */}
+          <span aria-hidden className="w-[92px] shrink-0" />
+          {viewer?.loggedIn && (
+            <Link href="/profile" title="My profile" className="hidden sm:block">
+              <ViewerAvatar viewer={viewer} size={32} />
+            </Link>
           )}
-        </Step>
-        <Step number={3} title="Make the map" done={map !== null}>
-          <button id="read" type="button" className="gm-btn gm-btn-primary" disabled={busy || !game} onClick={make}>
-            Make the map
-          </button>
-        </Step>
-      </ol>
-      <p id="status" role="status" data-loading={waiting !== null || undefined} className="flex min-h-6 items-center gap-3">
-        {waiting && <span aria-hidden className="gm-spin inline-block h-5 w-5 shrink-0 rounded-full border-2 border-ink-700 border-t-brand-400 will-change-transform" />}
-        {waiting ?? status}
-      </p>
-      {saved && saved.maps.length > 0 && <SavedMapsList saved={saved} busy={busy} onChange={showSaved} />}
-      {changes && (
-        <section id="changes" className="gm-plate space-y-2 p-4">
-          <h2 className="font-semibold">{changes.title}</h2>
-          <ul className="list-disc space-y-1 pl-5">
-            {changes.lines.map((line) => <li key={line}>{line}</li>)}
-          </ul>
-        </section>
-      )}
-      {map && (
-        <>
-          <MapPreview map={map} selected={selected} onSelect={setSelected} />
-          <SaveMapForm
-            key={mapNumber}
-            map={map}
-            suggestedName={(save?.name ?? map.mods.at(-1) ?? "").replace(/\.hoi4$/i, "")}
-            busy={busy}
-            status={waiting ?? status}
-            onSelect={setSelected}
-            onSave={(name, nations) =>
-              void run("Collecting the pictures…", async (current) => {
-                await saveMap(current, map, name, nations, setWaiting);
-                await showSaved();
-                return `${name} is saved. ${saved?.playable ? "Pick it under Map when you schedule a game." : ""}`;
-              })
-            }
-          />
-          <div className="grid gap-6 lg:grid-cols-2">
-            <section id="nation">
-              {nation && reader ? <NationPreview key={nation.tag} nation={nation} reader={reader} /> : <p>Click a nation on the map.</p>}
-            </section>
-            <section>
-              <h2 className="font-semibold">To check ({map.doubts.length})</h2>
-              <ul id="doubts" className="list-disc space-y-1 pl-5">
-                {map.doubts.map((doubt, index) => (
-                  <li key={index}>
-                    <b>{doubt.tag ? (map.nations[doubt.tag]?.name ?? doubt.tag) : "Whole map"}:</b> {doubt.message}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          </div>
-        </>
-      )}
-      </main>
+          <MenuButton current="maps" label={false} />
+        </div>
+      </header>
+
+      <div className="relative min-h-0 flex-1">
+        <div className="absolute inset-y-0 left-0 right-0 lg:right-[420px]">
+          <Stage maker={maker} viewing={viewing} selected={viewing ? selected : picked} focus={focus} tool={tool} onTool={setTool} onSelect={selectOnMap} canMake={canMake} onMake={() => void make()}>
+            {saved && !work && (
+              <SavedShelf saved={saved} open={(!made && !viewing) || shelfOpen} onOpen={made || viewing ? setShelfOpen : null} onPick={show} />
+            )}
+            <div className="border-t border-ink-800 bg-ink-950 p-2.5 lg:hidden">
+              <button type="button" onClick={() => setPanelOpen(true)} className="gm-btn gm-btn-secondary h-10 w-full">
+                <PanelRightOpen aria-hidden strokeWidth={1.75} /> {viewing ? "About this map" : "Open the steps"}
+              </button>
+            </div>
+          </Stage>
+        </div>
+
+        <aside
+          aria-label={viewing ? "Saved map" : "Steps"}
+          className={`absolute inset-y-0 right-0 z-[1000] flex w-full flex-col border-l border-ink-800 bg-ink-950 transition-[translate,visibility] duration-300 lg:visible lg:w-[420px] lg:translate-x-0 ${
+            panelOpen ? "translate-x-0" : "invisible translate-x-full"
+          }`}
+        >
+          {viewing ? (
+            <SavedMapPanel
+              key={viewing.id} map={viewing} playable={saved?.playable ?? false} selected={selected} onSelect={select}
+              onBack={() => show(null)}
+              onRemoved={async () => {
+                await maker.showSaved();
+                show(null);
+              }}
+            />
+          ) : (
+            <>
+              <nav className="flex shrink-0 border-b border-ink-800 px-2" aria-label="Steps" data-tour="maps.steps">
+                {STEPS.map(({ id, label, icon: Icon, needsMap }, position) => {
+                  const active = id === step;
+                  const locked = needsMap && !made;
+                  return (
+                    <button
+                      key={id} type="button" disabled={locked} aria-current={active ? "step" : undefined} onClick={() => goTo(id)}
+                      title={locked ? "Make the map first" : undefined} data-tour={`maps.step.${id}`}
+                      className={`relative flex h-[54px] flex-1 flex-col items-center justify-center gap-[3px] text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ink-100 ${
+                        active ? "text-ink-100 shadow-[inset_0_-2px_0_var(--color-brand-400)]" : locked ? "cursor-not-allowed text-ink-600" : "text-ink-400 hover:text-ink-100"
+                      }`}
+                    >
+                      <Icon aria-hidden className={`h-[17px] w-[17px] ${active ? "text-brand-400" : made && position < index ? "text-emerald-300" : ""}`} strokeWidth={1.75} />
+                      {label}
+                      {id === "check" && unchecked > 0 && (
+                        <span className="absolute left-[calc(50%+5px)] top-1.5 min-w-4 rounded-full bg-yellow-300 px-1 text-center text-[10px] font-bold leading-4 text-yellow-950" aria-label={`${unchecked} to look at`}>
+                          {unchecked}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className="min-h-0 flex-1">
+                {picked && made ? (
+                  <NationPanel key={`${made.number}:${picked}`} maker={maker} made={made} tag={picked} onBack={deselect} />
+                ) : step === "nations" && made ? (
+                  <div className="h-full p-3.5 pb-0">
+                    <NationsStep maker={maker} made={made} onSelect={(tag) => select(tag, true)} />
+                  </div>
+                ) : (
+                  <div key={step} className="roster-scroll h-full space-y-3 overflow-y-auto p-3.5">
+                    {step === "save" && <SaveStep maker={maker} wantsSave={wantsSave} onWantsSave={setWantsSave} onMods={() => goTo("mods")} />}
+                    {step === "mods" && <ModsStep maker={maker} onPicked={() => setWantsSave(false)} />}
+                    {step === "check" && made && (
+                      <CheckStep maker={maker} made={made} looked={done} onLooked={(next) => setLooked({ number: made.number, done: next })} onSelect={(tag) => select(tag, true)} />
+                    )}
+                    {step === "finish" && made && (
+                      <FinishStep
+                        maker={maker} made={made} unchecked={unchecked} onCheck={() => goTo("check")}
+                        onShowSaved={() => show(saved?.maps.find((map) => map.id === justSaved?.id) ?? null)}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <footer data-tour="maps.footer" className="shrink-0 space-y-2.5 border-t border-ink-800 px-3.5 py-3">
+                {work && <WorkBar work={work} className="lg:hidden" />}
+                <div id="status" role="status" className="empty:hidden" data-loading={work !== null || undefined}>
+                  {work ? <span className="sr-only">{work.text}</span> : message && <MessageStrip message={message} onClose={() => maker.setMessage(null)} />}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => setPanelOpen(false)} className="gm-btn gm-btn-quiet h-10 px-2.5 lg:hidden">
+                    <MapIcon aria-hidden strokeWidth={1.75} /> Map
+                  </button>
+                  <p className={`min-w-0 flex-1 text-xs leading-snug ${game && waitsForSave ? "text-ink-400" : "text-yellow-200"}`}>
+                    {status && (
+                      <span className="flex items-center gap-1.5">
+                        {!(game && waitsForSave) && <CircleAlert aria-hidden className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />} {status}
+                      </span>
+                    )}
+                  </p>
+                  {buttons}
+                </div>
+              </footer>
+            </>
+          )}
+        </aside>
+      </div>
+      {over && <DropOverlay busy={busy} />}
     </div>
   );
 }

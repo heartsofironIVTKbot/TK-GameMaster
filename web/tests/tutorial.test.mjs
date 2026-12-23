@@ -94,6 +94,8 @@ function markedNames() {
           for (const name of match[1].split(/\s+/)) {
             if (name === "setup.tab.${entry.id}") {
               for (const tab of ["game", "announce", "players", "extras", "review"]) names.add(`setup.tab.${tab}`);
+            } else if (name === "maps.step.${id}") {
+              for (const step of ["save", "mods", "nations", "check", "finish"]) names.add(`maps.step.${step}`);
             } else names.add(name);
           }
         }

@@ -64,6 +64,7 @@ years, so "first time" means *hasn't finished or skipped this tour yet*.
 | **Host Tool** | Hosts | First time Host Tool is switched on | Pick up / drag players onto nations · taken nation: co-op, swap, replace · filler · remove · Notify players · the action list |
 | **Calendar** | Hosts | First visit | Month grid and colours · pick a day · schedule a game · staff locks · your overview · time zone |
 | **Scheduling a game** | Hosts | First visit to the game setup | The six tabs one by one (Game + preset, Announce, Access, Nations, Extras, Review) · the timeline · Submit and what the bot does next |
+| **Making a map** | Hosts and mod developers | First visit to Custom maps | Drop a save or mod · what the map shows · mods · Make the map · who is playable and major · the checklist · save it · saved maps |
 | **Games page** | Hosts | First visit | Running / announced list · Start, End, Cancel · reservation access and lockdown · late join · reminders · message players · rules & mods · draft card |
 | **Presets** | Hosts | First visit | What a preset is · your server's presets · making one · loading it in the calendar |
 | **Attendance** | Hosts | First visit | Started games · voice samples · roster and corrections · audit log · export |
