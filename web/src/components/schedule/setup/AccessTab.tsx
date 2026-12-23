@@ -62,6 +62,7 @@ export default function AccessTab({
         <ScopeCard
           key={scope}
           scope={scope}
+          customMap={form.customMap !== null}
           level={scope === "major" ? form.majorLevel : form.minorLevel}
           unlock={form.unlocks[scope]}
           unlockSec={derived.unlockSec[scope]}
@@ -82,6 +83,7 @@ export default function AccessTab({
 
 function ScopeCard({
   scope,
+  customMap,
   level,
   unlock,
   unlockSec,
@@ -93,6 +95,7 @@ function ScopeCard({
   onUnlock,
 }: {
   scope: "major" | "minor";
+  customMap: boolean;
   level: LockLevel;
   unlock: UnlockForm;
   unlockSec: number;
@@ -110,7 +113,7 @@ function ScopeCard({
     <SectionCard
       icon={scope === "major" ? Crown : Flag}
       title={name}
-      subtitle={scope === "major" ? "Germany, USA, Soviet Union… (usually Trusted+)" : "Everyone else (usually Everyone)"}
+      subtitle={scope === "minor" ? "Everyone else (usually Everyone)" : customMap ? "The majors of your map (usually Trusted+)" : "Germany, USA, Soviet Union… (usually Trusted+)"}
     >
       <p className="mb-1.5 text-xs font-semibold text-ink-500">Who can reserve at first</p>
       <Segmented

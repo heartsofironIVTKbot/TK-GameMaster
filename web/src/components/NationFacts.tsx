@@ -6,6 +6,7 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { useState, type CSSProperties, type ReactNode } from "react";
+import { USUAL_RESOURCES, type ResourceInfo } from "@/data/resources";
 import type { CountryScenarioData, IdeologyInfo, NationalSpirit, NationalSpiritEffect } from "@/data/scenarioData";
 
 /** Muted tints for the number boxes: game data, not status (brown civilian,
@@ -38,16 +39,6 @@ const IDEOLOGY_META = [
   { key: "fascism", label: "Fascism", color: "#b45309" },
   { key: "communism", label: "Communism", color: "#dc2626" },
   { key: "nonAligned", label: "Non-Aligned", color: "#6b7280" },
-] as const;
-
-const RESOURCE_META = [
-  { key: "oil", label: "Oil", color: "#38bdf8" },
-  { key: "aluminum", label: "Aluminum", color: "#cbd5e1" },
-  { key: "rubber", label: "Rubber", color: "#4ade80" },
-  { key: "tungsten", label: "Tungsten", color: "#a78bfa" },
-  { key: "steel", label: "Steel", color: "#facc15" },
-  { key: "chromium", label: "Chromium", color: "#fb7185" },
-  { key: "coal", label: "Coal", color: "#71717a" },
 ] as const;
 
 type Segment = { value: number; color: string; label?: string };
@@ -334,10 +325,13 @@ function StatBar({ label, value, barClass }: { label: string; value: number; bar
 export default function NationFacts({
   scenario,
   ideologies,
+  resources = USUAL_RESOURCES,
 }: {
   scenario: CountryScenarioData;
   /** The map's own parties. Absent: the four vanilla families. */
   ideologies?: Record<string, IdeologyInfo>;
+  /** The map's own resources. Absent: the game's usual seven. */
+  resources?: Record<string, ResourceInfo>;
 }) {
   const [hoveredSpiritId, setHoveredSpiritId] = useState<string | null>(null);
 
@@ -358,10 +352,11 @@ export default function NationFacts({
         label: meta.label,
       }));
 
-  const resourceSegments: Segment[] = RESOURCE_META.map((meta) => ({
-    value: scenario.resources[meta.key],
-    color: meta.color,
-    label: meta.label,
+  const resourceSegments = Object.entries(resources).map(([key, { name, color }]) => ({
+    key,
+    value: scenario.resources[key] ?? 0,
+    color,
+    label: name,
   }));
 
   const totalResources = resourceSegments.reduce((sum, segment) => sum + segment.value, 0);
@@ -374,7 +369,7 @@ export default function NationFacts({
           <LeaderPortrait scenario={scenario} />
           <div className="min-w-0 flex-1">
             <p className="text-[11.5px] text-ink-500">Leader</p>
-            <p className="text-[15px] font-semibold leading-tight text-ink-100">{scenario.leader.name}</p>
+            <p className="text-[15px] font-semibold leading-tight text-ink-100">{scenario.leader.name || "Picked at random by the game"}</p>
             <p className="mt-0.5 text-[12.5px] text-ink-400">{scenario.ideology.name}</p>
           </div>
           <Donut segments={ideologySegments} size={76} thickness={9} hole="bg-ink-900">
@@ -449,11 +444,11 @@ export default function NationFacts({
             <span className="font-display text-xl font-extrabold leading-none text-ink-100">{totalResources}</span>
           </Donut>
           <ul className="flex-1 space-y-1">
-            {RESOURCE_META.map((meta) => (
-              <li key={meta.key} className="flex items-center gap-2 text-[12.5px] text-ink-300">
-                <span className="inline-block h-[9px] w-[9px] rounded-full" style={{ background: meta.color }} />
-                {meta.label}
-                <span className="ml-auto font-semibold tabular-nums text-ink-100">{scenario.resources[meta.key]}</span>
+            {resourceSegments.map(({ key, value, color, label }) => (
+              <li key={key} className="flex items-center gap-2 text-[12.5px] text-ink-300">
+                <span className="inline-block h-[9px] w-[9px] rounded-full" style={{ background: color }} />
+                {label}
+                <span className="ml-auto font-semibold tabular-nums text-ink-100">{value}</span>
               </li>
             ))}
           </ul>

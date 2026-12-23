@@ -1,7 +1,8 @@
 // Puts everything together: mod files, state shapes and (when there is one) a
 // save become a finished live map in the shape the site already uses.
 import { colorDistance, fromHex, hsvToRgb, shade, toHex, type Rgb } from "./colors.ts";
-import { loadDefinitions, type Definitions, type Ideology } from "./definitions.ts";
+import { asText } from "./block.ts";
+import { loadDefinitions, plainName, type Definitions, type Ideology } from "./definitions.ts";
 import type { GameFiles } from "./gameFiles.ts";
 import { NationBuilder, type Doubt, type Nation } from "./nations.ts";
 import type { SaveCountry, SaveData } from "./saveData.ts";
@@ -14,12 +15,17 @@ import {
 
 export interface MapFeature {
   type: "Feature";
-  properties: { tag: string; name: string; slot_key: string | null; color: string };
+  /** `region`: the part of the mod's world its capital is in. */
+  properties: { tag: string; name: string; slot_key: string | null; color: string; region?: string };
   geometry: { type: "MultiPolygon"; coordinates: [number, number][][][] };
 }
 
 export interface MapCollection {
   type: "FeatureCollection";
+  /** The whole world, sea included: left, bottom, right, top. */
+  world_bounds?: [number, number, number, number];
+  /** Where to open it, when that isn't the middle. */
+  open_at?: [number, number];
   features: MapFeature[];
 }
 
@@ -34,6 +40,8 @@ export interface CustomMap {
   map: MapCollection;
   nations: Record<string, Nation>;
   ideologies: Record<string, Ideology>;
+  /** Resource → its name. */
+  resources: Record<string, string>;
   /** State number → its name and owner. Null is empty land. */
   states: Record<string, { name: string; owner: string | null }>;
   /** Tag → the capital's place on the map. */
@@ -51,6 +59,8 @@ export interface MapSource {
   startDates: StartDate[];
   shape: MapShape;
   provinceCenters: Map<number, Point>;
+  /** Province → the name of the continent it is on. */
+  continents: Map<number, string>;
 }
 
 export const VOID_TAG = "VOID";
@@ -70,12 +80,24 @@ export async function openMapSource(files: GameFiles, progress: Progress = () =>
   const startDates = await loadStartDates(files, (key) => defs.loc.get(key));
   const states = await loadStates(files);
   progress("Reading the map picture", 1, 3);
-  const [table, picture] = await Promise.all([files.read("map/definition.csv"), files.read("map/provinces.bmp")]);
+  const [table, picture, continentFiles] = await Promise.all([
+    files.read("map/definition.csv"), files.read("map/provinces.bmp"), files.parseFile("map/continent.txt"),
+  ]);
   if (!table || !picture || states.size === 0) {
     throw new MapPictureError('No map found in these folders. The game folder is the one called "Hearts of Iron IV" that holds hoi4.exe.');
   }
   const provinces = readProvinceDefinitions(new TextDecoder().decode(table));
   const image = readProvincePicture(picture, provinces);
+  const continentNames = (continentFiles?.block("continents")?.items() ?? []).map((item) => {
+    const key = asText(item) ?? "";
+    return defs.loc.get(key) || plainName(key);
+  });
+  const continents = new Map<number, string>();
+  for (const { id, land, continent } of provinces.values()) {
+    const name = continentNames[continent - 1];
+    // Some mods keep one called "None" for land nobody uses.
+    if (land && name && name !== "None") continents.set(id, name);
+  }
   progress("Drawing the states", 2, 3);
   const land = new Set([...provinces.values()].filter((province) => province.land).map((province) => province.id));
   const stateOf = new Uint16Array(65536);
@@ -84,7 +106,7 @@ export async function openMapSource(files: GameFiles, progress: Progress = () =>
   const towns = new Set([...states.values()].map((state) => state.mainProvince).filter((province) => province !== null));
   const provinceCenters = findProvinceCenters(image, towns);
   progress("Ready", 3, 3);
-  return { files, defs, startDates, shape, provinceCenters };
+  return { files, defs, startDates, shape, provinceCenters, continents };
 }
 
 /** `save` null means: use the mod's own opening situation on `date`. */
@@ -125,6 +147,7 @@ export async function buildCustomMap(source: MapSource, save: SaveData | null, d
     doubts.push({ tag: null, field: "states", message: `${occupied} states are occupied by an enemy. The map shows who owns them, not who holds them.` });
   }
 
+  const homes = statesFromCapital(nations, data, states);
   const areas = outlineGroups(shape, groupOf);
   const colors = chooseColors(tags, data, defs, areas, groupOfTag, findNeighbors(shape, groupOf), doubts);
   const features: MapFeature[] = [];
@@ -135,7 +158,10 @@ export async function buildCustomMap(source: MapSource, save: SaveData | null, d
       continue;
     }
     const nation = nations[tag];
-    features.push(feature(tag, nation.name, nation.name, colors.get(tag)!, area, shape.height));
+    const drawn = feature(tag, nation.name, nation.name, colors.get(tag)!, area, shape.height);
+    const region = homes.get(tag)!.map((id) => source.continents.get(states.get(id)?.mainProvince ?? -1)).find(Boolean);
+    if (region) drawn.properties.region = region;
+    features.push(drawn);
     if (looksEmpty(nation, data.countries.get(tag)!)) {
       doubts.push({ tag, field: "states", message: `"${nation.name}" looks like empty land rather than a country people can play.` });
     }
@@ -155,10 +181,11 @@ export async function buildCustomMap(source: MapSource, save: SaveData | null, d
     map: { type: "FeatureCollection", features },
     nations,
     ideologies: Object.fromEntries(defs.ideologies),
+    resources: Object.fromEntries(defs.resources),
     states: Object.fromEntries(
       data.states.map(({ id, owner }) => [id, { name: stateName(states.get(id), id, defs), owner: owner && nations[owner] ? owner : null }]),
     ),
-    capitals: placeCapitals(nations, data, states, source),
+    capitals: placeCapitals(homes, states, source),
     doubts,
     pictures: [...pictures].sort(),
   };
@@ -316,26 +343,31 @@ function feature(tag: string, name: string, slotKey: string | null, color: strin
   };
 }
 
-function placeCapitals(
+/** Each nation's states: the capital, then the most important first. A capital
+ * lost to someone else is left out. */
+function statesFromCapital(
   nations: Readonly<Record<string, Nation>>,
   save: SaveData,
   states: ReadonlyMap<number, StateDefinition>,
+): Map<string, number[]> {
+  const owned = new Map(Object.keys(nations).map((tag): [string, number[]] => [tag, []]));
+  for (const state of save.states) if (state.owner) owned.get(state.owner)?.push(state.id);
+  const worth = (id: number, capital: number | null) => (id === capital ? Infinity : (states.get(id)?.victoryPoints ?? 0));
+  for (const [tag, mine] of owned) {
+    const { capital } = nations[tag];
+    mine.sort((a, b) => (a === b ? 0 : worth(b, capital) - worth(a, capital)));
+  }
+  return owned;
+}
+
+function placeCapitals(
+  homes: ReadonlyMap<string, readonly number[]>,
+  states: ReadonlyMap<number, StateDefinition>,
   source: MapSource,
 ): Record<string, Point> {
-  const owned = new Map<string, number[]>();
-  for (const state of save.states) if (state.owner) owned.set(state.owner, [...(owned.get(state.owner) ?? []), state.id]);
-  const spot = (id: number | null): Point | undefined => {
-    const province = id === null ? null : states.get(id)?.mainProvince;
-    return province === null || province === undefined ? undefined : source.provinceCenters.get(province);
-  };
   const capitals: Record<string, Point> = {};
-  for (const tag of Object.keys(nations)) {
-    const mine = owned.get(tag) ?? [];
-    const { capital } = nations[tag];
-    // A capital lost to someone else: the most important place left.
-    const ranked = [...mine].sort((a, b) => (states.get(b)?.victoryPoints ?? 0) - (states.get(a)?.victoryPoints ?? 0));
-    const order = capital !== null && mine.includes(capital) ? [capital, ...ranked] : ranked;
-    const point = order.map(spot).find((found) => found !== undefined);
+  for (const [tag, home] of homes) {
+    const point = home.map((id) => source.provinceCenters.get(states.get(id)?.mainProvince ?? -1)).find((found) => found !== undefined);
     if (point) capitals[tag] = [point[0], source.shape.height - point[1]];
   }
   return capitals;

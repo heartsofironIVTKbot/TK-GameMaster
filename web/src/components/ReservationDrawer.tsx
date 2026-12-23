@@ -18,13 +18,13 @@ import {
 import {
   FACTION_CATEGORIES,
   FACTION_ORDER,
-  REGION_ORDER,
   boardDisplayName,
   canonicalName,
   majorTagsFor,
   nationMatchKeys,
+  regionsOf,
 } from "@/data/nationCategories";
-import { placeholderFlag, type ScenarioId } from "@/data/scenarioData";
+import { isCustomScenario, placeholderFlag, type ScenarioId } from "@/data/scenarioData";
 import { getCountryData, useScenarioNations } from "@/data/scenarioNations";
 import { reservationLookup } from "@/lib/reservationMatch";
 import type {
@@ -295,7 +295,12 @@ export default function ReservationDrawer({
           if (!nation) continue;
           if (!pushLocked(nation, group.name)) rows.push(rowFor(nation));
         }
-        if (rows.length > 0) ordered.push({ title: group.name, rows });
+        if (isCustomScenario(scenarioId) && group.name === "Minors") {
+          // The bot only knows majors and minors there; the map knows where they are.
+          for (const region of regionsOf(rows.map((row) => row.nation))) {
+            ordered.push({ title: region, rows: rows.filter((row) => row.nation.region === region).sort(byName(scenarioId)) });
+          }
+        } else if (rows.length > 0) ordered.push({ title: group.name, rows });
       }
       // The rest of the map isn't playable: greyed out like a locked nation.
       const notPlayableTags = nations.filter((nation) => !claimed.has(nation.tag)).map((nation) => nation.tag);
@@ -377,7 +382,7 @@ export default function ReservationDrawer({
     if (majors.length > 0) {
       ordered.push({ title: "Majors", rows: majors });
     }
-    for (const region of REGION_ORDER) {
+    for (const region of regionsOf(nations)) {
       const rows = nations
         .filter(
           (nation) => !claimed.has(nation.tag) && nation.region === region,

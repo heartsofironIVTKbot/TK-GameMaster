@@ -39,7 +39,7 @@ export default function SavedMapPanel({
   const nation = selected ? map.nations.find((entry) => entry.tag === selected) : null;
   if (nation) {
     return (
-      <NationSheet name={nation.name} flagUrl={flagOf(nation.tag)} scenario={contents?.nations[nation.tag] ?? null} ideologies={contents?.ideologies} onBack={() => onSelect(null)}>
+      <NationSheet name={nation.name} flagUrl={flagOf(nation.tag)} scenario={contents?.nations[nation.tag] ?? null} ideologies={contents?.ideologies} resources={contents?.resources} onBack={() => onSelect(null)}>
         <p className="text-[13px] text-ink-400">{nation.major ? "A major on this map." : nation.playable ? "Playable on this map." : "Not playable: on the map, but greyed out."}</p>
       </NationSheet>
     );

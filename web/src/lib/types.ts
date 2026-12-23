@@ -10,6 +10,9 @@ export interface NationFeatureProps {
   slot_key: string | null;
   /** Base-game HOI4 nation color ("#RRGGBB") from scripts/svg_to_geojson.py. */
   color?: string;
+  /** The part of the world it is listed under. Only on custom maps; the
+      others are in data/nationCategories.ts. */
+  region?: string;
 }
 
 export type NationFeature = GeoJSON.Feature<
@@ -26,6 +29,8 @@ export type NationFeatureCollection = GeoJSON.FeatureCollection<
       emits one; the mapchart SVG does not). The viewer fits this extent so
       the ocean background fills the viewport edge-to-edge. */
   world_bounds?: [number, number, number, number];
+  /** Where to open the map, when that isn't its middle. */
+  open_at?: [number, number];
 };
 
 export interface GameLobby {
@@ -145,5 +150,6 @@ export type RegionId =
 /** A nation as reported to the Reservation Board: map feature properties +
  * its computed geographic region (see data/nationCategories.ts). */
 export type RosterNation = NationFeatureProps & {
-  region: RegionId;
+  /** A RegionId, or on a custom map whatever its mod calls it. */
+  region: string;
 };

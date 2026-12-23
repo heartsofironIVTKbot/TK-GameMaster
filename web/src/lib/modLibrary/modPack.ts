@@ -38,7 +38,8 @@ interface PackHeader extends PackInfo {
  * not, so this is how to find out that the library already has it. */
 export interface PackPlan extends PackInfo {
   texts: { path: string; hash: string; bytes: Uint8Array }[];
-  pictures: { path: string; hash: string }[];
+  /** `frames`: an animated one, with that many pictures side by side. */
+  pictures: { path: string; hash: string; frames?: number }[];
   otherPictures: string[];
 }
 
@@ -108,7 +109,9 @@ export async function planPack(folder: SourceFolder, progress: Progress = () => 
     const small = /^gfx\/flags\/(?:medium|small)\/([^/]+)$/.exec(path);
     if (small && !files.has(`gfx/flags/${small[1]}`)) wanted.add(path);
   }
-  const sprites = await loadSprites(files);
+  const { textures: sprites, frames } = await loadSprites(files);
+  const framesOf = new Map<string | null, number>();
+  for (const [texture, count] of frames) framesOf.set(files.findImage(texture), count);
   const want = (path: string | undefined) => {
     const found = path ? files.findImage(path) : null;
     if (found) wanted.add(found);
@@ -126,7 +129,9 @@ export async function planPack(folder: SourceFolder, progress: Progress = () => 
   const picturePaths = [...wanted].sort();
   const pictures = await inParallel(
     picturePaths,
-    async (path) => ({ path: files.originOf(path)!, hash: (await hashOf((await files.read(path))!)).slice(0, 16) }),
+    async (path) => ({
+      path: files.originOf(path)!, hash: (await hashOf((await files.read(path))!)).slice(0, 16), ...(framesOf.has(path) && { frames: framesOf.get(path) }),
+    }),
     (done) => progress("Looking at the pictures", done, picturePaths.length),
   );
   return {
@@ -141,11 +146,12 @@ export async function planPack(folder: SourceFolder, progress: Progress = () => 
   };
 }
 
-/** `convert` makes a small copy of a picture, or null when it is damaged. */
+/** `convert` makes a small copy of a picture, or null when it is damaged. Of
+ * an animated one it keeps the first frame. */
 export async function makePack(
   folder: SourceFolder,
   plan: PackPlan,
-  convert: (bytes: Uint8Array) => Promise<Uint8Array | null>,
+  convert: (bytes: Uint8Array, frames: number) => Promise<Uint8Array | null>,
   progress: Progress = () => {},
 ): Promise<Map<string, Blob>> {
   const parts = new Map<string, Blob>();
@@ -163,7 +169,7 @@ export async function makePack(
     const slice = plan.pictures.slice(start, start + 500);
     const converted = await inParallel(
       slice,
-      async ({ path }) => convert(await folder.read(path)),
+      async ({ path, frames = 1 }) => convert(await folder.read(path), frames),
       (done) => progress("Converting the pictures", start + done, plan.pictures.length),
     );
     for (const [index, bytes] of converted.entries()) {

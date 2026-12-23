@@ -5,7 +5,8 @@ const decoder = new TextDecoder("utf-8");
 const LINE = /^[ \t]*([^\s:#"]+):\d*[ \t]*"(.*)"[ \t]*(?:#.*)?\r?$/gm;
 const REFERENCE = /\$([A-Za-z0-9_.\-]+)(?:\|[^$]*)?\$/g;
 const COLOR = /§./g;
-const ICON = /£[A-Za-z0-9_|]+/g;
+/** £icon, or £icon£ when nothing follows straight after. */
+const ICON = /£[A-Za-z0-9_|]+(?:£(?![A-Za-z0-9_]))?/g;
 
 export class Localisation {
   private readonly lines = new Map<string, string>();

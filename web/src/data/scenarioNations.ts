@@ -26,6 +26,7 @@ import {
   type ModeScenarioId,
   type ScenarioId,
 } from "./scenarioData";
+import type { ResourceInfo } from "./resources";
 import { mapAddress, type SavedScenario } from "@/lib/customMaps/savedMap";
 
 export interface ScenarioNations {
@@ -35,6 +36,8 @@ export interface ScenarioNations {
       for the ideology wheel. Absent on legacy datasets: the drawer falls
       back to the four vanilla families. */
   ideologies?: Record<string, IdeologyInfo>;
+  /** The map's own resources. Absent: the game's usual seven. */
+  resources?: Record<string, ResourceInfo>;
   /** Custom maps bring their capitals; the others are in mapCapitals.json. */
   capitals?: Record<string, number[]>;
 }

@@ -182,6 +182,8 @@ export interface PixelWorld {
   minY: number;
   maxX: number;
   maxY: number;
+  /** Where to open it, when that isn't the middle. */
+  openAt?: [number, number];
 }
 
 /**
@@ -198,6 +200,8 @@ export interface ViewIntent {
   cyFrac: number;
   /** Zoom levels above the height/width-filling zoom. */
   zoomOffset: number;
+  /** The world it was in. A place on Earth means nothing on another one. */
+  world?: string;
 }
 
 export function computePixelWorld(collection: NationFeatureCollection): PixelWorld {
@@ -206,7 +210,7 @@ export function computePixelWorld(collection: NationFeatureCollection): PixelWor
   // maps fall back to the land extent.
   if (collection.world_bounds) {
     const [minX, minY, maxX, maxY] = collection.world_bounds;
-    return { minX, minY, maxX, maxY };
+    return { minX, minY, maxX, maxY, openAt: collection.open_at };
   }
   let minX = Infinity;
   let minY = Infinity;
@@ -379,7 +383,7 @@ export function MapSetup({
       // ambiguous and could center the view on a wrapped copy, i.e. the
       // Pacific Ocean).
       const intent = initialViewRef?.current ?? null;
-      if (intent) {
+      if (intent && intent.world === world.openAt?.join()) {
         const center = L.latLng(
           world.minY + intent.cyFrac * height,
           world.minX + intent.cxFrac * width,
@@ -390,14 +394,8 @@ export function MapSetup({
         );
         map.setView(center, zoom, { animate: false });
       } else {
-        map.setView(
-          L.latLng(
-            world.minY + height / 2,
-            world.minX + width / 2,
-          ),
-          fillZoom,
-          { animate: false },
-        );
+        const [x, y] = world.openAt ?? [world.minX + width / 2, world.minY + height / 2];
+        map.setView(L.latLng(y, x), fillZoom, { animate: false });
       }
     });
   }, [map, world, initialViewRef]);
@@ -426,6 +424,7 @@ export function MapSetup({
         cxFrac,
         cyFrac,
         zoomOffset: map.getZoom() - fillZoom,
+        world: world.openAt?.join(),
       });
     };
     map.on("moveend", report);
@@ -646,7 +645,7 @@ export function FocusController({
  * geographic region. The CENTER world copy is used for each nation's
  * centroid: the left/right copies are shifted by ±world-width, which would
  * skew the longitude classification. The Middle East region only exists on
- * the modern-day maps.
+ * the modern-day maps. A custom map says each nation's region itself.
  */
 export function buildRosterNations(
   data: NationFeatureCollection,
@@ -704,6 +703,7 @@ export function buildRosterNations(
     }),
   );
   const regions = classifyRegions(entries, includeMiddleEast);
+  const ownRegions = data.features.some((feature) => feature.properties.region);
   return entries.map((entry) => {
     const candidate = candidates.get(entry.tag);
     return {
@@ -712,7 +712,7 @@ export function buildRosterNations(
         name: entry.name,
         slot_key: entry.slotKey,
       }),
-      region: regions.get(entry.tag) ?? "Other",
+      region: ownRegions ? (candidate?.props.region ?? "Other") : (regions.get(entry.tag) ?? "Other"),
     };
   });
 }

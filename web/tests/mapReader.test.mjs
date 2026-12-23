@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isGame, isMod, openPickedFile, readDropped, sortPickedFiles } from "../src/lib/mapReader/browserFolder.ts";
 import { buildCustomMap, openMapSource } from "../src/lib/mapReader/customMap.ts";
-import { GameFiles, isUsefulFile } from "../src/lib/mapReader/gameFiles.ts";
+import { GameFiles, isUsefulFile, readModInfo } from "../src/lib/mapReader/gameFiles.ts";
 import { readPicture } from "../src/lib/mapReader/pictures.ts";
 import { readSave, SaveFormatError } from "../src/lib/mapReader/saveData.ts";
 import { toSiteMap } from "../src/lib/mapReader/siteShape.ts";
@@ -117,6 +117,14 @@ test("mods stack like in the game", async () => {
   assert.equal(files.mods[0].workshopId, "123");
 });
 
+test("a mod that doesn't say its Workshop number has it from Steam's folder", async () => {
+  const numberOf = async (folder, descriptor) => (await readModInfo(memoryFolder(folder, { "descriptor.mod": descriptor }))).workshopId;
+  assert.equal(await numberOf("1826643372", 'name = "Equestria at War"'), "1826643372");
+  assert.equal(await numberOf("1826643372", 'name = "Copy" remote_file_id = "7777777"'), "7777777", "its own word goes first");
+  assert.equal(await numberOf("my mod", 'name = "Homemade"'), null);
+  assert.equal(await numberOf("1936", 'name = "Homemade"'), null, "a year is not a number of Steam's");
+});
+
 test("picking a folder of mods gives one entry per mod", () => {
   const file = (path) => ({ name: path.split("/").pop(), webkitRelativePath: path });
   const several = sortPickedFiles([
@@ -193,7 +201,7 @@ test("a save becomes a map: land, names, leaders, flags, numbers", async () => {
   assert.equal(CCC.portrait, null);
   assert.match(messages(map, "CCC").join(), /portrait is missing/);
   assert.equal(DDD.leaderName, "");
-  assert.match(messages(map, "DDD").join(), /no leader/);
+  assert.match(messages(map, "DDD").join(), /No leader is set/);
   assert.match(messages(map, "DDD").join(), /No flag/);
   assert.deepEqual(featureOf(map, "VOID").properties, { tag: "VOID", name: "Void", slot_key: null, color: "#4b5563" });
 });
@@ -341,6 +349,51 @@ test("the finished map fits the live site", async () => {
   assert.deepEqual(AAA.ideology.breakdown, { democratic: 40, fascism: 0, communism: 0, neutrality: 60 });
   assert.equal(DDD.flagUrl, "no-flag-DDD");
   assert.equal(DDD.leader.portraitUrl, "no-face-DDD");
+});
+
+test("a world of its own brings its regions, resources and size", async () => {
+  const source = await openStack([], {
+    "map/definition.csv": definitionCsv(WORLD, { a: 2, d: 2, c: 3, f: 1, e: 4 }),
+    "map/continent.txt": "continents = { europe west_coast empty unused }",
+    "common/resources/00_resources.txt": "resources = { water = { icon_frame = 1 } aluminium = { icon_frame = 2 } scrap_metal = { icon_frame = 3 } }",
+    "history/states/1-One.txt": `state = { id = 1 provinces = { ${provinceOf("a")} } resources = { water = 7 aluminium = 3 steel = 9 } history = { owner = AAA } }`,
+    "localisation/english/world_l_english.yml": 'l_english:\n europe:0 "Equus"\n empty:0 "None"\n PRODUCTION_MATERIALS_WATER:0 "£res Clean Water"\n country_resource_aluminium:0 "Mithril"\n',
+  });
+  const map = await buildCustomMap(source, null);
+  const regions = Object.fromEntries(map.map.features.map(({ properties }) => [properties.tag, properties.region]));
+  assert.deepEqual(regions, {
+    AAA: "West coast", // Where its capital is. The mod gives it no name.
+    BBB: "Equus",
+    CCC: "Equus", // Its capital is on the "None" continent.
+    DDD: "Unused",
+    VOID: undefined,
+  });
+  assert.deepEqual(map.resources, { water: "Clean Water", aluminum: "Mithril", scrap_metal: "Scrap metal" });
+  assert.deepEqual(map.nations.AAA.resources, { water: 7, aluminum: 3, scrap_metal: 0 });
+
+  const site = toSiteMap(map, (path) => path, { flag: () => "", portrait: () => "" });
+  assert.deepEqual(site.map.world_bounds, [0, 0, 1408, +((1408 * 7) / 9).toFixed(3)], "the sea around the land counts too");
+  const [x] = site.map.open_at;
+  assert.equal(Math.round(x), Math.round((1408 * 4) / 9), "it opens on the land people own, left of the middle");
+  const colors = Object.values(site.scenario.resources).map(({ color }) => color);
+  assert.equal(new Set(colors).size, colors.length, "every resource has its own color");
+
+  const usual = await buildCustomMap(await openStack(), null);
+  assert.deepEqual(Object.keys(usual.resources), ["oil", "aluminum", "rubber", "tungsten", "steel", "chromium", "coal"]);
+});
+
+test("of an animated picture only the first frame is kept", () => {
+  const strip = tga(6, 2, [0, 0, 255]);
+  // The first of three frames is red.
+  for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) strip.set([0, 0, 255, 255], 18 + (y * 6 + x) * 4);
+  const { pixels } = readPicture(strip, 3);
+  assert.deepEqual([pixels.width, pixels.height], [2, 2]);
+  assert.deepEqual([...pixels.data], [255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255]);
+  assert.equal(readPicture(strip).pixels.width, 6);
+  // 48 frames of 156 side by side, as Old World Blues has them.
+  const wide = new Uint8Array(18 + 7488 * 2 * 4);
+  wide.set([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7488 & 255, 7488 >> 8, 2, 0, 32, 8]);
+  assert.equal(readPicture(wide, 48).pixels.width, 156);
 });
 
 test("pictures: TGA and DDS in the kinds mods use", () => {

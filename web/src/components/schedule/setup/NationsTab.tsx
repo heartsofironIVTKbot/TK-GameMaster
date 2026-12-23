@@ -5,7 +5,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import {
   FACTION_CATEGORIES,
   FACTION_ORDER,
-  REGION_ORDER,
+  regionsOf,
   boardDisplayName,
   canonicalName,
   majorTagsFor,
@@ -123,7 +123,7 @@ export default function NationsTab({
         }
       }
     }
-    for (const region of REGION_ORDER) {
+    for (const region of regionsOf(unique)) {
       const slots = unique.filter((nation) => nation.region === region).map((nation) => nation.slot_key as string);
       if (slots.length > 0) sets.push({ key: `region-${region}`, label: region, slots });
     }

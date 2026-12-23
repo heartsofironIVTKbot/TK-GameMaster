@@ -67,7 +67,7 @@ function draw(map: CustomMap, nations: readonly SavedNation[]): Pick<MadeMap, "s
   // The names players will see: some get their tag added to stay apart.
   const names = new Map(nations.map(({ tag, name }) => [tag, name]));
   const collection = {
-    type: "FeatureCollection",
+    ...site.map,
     features: site.map.features.map((feature) => {
       const name = names.get(feature.properties.tag);
       return name === undefined ? feature : { ...feature, properties: { ...feature.properties, name, slot_key: name } };

@@ -64,6 +64,19 @@ test("a trimmed copy gives exactly the same map as the mod's folder", async () =
   assert.equal(DDD.flag, "gfx/flags/medium/ddd.tga", "a flag that only exists small is kept");
 });
 
+test("animated pictures are cut to one frame when a mod is added", async () => {
+  const seen = [];
+  const animated = mod({
+    "interface/animated.gfx": 'spriteTypes = { frameAnimatedSpriteType = { name = "GFX_portrait_moving" texturefile = "gfx//leaders//aaa//moving.tga" noOfFrames = 3 } }',
+    "gfx/leaders/AAA/moving.dds": tga(12, 4),
+  });
+  await pack(animated, async (bytes, frames) => {
+    seen.push([bytes.length, frames]);
+    return bytes;
+  });
+  assert.deepEqual(seen.filter(([, frames]) => frames !== 1), [[tga(12, 4).length, 3]]);
+});
+
 test("a copy leaves out what no map shows, but remembers which pictures exist", async () => {
   const { plan, open } = await pack(mod());
   const kept = [...plan.texts, ...plan.pictures].map((file) => file.path);

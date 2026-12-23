@@ -149,6 +149,8 @@ test("only sound maps are taken", () =>
     await refused("a co-op's name", (sent) => (sent.about.nations[0].name = "France_coop"), /GameMaster keeps/);
     await refused("a nation that isn't drawn", (sent) => sent.about.nations.push({ tag: "XYZ", name: "Nowhere", playable: true, major: false }), /damaged|drawn/);
     await refused("a drawing with holes in it", (sent) => (sent.map.features[0].geometry.coordinates = [[[["a", 1]]]]), /damaged/);
+    await refused("a world without a size", (sent) => (sent.map.world_bounds = [0, 0, 0, 512]), /damaged/);
+    await refused("a resource in a strange color", (sent) => (Object.values(sent.scenario.resources)[0].color = "red;"), /color/);
     await refused("too many nations", (sent) => (sent.about.nations = Array.from({ length: MAX_NATIONS + 1 }, (_, n) => ({ tag: `A${n}`, name: `N${n}`, playable: true }))), /damaged/);
     await assert.rejects(acceptMap(store, HOST, new Uint8Array([1, 2, 3])), { status: 400 });
     assert.deepEqual(await store.all(), []);

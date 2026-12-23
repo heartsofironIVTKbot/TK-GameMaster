@@ -153,8 +153,8 @@ async function handle(request: Exclude<WorkerRequest, { type: "file" }>): Promis
       if (!planned) throw new Error("There is no mod to add.");
       const { folder, plan } = planned;
       planned = null;
-      const convert = async (bytes: Uint8Array) => {
-        const picture = await convertPicture(bytes).catch(() => null);
+      const convert = async (bytes: Uint8Array, frames: number) => {
+        const picture = await convertPicture(bytes, { frames }).catch(() => null);
         return picture && new Uint8Array(await picture.arrayBuffer());
       };
       return reply({ id, type: "packed", parts: await makePack(folder, plan, convert, progress) });
@@ -163,7 +163,7 @@ async function handle(request: Exclude<WorkerRequest, { type: "file" }>): Promis
   if (!source) throw new Error("Pick the game and its mods first.");
   if (request.type === "build") return reply({ id, type: "built", map: await buildCustomMap(source, save, request.date) });
   const bytes = await source.files.read(request.path);
-  reply({ id, type: "picture", picture: bytes && (await convertPicture(bytes, request.width)) });
+  reply({ id, type: "picture", picture: bytes && (await convertPicture(bytes, { width: request.width })) });
 }
 
 self.addEventListener("message", ({ data }: MessageEvent<WorkerRequest>) => {

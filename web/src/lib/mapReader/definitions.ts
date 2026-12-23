@@ -1,8 +1,9 @@
 // Everything the mod files say about countries: spirits, traits, ideologies,
 // puppet types, landmarks, pictures and colors.
+import { USUAL_RESOURCES } from "../../data/resources.ts";
 import { asText, Block } from "./block.ts";
 import { loadColors, readColor, toHex, type CountryColors } from "./colors.ts";
-import { parseGameFile, type GameFiles } from "./gameFiles.ts";
+import { cleanPath, parseGameFile, type GameFiles } from "./gameFiles.ts";
 import { Localisation } from "./localisation.ts";
 import { loadRules, type GameRules } from "./rules.ts";
 
@@ -51,6 +52,8 @@ export interface Definitions {
   ideologies: Map<string, Ideology>;
   puppetTypes: Map<string, PuppetType>;
   landmarks: Map<string, Landmark>;
+  /** Resource → what players call it, in the game's order. */
+  resources: Map<string, string>;
   /** Sprite name → texture path. */
   sprites: Map<string, string>;
   scriptedText: Map<string, ScriptedText[]>;
@@ -96,8 +99,16 @@ function* topLevel(blocks: readonly Block[]): IterableIterator<[string, Block]> 
   }
 }
 
-export async function loadSprites(files: GameFiles): Promise<Map<string, string>> {
-  const sprites = new Map<string, string>();
+export interface Sprites {
+  /** Sprite name → texture path. */
+  textures: Map<string, string>;
+  /** Texture path → pictures side by side in it. Only animated ones. */
+  frames: Map<string, number>;
+}
+
+export async function loadSprites(files: GameFiles): Promise<Sprites> {
+  const textures = new Map<string, string>();
+  const frames = new Map<string, number>();
   const paths = files.inLoadOrder(files.list("interface", ".gfx", true));
   for (const bytes of await files.readAll(paths)) {
     for (const [key, group] of parseGameFile(bytes).entries()) {
@@ -106,16 +117,19 @@ export async function loadSprites(files: GameFiles): Promise<Map<string, string>
         if (!(sprite instanceof Block)) continue;
         let name: string | undefined;
         let texture: string | undefined;
+        let count = 1;
         for (const [field, value] of sprite.entries()) {
           const lower = field?.toLowerCase();
           if (lower === "name") name ??= asText(value);
           else if (lower === "texturefile") texture ??= asText(value);
+          else if (lower === "noofframes") count = Number(asText(value));
         }
-        if (name && texture) sprites.set(name, texture);
+        if (name && texture) textures.set(name, texture);
+        if (texture && Number.isInteger(count) && count > 1) frames.set(cleanPath(texture), count);
       }
     }
   }
-  return sprites;
+  return { textures, frames };
 }
 
 async function loadScriptedText(files: GameFiles): Promise<Map<string, ScriptedText[]>> {
@@ -136,10 +150,16 @@ async function loadScriptedText(files: GameFiles): Promise<Map<string, ScriptedT
   return texts;
 }
 
+/** For things a mod gives no name: west_coast → West coast. */
+export function plainName(key: string): string {
+  const words = key.replace(/[_\s]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export async function loadDefinitions(files: GameFiles): Promise<Definitions> {
   const [
-    loc, sprites, scriptedText, colors, rules, tagFiles, ideaFiles, dynamicFiles, traitFiles, ideologyFiles, puppetFiles,
-    buildingFiles, ruleFiles, triggerFiles,
+    loc, { textures: sprites }, scriptedText, colors, rules, tagFiles, ideaFiles, dynamicFiles, traitFiles, ideologyFiles, puppetFiles,
+    buildingFiles, ruleFiles, triggerFiles, resourceFiles,
   ] = await Promise.all([
     Localisation.load(files),
     loadSprites(files),
@@ -155,6 +175,7 @@ export async function loadDefinitions(files: GameFiles): Promise<Definitions> {
     files.parseFolder("common/buildings", { buildings: { "*": { country_modifiers: true } } }),
     files.parseFolder("common/game_rules", { "*": { default: { name: true } } }),
     files.parseFolder("common/scripted_triggers"),
+    files.parseFolder("common/resources"),
   ]);
 
   const spiritCategories = new Set<string>();
@@ -204,6 +225,14 @@ export async function loadDefinitions(files: GameFiles): Promise<Definitions> {
     landmarks.set(key, { countries: new Set(countries.filter(Boolean)), modifiers });
   }
 
+  const resources = new Map<string, string>();
+  for (const [key] of children(resourceFiles, "resources")) {
+    // The game writes it aluminium, the site aluminum.
+    const known = key === "aluminium" ? "aluminum" : key;
+    resources.set(known, loc.get(`PRODUCTION_MATERIALS_${key.toUpperCase()}`) || loc.get(`country_resource_${key}`) || plainName(key));
+  }
+  if (resources.size === 0) for (const [key, { name }] of Object.entries(USUAL_RESOURCES)) resources.set(key, name);
+
   const defaultRules = new Map<string, string>();
   for (const [rule, block] of topLevel(ruleFiles)) {
     const option = block.block("default")?.text("name");
@@ -221,6 +250,7 @@ export async function loadDefinitions(files: GameFiles): Promise<Definitions> {
     ideologies,
     puppetTypes,
     landmarks,
+    resources,
     sprites,
     scriptedText,
     scriptedTriggers: new Map(topLevel(triggerFiles)),

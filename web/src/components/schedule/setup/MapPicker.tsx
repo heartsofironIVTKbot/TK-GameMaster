@@ -3,6 +3,7 @@
 import { Map as MapIcon, Plus } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { gameDay } from "@/components/customMaps/words";
 import { pickedMap, type PickedMap } from "@/lib/customMaps/gameMap";
 import { forGame, type ListedMap } from "@/lib/customMaps/savedMap";
 import { fetchSavedMaps } from "@/lib/customMaps/savedMapClient";
@@ -32,7 +33,7 @@ export default function MapPicker({ value, onChange }: { value: PickedMap | null
   const options = value && !listed.some((map) => map.id === value.id) ? [{ id: value.id, name: value.name, facts: "This game's map" }] : [];
   const rows = [
     ...options,
-    ...listed.map((map) => ({ id: map.id, name: map.name, facts: [`${map.nations.filter((nation) => nation.playable).length} nations`, map.date, `by ${map.addedBy}`].filter(Boolean).join(", ") })),
+    ...listed.map((map) => ({ id: map.id, name: map.name, facts: [`${map.nations.filter((nation) => nation.playable).length} nations`, gameDay(map.date), `by ${map.addedBy}`].filter(Boolean).join(", ") })),
   ];
   const pick = (id: string | null) => {
     if (id === (value?.id ?? null)) return;

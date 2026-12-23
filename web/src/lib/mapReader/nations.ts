@@ -33,7 +33,8 @@ export interface Nation {
   warSupport: number;
   spirits: NationSpirit[];
   industry: { civilianFactories: number; militaryFactories: number; navalDockyards: number };
-  resources: Record<(typeof RESOURCES)[number], number>;
+  /** Resource → how much; every resource of the map is listed. */
+  resources: Record<string, number>;
   armedForces: { divisions: number; fieldManpower: number; totalWarships: number; totalAircraft: number };
   capital: number | null;
   overlord: string | null;
@@ -46,8 +47,6 @@ export interface Doubt {
   field: "name" | "leader" | "portrait" | "flag" | "color" | "ideology" | "stability" | "spirits" | "resources" | "states" | "mods";
   message: string;
 }
-
-export const RESOURCES = ["oil", "aluminum", "rubber", "tungsten", "steel", "chromium", "coal"] as const;
 
 const PLACEHOLDER = /placeholder/i;
 
@@ -98,8 +97,8 @@ export class NationBuilder {
       industry.navalDockyards += state.buildings.dockyard ?? 0;
     }
     const resources = Object.fromEntries(
-      RESOURCES.map((key) => [key, Math.round(country.resources[key] ?? country.resources[key === "aluminum" ? "aluminium" : key] ?? 0)]),
-    ) as Nation["resources"];
+      [...this.defs.resources.keys()].map((key) => [key, Math.round(country.resources[key] ?? country.resources[key === "aluminum" ? "aluminium" : key] ?? 0)]),
+    );
     return {
       tag,
       name: this.name(country),
@@ -199,7 +198,7 @@ export class NationBuilder {
   private leader(country: SaveCountry, ruling: SaveParty | undefined): { leaderName: string; portrait: string | null } {
     const leader = ruling?.leader;
     if (!leader) {
-      this.doubt(country.tag, "leader", "The save has no leader for the ruling party.");
+      this.doubt(country.tag, "leader", "No leader is set for the ruling party, so the game picks one at random.");
       return { leaderName: "", portrait: null };
     }
     const { text, sure } = this.finish(this.defs.loc.get(leader.name) ?? leader.name, country);

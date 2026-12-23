@@ -33,10 +33,11 @@ const letters = (rows) => [...new Set(rows.join(""))].sort((a, b) => (a === "~" 
 export const provinceOf = (letter, rows = WORLD) => letters(rows).indexOf(letter) + 1;
 const colorOf = (id) => [id * 20, 255 - id * 9, id * 7];
 
-export function definitionCsv(rows = WORLD) {
+/** `continents`: letter → its number, when it isn't the first. */
+export function definitionCsv(rows = WORLD, continents = {}) {
   const lines = letters(rows).map((letter, index) => {
     const id = index + 1;
-    return [id, ...colorOf(id), letter === "~" ? "sea" : "land", "false", "plains", letter === "~" ? 0 : 1].join(";");
+    return [id, ...colorOf(id), letter === "~" ? "sea" : "land", "false", "plains", letter === "~" ? 0 : (continents[letter] ?? 1)].join(";");
   });
   return ["0;0;0;0;land;false;unknown;0", ...lines].join("\r\n");
 }

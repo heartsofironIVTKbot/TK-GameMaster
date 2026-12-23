@@ -11,6 +11,8 @@ export interface Pixels {
 export type Picture = { kind: "pixels"; pixels: Pixels } | { kind: "ready"; type: string };
 
 const MAX_SIDE = 4096;
+/** Animated pictures have all their frames side by side. */
+const MAX_STRIP = 32768;
 
 /** What a browser can already show, judged by content: mods often rename a
  * PNG to .dds and the game does not mind. */
@@ -23,14 +25,16 @@ function readyType(bytes: Uint8Array): string | null {
   return null;
 }
 
-/** Null when the file is damaged or in a format no mod was seen using. */
-export function readPicture(bytes: Uint8Array): Picture | null {
+/** Null when the file is damaged or in a format no mod was seen using. An
+ * animated picture is a film strip of `frames`: only the first one is kept,
+ * except of a ready picture, which is left as it is. */
+export function readPicture(bytes: Uint8Array, frames = 1): Picture | null {
   const type = readyType(bytes);
   if (type) return { kind: "ready", type };
   try {
     const isDds = bytes[0] === 0x44 && bytes[1] === 0x44 && bytes[2] === 0x53 && bytes[3] === 0x20;
     const pixels = isDds ? readDds(bytes) : readTga(bytes);
-    return pixels && { kind: "pixels", pixels };
+    return pixels && { kind: "pixels", pixels: firstFrame(pixels, frames) };
   } catch (error) {
     // Reading past the end of a cut-off file.
     if (error instanceof RangeError) return null;
@@ -38,8 +42,17 @@ export function readPicture(bytes: Uint8Array): Picture | null {
   }
 }
 
+function firstFrame(pixels: Pixels, frames: number): Pixels {
+  const width = Math.floor(pixels.width / frames);
+  if (frames <= 1 || width < 1) return pixels;
+  const { height } = pixels;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) data.set(pixels.data.subarray(y * pixels.width * 4, (y * pixels.width + width) * 4), y * width * 4);
+  return { width, height, data };
+}
+
 function blank(width: number, height: number): Pixels | null {
-  if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE) return null;
+  if (width <= 0 || height <= 0 || width > MAX_STRIP || height > MAX_SIDE || width * height > MAX_SIDE ** 2) return null;
   return { width, height, data: new Uint8ClampedArray(width * height * 4) };
 }
 

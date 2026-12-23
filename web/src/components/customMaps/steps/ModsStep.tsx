@@ -10,11 +10,14 @@ import { count, day, megabytes } from "../words";
 const STEAM = "C:\\Program Files (x86)\\Steam\\steamapps";
 const GAME_PATH = `${STEAM}\\common\\Hearts of Iron IV`;
 const WORKSHOP = `${STEAM}\\workshop\\content\\394360`;
-/** The mods most of our games are played with. */
+/** Where to find them, until they are in the library. */
 const USUAL_MODS = [
   { name: "Road to 56", id: "820260968" },
   { name: "Road to 56 RP", id: "2790635823" },
   { name: "TommyKay sub-mod", id: "3342783457" },
+  { name: "Old World Blues", id: "2265420196" },
+  { name: "Equestria at War", id: "1826643372" },
+  { name: "Lord of the Rings", id: "1314446921" },
 ];
 
 function facts(mod: LibraryMod): string {

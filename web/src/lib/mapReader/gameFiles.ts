@@ -85,13 +85,17 @@ export function cleanPath(path: string): string {
   return path.replace(/\\/g, "/").replace(/\/{2,}/g, "/").replace(/^\/|\/$/g, "").toLowerCase();
 }
 
+/** Steam keeps each mod in a folder named after its Workshop number. */
+const STEAM_FOLDER = /^\d{8,12}$/;
+
 export async function readModInfo(folder: SourceFolder): Promise<ModInfo> {
   const file = folder.files.find((path) => path.toLowerCase() === "descriptor.mod");
   const info: ModInfo = { name: folder.name, workshopId: null, replacePaths: [], dependencies: [] };
   if (!file) return info;
   const descriptor = parseText(await folder.read(file));
   info.name = descriptor.text("name")?.trim() || folder.name;
-  info.workshopId = descriptor.text("remote_file_id") || null;
+  // Some mods (Equestria at War) don't say their own number.
+  info.workshopId = descriptor.text("remote_file_id") || (STEAM_FOLDER.test(folder.name) ? folder.name : null);
   info.replacePaths = descriptor.all("replace_path").map((path) => cleanPath(asText(path) ?? "")).filter(Boolean);
   info.dependencies = (descriptor.block("dependencies")?.items() ?? []).map((name) => (asText(name) ?? "").trim());
   return info;

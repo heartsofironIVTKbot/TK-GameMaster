@@ -20,9 +20,11 @@ export interface ProvincePicture {
 export interface ProvinceDefinition {
   id: number;
   land: boolean;
+  /** Its place in map/continent.txt, from 1. 0 is none. */
+  continent: number;
 }
 
-/** map/definition.csv: `id;red;green;blue;type;…` */
+/** map/definition.csv: `id;red;green;blue;type;coastal;terrain;continent` */
 export function readProvinceDefinitions(csv: string): Map<number, ProvinceDefinition> {
   const byColor = new Map<number, ProvinceDefinition>();
   for (const line of csv.split("\n")) {
@@ -31,7 +33,7 @@ export function readProvinceDefinitions(csv: string): Map<number, ProvinceDefini
     const [id, red, green, blue] = parts.slice(0, 4).map(Number);
     if (![id, red, green, blue].every(Number.isInteger) || id <= 0) continue;
     const type = parts[4].trim().toLowerCase();
-    byColor.set((red << 16) | (green << 8) | blue, { id, land: type !== "sea" && type !== "lake" });
+    byColor.set((red << 16) | (green << 8) | blue, { id, land: type !== "sea" && type !== "lake", continent: Number(parts[7]) || 0 });
   }
   return byColor;
 }

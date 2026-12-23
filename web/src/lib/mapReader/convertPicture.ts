@@ -28,16 +28,18 @@ function takeEasel(width: number, height: number): Easel | null {
   return context && { canvas, context };
 }
 
-/** Null when the picture is damaged. `width` enlarges small flags smoothly. */
-export async function convertPicture(bytes: Uint8Array, width?: number): Promise<Blob | null> {
-  const picture = readPicture(bytes);
+/** Null when the picture is damaged. `width` enlarges small flags smoothly.
+ * Of an animated picture only the first of its `frames` is kept. */
+export async function convertPicture(bytes: Uint8Array, { width, frames = 1 }: { width?: number; frames?: number } = {}): Promise<Blob | null> {
+  const picture = readPicture(bytes, frames);
   if (!picture) return null;
   let image: ImageData | ImageBitmap;
   if (picture.kind === "ready") {
     const file = new Blob([new Uint8Array(bytes)], { type: picture.type });
     // Library pictures were converted when the mod was added.
-    if (picture.type === "image/webp" && !width) return file;
+    if (picture.type === "image/webp" && !width && frames === 1) return file;
     image = await createImageBitmap(file);
+    if (frames > 1) image = await createImageBitmap(image, 0, 0, Math.max(1, Math.floor(image.width / frames)), image.height);
   } else {
     image = new ImageData(picture.pixels.data, picture.pixels.width, picture.pixels.height);
   }

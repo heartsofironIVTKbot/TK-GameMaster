@@ -440,7 +440,8 @@ class Opening {
       const allowed = version === character ? undefined : version.block("allowed");
       if (allowed && holds(allowed, country, this.world) === false) continue;
       const portraits = version.block("portraits");
-      const portrait = ["civilian", "army", "navy"].map((kind) => portraits?.block(kind)?.text("large")).find(Boolean) ?? null;
+      const pictures = ["large", "small"].flatMap((size) => ["civilian", "army", "navy"].map((kind) => portraits?.block(kind)?.text(size)));
+      const portrait = pictures.find(Boolean) ?? null;
       for (const role of version.blocks("country_leader")) {
         const ideology = role.text("ideology");
         const party = ideology && this.partyOf.get(ideology);

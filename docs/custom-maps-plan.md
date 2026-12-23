@@ -144,6 +144,36 @@ calendar's "Game controls" button opened the wrong game.
 that reaches nothing else. The five mods above are in it, every file compared
 after sending.
 
+### Mods with a world of their own (23 Dec 2026)
+
+Old World Blues, Equestria at War and Lord of the Rings were tested from their
+real folders, start to finish: added to the library, map made and saved, game
+set up on it, live map opened.
+
+| Mod | Nations | Its own regions | Its own resources | Size in the library |
+| --- | --- | --- | --- | --- |
+| Old World Blues | 221 | West Coast, Midwest, Land of Titans… | Water, Energy, Scrap Metal… | 50 MB |
+| Equestria at War | 156 | Equus, Griffonia, Zebrica | The usual seven and Crystals | 88 MB |
+| Lord of the Rings | 36 | Gondor, Rohan, Eriador… | Food, Mithril, Leather… | 21 MB |
+
+What the reader does for them, and for every other mod:
+
+- **The map's size** comes from the mod. A saved map carries it, so the live map
+  repeats at the world's real edge, and opens on the owned land when that is
+  off to one side.
+- **Regions** are the mod's continents, by each nation's capital. On a custom
+  map the reservation list splits the minors by them. A lock on "Minors" still
+  works on the whole group.
+- **Resources** are the mod's, with its own names.
+- **Animated portraits** are long film strips. The first picture is kept when a
+  mod is added, so a mod added before this change has to be added again.
+- A nation without a leader says "Picked at random by the game". That is what
+  the game does (two in Equestria at War).
+
+Maps saved before this keep working: they fall back to the usual world, regions
+and resources. The numbers can only be checked against the game with a day-one
+save, and there is none for these three yet.
+
 ## The mod library
 
 GameMaster keeps a trimmed copy of every mod it knows. For each one it stores:

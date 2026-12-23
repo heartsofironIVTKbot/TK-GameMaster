@@ -1,6 +1,7 @@
 // A finished map as it is stored: what hosts pick from, and the checks on
 // everything a browser sends. Players' browsers draw these, so each field is
 // rebuilt here and nothing unknown is passed on.
+import type { ResourceInfo } from "../../data/resources.ts";
 import type { CountryScenarioData, IdeologyInfo, NationalSpirit, NationalSpiritEffect, NationalSpiritTrait } from "../../data/scenarioData.ts";
 import type { MapCollection, MapFeature } from "../mapReader/customMap.ts";
 import type { LibraryPerson } from "../modLibrary/libraryTypes.ts";
@@ -35,6 +36,8 @@ export type ListedMap = Pick<SavedMap, "id" | "name" | "date" | "mods" | "nation
 export interface SavedScenario {
   nations: Record<string, CountryScenarioData>;
   ideologies: Record<string, IdeologyInfo>;
+  /** Older maps have none: they show the game's own seven. */
+  resources?: Record<string, ResourceInfo>;
   /** Where each capital is: the players' pictures sit there. */
   capitals: Record<string, [number, number]>;
 }
@@ -143,7 +146,7 @@ function readSpirit(value: unknown, saved: SavedMap): NationalSpirit {
 }
 
 function readScenario(value: unknown, saved: SavedMap): SavedScenario {
-  const { nations, ideologies, capitals } = record(value);
+  const { nations, ideologies, resources: kinds, capitals } = record(value);
   const places = record(capitals);
   const known = record(nations);
   return {
@@ -160,10 +163,7 @@ function readScenario(value: unknown, saved: SavedMap): SavedScenario {
           industry: {
             civilianFactories: number(industry.civilianFactories), militaryFactories: number(industry.militaryFactories), navalDockyards: number(industry.navalDockyards),
           },
-          resources: {
-            oil: number(resources.oil), aluminum: number(resources.aluminum), rubber: number(resources.rubber), tungsten: number(resources.tungsten),
-            steel: number(resources.steel), chromium: number(resources.chromium), coal: number(resources.coal),
-          },
+          resources: numbers(resources, 40),
           armedForces: {
             divisions: number(forces.divisions), fieldManpower: number(forces.fieldManpower),
             totalWarships: number(forces.totalWarships), totalAircraft: number(forces.totalAircraft),
@@ -180,6 +180,14 @@ function readScenario(value: unknown, saved: SavedMap): SavedScenario {
         }];
       }),
     ),
+    ...(kinds !== undefined && {
+      resources: Object.fromEntries(
+        Object.entries(record(kinds)).slice(0, 40).map(([key, entry]): [string, ResourceInfo] => {
+          const { name, color } = record(entry);
+          return [key.slice(0, 80), { name: text(name, 60), color: readColor(color) }];
+        }),
+      ),
+    }),
     capitals: Object.fromEntries(saved.nations.filter(({ tag }) => places[tag]).map(({ tag }) => [tag, readPoint(places[tag])])),
   };
 }
@@ -191,17 +199,27 @@ function readPoint(value: unknown): [number, number] {
   return typeof x === "number" && typeof y === "number" && Math.abs(x) < 1e5 && Math.abs(y) < 1e5 ? [x, y] : refuse("This map's drawing is damaged.");
 }
 
+function readWorld(value: unknown): [number, number, number, number] {
+  const corners = list(value, 4);
+  const [left, bottom, right, top] = [...readPoint(corners.slice(0, 2)), ...readPoint(corners.slice(2))];
+  return left < right && bottom < top ? [left, bottom, right, top] : refuse("This map's drawing is damaged.");
+}
+
 function readMap(value: unknown, saved: SavedMap): MapCollection {
   const names = new Map(saved.nations.map(({ tag, name }) => [tag, name]));
-  const features = list(record(value).features, MAX_NATIONS + 1).map((entry): MapFeature => {
+  const { features: shapes, world_bounds: world, open_at: middle } = record(value);
+  const features = list(shapes, MAX_NATIONS + 1).map((entry): MapFeature => {
     const { properties, geometry } = record(entry);
-    const { tag, slot_key: slot, color } = record(properties);
+    const { tag, slot_key: slot, color, region } = record(properties);
     if (typeof tag !== "string") return refuse("This map's drawing is damaged.");
     // Empty land has no reservation. Everything else is one of the nations.
     const name = slot === null ? "Void" : (names.get(tag) ?? refuse(`${tag} is drawn, but it isn't on the list.`));
     return {
       type: "Feature",
-      properties: { tag: tag.slice(0, 8), name, slot_key: slot === null ? null : name, color: readColor(color) },
+      properties: {
+        tag: tag.slice(0, 8), name, slot_key: slot === null ? null : name, color: readColor(color),
+        ...(typeof region === "string" && region.trim() && { region: region.trim().slice(0, 40) }),
+      },
       geometry: {
         type: "MultiPolygon",
         coordinates: list(record(geometry).coordinates, 20_000).map((polygon) => list(polygon, 5_000).map((ring) => list(ring, 200_000).map(readPoint))),
@@ -211,7 +229,12 @@ function readMap(value: unknown, saved: SavedMap): MapCollection {
   const drawn = new Set(features.map((feature) => feature.properties.tag));
   const missing = saved.nations.find((nation) => !drawn.has(nation.tag));
   if (missing) refuse(`${missing.name} isn't drawn on this map.`);
-  return { type: "FeatureCollection", features };
+  return {
+    type: "FeatureCollection",
+    ...(world !== undefined && { world_bounds: readWorld(world) }),
+    ...(middle !== undefined && { open_at: readPoint(middle) }),
+    features,
+  };
 }
 
 export function readContents(value: unknown, saved: SavedMap): MapContents {

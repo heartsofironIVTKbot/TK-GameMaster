@@ -20,6 +20,10 @@ const STACKS = {
   "the base game": { ids: [], nations: 90 },
   "Road to 56 with both sub-mods": { ids: ["820260968", "2790635823", "3342783457"], nations: 95 },
   "Kaiserreich": { ids: ["1521695605"], nations: 100 },
+  // Worlds of their own.
+  "Old World Blues": { ids: ["2265420196"], nations: 200 },
+  "Equestria at War": { ids: ["1826643372"], nations: 150 },
+  "Lord of the Rings": { ids: ["1314446921"], nations: 30 },
 };
 
 const missing = (ids) => [GAME, ...ids.map((id) => path.join(MODS, id))].some((folder) => !fs.existsSync(folder));

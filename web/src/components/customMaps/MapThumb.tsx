@@ -9,7 +9,8 @@ const NOT_PLAYABLE = "#39443d";
 
 function paint(canvas: HTMLCanvasElement, { features }: MapCollection, off: ReadonlySet<string>) {
   let [left, right, bottom, top] = [Infinity, -Infinity, Infinity, -Infinity];
-  for (const { geometry } of features) {
+  for (const { properties, geometry } of features) {
+    if (properties.slot_key === null) continue; // Some worlds are mostly empty land.
     for (const [ring] of geometry.coordinates) {
       for (const [x, y] of ring) {
         left = Math.min(left, x);
@@ -21,8 +22,10 @@ function paint(canvas: HTMLCanvasElement, { features }: MapCollection, off: Read
   }
   const context = canvas.getContext("2d");
   if (!context || right <= left) return;
-  // Fill the card: the poles or the far ends of the oceans may fall off.
-  const scale = Math.max(canvas.width / (right - left), canvas.height / (top - bottom));
+  // Fill the card: the poles or the far ends of the oceans may fall off, but
+  // never more than a quarter. A tall world gets sea at its sides instead.
+  const [across, down] = [canvas.width / (right - left), canvas.height / (top - bottom)];
+  const scale = Math.min(Math.max(across, down), Math.min(across, down) / 0.75);
   const [shiftX, shiftY] = [(canvas.width - (right - left) * scale) / 2, (canvas.height - (top - bottom) * scale) / 2];
   context.lineWidth = 0.5;
   context.strokeStyle = "#101827";

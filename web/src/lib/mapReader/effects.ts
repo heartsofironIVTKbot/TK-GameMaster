@@ -72,7 +72,8 @@ const TOOLTIP = /^\s*\$([A-Za-z0-9_]+)\$:?\s*\$RIGHT\|(.)=([^$]*)\$/;
 const isWorse = (key: string) => WORSE_WHEN_HIGHER.has(key) || WORSE_ENDINGS.test(key) || WORSE_STARTS.test(key);
 
 function describe(key: string, loc: Localisation): Omit<Effect, "value"> | null {
-  const named = loc.get(`MODIFIER_${key.toUpperCase()}`);
+  // A few labels have a place for the number, which we write ourselves.
+  const named = loc.get(`MODIFIER_${key.toUpperCase()}`)?.replace(/:?\s*\$[A-Z]+(?:\|[^$]*)?\$%*$/, "");
   const tooltip = TOOLTIP.exec(loc.raw(`${key}_tt`) ?? "");
   if (tooltip) {
     const [, labelKey, flag, format] = tooltip;

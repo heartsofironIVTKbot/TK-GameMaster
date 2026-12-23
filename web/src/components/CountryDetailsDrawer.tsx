@@ -167,7 +167,7 @@ export default function CountryDetailsDrawer({
         {loading ? (
           <p className="text-xs text-ink-500">Loading nation details…</p>
         ) : (
-          <NationFacts scenario={scenario} ideologies={nations?.ideologies} />
+          <NationFacts scenario={scenario} ideologies={nations?.ideologies} resources={nations?.resources} />
         )}
 
         {/* Locked / Co-Op notices */}

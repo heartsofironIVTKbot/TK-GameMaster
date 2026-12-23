@@ -4,6 +4,7 @@ import { ArrowLeft, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 import NationFacts from "@/components/NationFacts";
 import { Toggle } from "@/components/schedule/ui";
+import type { ResourceInfo } from "@/data/resources";
 import { placeholderFlag, placeholderPortrait, type CountryScenarioData, type IdeologyInfo } from "@/data/scenarioData";
 import { Note } from "./parts";
 import { usePictures } from "./pictures";
@@ -18,6 +19,7 @@ export function NationSheet({
   flagUrl,
   scenario,
   ideologies,
+  resources,
   onBack,
   children,
 }: {
@@ -26,6 +28,7 @@ export function NationSheet({
   /** Null while it loads. */
   scenario: CountryScenarioData | null;
   ideologies?: Record<string, IdeologyInfo>;
+  resources?: Record<string, ResourceInfo>;
   onBack: () => void;
   children?: ReactNode;
 }) {
@@ -51,7 +54,7 @@ export function NationSheet({
       {children}
       <div className="space-y-[18px]">
         <h3 className="border-t border-ink-800 pt-4 text-sm font-semibold text-ink-100">What players see</h3>
-        {scenario ? <NationFacts scenario={scenario} ideologies={ideologies} /> : <p className="text-xs text-ink-500">Loading nation details…</p>}
+        {scenario ? <NationFacts scenario={scenario} ideologies={ideologies} resources={resources} /> : <p className="text-xs text-ink-500">Loading nation details…</p>}
       </div>
     </section>
   );
@@ -78,7 +81,7 @@ export default function NationPanel({ maker, made, tag, onBack }: { maker: MapMa
   const doubts = made.map.doubts.filter((doubt) => doubt.tag === tag);
   const set = (patch: { playable?: boolean; major?: boolean }) => maker.choose(new Set([tag]), patch);
   return (
-    <NationSheet name={choice?.name ?? nation.name} flagUrl={scenario.flagUrl} scenario={scenario} ideologies={made.scenario.ideologies} onBack={onBack}>
+    <NationSheet name={choice?.name ?? nation.name} flagUrl={scenario.flagUrl} scenario={scenario} ideologies={made.scenario.ideologies} resources={made.scenario.resources} onBack={onBack}>
       {choice && (
         <div className="gm-cut space-y-3 bg-ink-900 p-3.5 [--cut:10px]">
           <Toggle checked={choice.playable} onChange={(playable) => set({ playable })} label="Playable" description={choice.playable ? "Players can reserve it." : "On the map, but greyed out."} />

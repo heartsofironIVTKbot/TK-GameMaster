@@ -86,7 +86,7 @@ export function finishMap(map: CustomMap, about: AboutMap, places: ReadonlyMap<s
   const names = new Map(about.nations.map(({ tag, name }) => [tag, name]));
   return {
     map: {
-      type: "FeatureCollection",
+      ...site.map,
       features: site.map.features.map((feature) => {
         const name = names.get(feature.properties.tag);
         return name === undefined ? feature : { ...feature, properties: { ...feature.properties, name, slot_key: name } };

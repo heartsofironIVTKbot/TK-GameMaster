@@ -89,16 +89,6 @@ export interface IndustrialCapacity {
   navalDockyards: number;
 }
 
-export interface Resources {
-  oil: number;
-  aluminum: number;
-  rubber: number;
-  tungsten: number;
-  steel: number;
-  chromium: number;
-  coal: number;
-}
-
 export interface ArmedForces {
   /** Fielded divisions. */
   divisions: number;
@@ -129,7 +119,8 @@ export interface CountryScenarioData {
   warSupport: number;
   nationalSpirits: NationalSpirit[];
   industry: IndustrialCapacity;
-  resources: Resources;
+  /** Resource → how much; names and colors are in resources.ts or the map. */
+  resources: Record<string, number>;
   armedForces: ArmedForces;
 }
 

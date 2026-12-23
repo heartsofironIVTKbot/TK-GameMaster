@@ -207,6 +207,20 @@ export const REGION_ORDER: RegionId[] = [
   "Other",
 ];
 
+/** The regions these nations are in, in the order to list them. A custom map's
+ * mod may have its own: they come after ours, by name. */
+export function regionsOf(nations: readonly { region: string }[]): string[] {
+  const place = (region: string) => {
+    if (region === "Other") return Infinity;
+    const index = REGION_ORDER.indexOf(region as RegionId);
+    return index < 0 ? REGION_ORDER.length : index;
+  };
+  return [...new Set(nations.map((nation) => nation.region))].sort((a, b) => {
+    const [first, second] = [place(a), place(b)];
+    return first === second ? a.localeCompare(b) : first - second;
+  });
+}
+
 /**
  * Explicit tag -> region tables.
  *
