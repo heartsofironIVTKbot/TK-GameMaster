@@ -20,7 +20,6 @@ import { attachSmoothWheelZoom } from "./smoothWheelZoom";
 import { attachSmoothKeyboardPan } from "./smoothKeyboardPan";
 import {
   DRAW_PADDING,
-  MAJOR_TAGS,
   NationHighlightController,
   type HighlightState,
   type HoverTarget,
@@ -38,7 +37,7 @@ import {
   type HostPlayer,
 } from "./live/hostTypes";
 import mapCapitalsData from "@/data/mapCapitals.json";
-import { boardDisplayName, canonicalName, classifyRegions, nationMatchKeys } from "@/data/nationCategories";
+import { boardDisplayName, canonicalName, classifyRegions, majorTagsFor, nationMatchKeys } from "@/data/nationCategories";
 import { reservationLookup } from "@/lib/reservationMatch";
 import { versionedMapUrl } from "@/lib/mapVersion";
 import { useLiveLobby, useShareSelection } from "./live/useLiveLobby";
@@ -1350,8 +1349,8 @@ export default function MapViewer({
       return "self";
     }
     // Majors stay open to Co-Op; minors are simply taken.
-    return MAJOR_TAGS.has(selected.tag) ? "coop" : "locked";
-  }, [selected, selectedReservation, authUser]);
+    return majorTagsFor(scenarioId).has(selected.tag) ? "coop" : "locked";
+  }, [selected, selectedReservation, authUser, scenarioId]);
 
   const ownerLabel = selectedReservation
     ? (selectedReservation.username?.trim() ||
@@ -1360,7 +1359,7 @@ export default function MapViewer({
 
   // Co-op requests (lib/coopRequests.ts): ask to co-op a major someone holds,
   // or answer the requests for your own major. Polled only while it matters.
-  const viewerHoldsMajor = selfTags.some((tag) => MAJOR_TAGS.has(tag));
+  const viewerHoldsMajor = selfTags.some((tag) => majorTagsFor(scenarioId).has(tag));
   const [coopNotice, setCoopNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const coop = useCoopRequests(selectedThread || null, {
     loggedIn: Boolean(authUser),

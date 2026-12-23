@@ -124,9 +124,12 @@ calendar's "Game controls" button opened the wrong game.
 
 **Still to do in stage 2**
 
-1. Start a game on a custom map with someone in voice: its voice channels,
-   Gamer Pass and attendance. Starting clears the last 100 messages of the
-   server's game-info channel.
+1. Start a game on a custom map once more, with someone in voice: Yes in the
+   DM, Gamer Pass, attendance. The first start (23 Dec) made the right voice
+   channel under the map's own majors, the voice check saw the player, and
+   cancelling removed exactly that game's channels and pass. The Yes button
+   failed: DM buttons looked for the game on the home server (fixed, with a
+   test in `dm_buttons.py`; needs a bot restart).
 2. Save a map from a real save on the live site (tested on Niko's PC only).
 3. After that, Niko decides when TommyKay's server gets it: both `OPEN_ON`
    (`gameMap.ts`) and `CUSTOM_MAPS_GUILD_ID` (bot).

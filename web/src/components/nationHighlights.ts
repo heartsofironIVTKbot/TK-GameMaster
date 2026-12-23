@@ -52,17 +52,6 @@ export type HighlightKind =
   | "others"
   | "pending";
 
-/** The seven major powers: a reserved one opens the Co-Op flow when clicked. */
-export const MAJOR_TAGS: ReadonlySet<string> = new Set([
-  "GER",
-  "SOV",
-  "USA",
-  "ENG",
-  "FRA",
-  "ITA",
-  "JAP",
-]);
-
 /** The base polygon (one world copy) currently under the cursor. */
 export interface HoverTarget {
   tag: string;

@@ -7,6 +7,7 @@
 
 import { ChevronDown, PanelRightClose, PanelRightOpen, X } from "lucide-react";
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { majorTagsFor } from "@/data/nationCategories";
 import {
   DEFAULT_SCENARIO,
   placeholderFlag,
@@ -70,9 +71,6 @@ function NumberBox({ value, label, note, tone }: { value: number; label: string;
     </div>
   );
 }
-
-/** The seven HOI4 major powers: USA, UK, SOV, FRA, GER, ITA, JAP. */
-const MAJOR_TAGS = new Set(["USA", "ENG", "SOV", "FRA", "GER", "ITA", "JAP"]);
 
 const IDEOLOGY_META = [
   { key: "democratic", label: "Democratic", color: "#3b82f6" },
@@ -396,7 +394,7 @@ export default function CountryDetailsDrawer({
   // Phones: which nation's full details are open ("More about").
   const [expandedFor, setExpandedFor] = useState<string | null>(null);
 
-  const isMajor = MAJOR_TAGS.has(scenario.tag);
+  const isMajor = majorTagsFor(scenarioId).has(scenario.tag);
 
   // Ideology wheel: total-conversion scenarios (Kaiserreich) ship a registry
   // of their own parties with names + colours; legacy datasets fall back to

@@ -27106,12 +27106,41 @@ async def check_scheduled_announcements():
     await _run_for_active_guilds(_check_scheduled_announcements_for_guild, "check_scheduled_announcements")
 
 
+# How often a scheduled announcement is tried (once a minute) before the host is told.
+ANNOUNCE_MAX_TRIES = 5
+_announce_tries: dict[str, int] = {}
+
+
+async def _set_slots_announced(slot_ids: set, announced: bool) -> list:
+    """Mark these schedule slots of the current server (not) announced, on the
+    current list: a game scheduled a moment ago stays. Returns the changed slots."""
+    async with _schedule_slot_write_lock:
+        schedule_data = await read_json(SCHEDULE_FILE)
+        changed = [
+            slot for slot in schedule_data
+            if str(slot.get("slot_id") or "") in slot_ids and bool(slot.get("announced")) != announced
+        ]
+        for slot in changed:
+            slot["announced"] = announced
+        if changed:
+            try:
+                await write_json(SCHEDULE_FILE, schedule_data)
+            except Exception:
+                # Not saved: nothing was announced yet, so the next minute tries again.
+                if announced:
+                    for slot in changed:
+                        slot["announced"] = False
+                raise
+    return changed
+
+
 async def _check_scheduled_announcements_for_guild():
     await bot.wait_until_ready()
 
     try:
+        guild = bot.get_guild(cur_gid())
         schedule_data = await read_json(SCHEDULE_FILE)
-        if not schedule_data:
+        if not schedule_data or guild is None:
             return
 
         current_time = int(time.time())
@@ -27121,239 +27150,309 @@ async def _check_scheduled_announcements_for_guild():
             await _send_valor_early_notices(schedule_data, locked_days, current_time)
         except Exception as e:
             print(f"[WARN] Valor early notices failed: {e}")
-        games_to_announce = []
 
         # Find slots whose announce time has arrived and that haven't fired yet.
         # Slots with no announce_timestamp (schedule-only) are never auto-announced.
         # A staff day-lock holds the auto-announce back (it'll fire once unlocked).
+        due = set()
         for item in schedule_data:
             ann = item.get("announce_timestamp")
             if ann is None or current_time < ann or item.get("announced"):
                 continue
             if _find_day_lock(locked_days, _item_week(item), item.get("day")):
                 continue
-            games_to_announce.append(item)
-
-        if not games_to_announce:
+            due.add(str(item.get("slot_id") or ""))
+        if not due:
             return
 
         # 1. Mark them announced immediately (🟩) so we don't double-post next minute.
         #    They stay on the board as "live" until the day passes.
-        for item in games_to_announce:
-            item["announced"] = True
-        await write_json(SCHEDULE_FILE, schedule_data)
-
-        guild = bot.get_guild(cur_gid())
-        if not guild:
-            return
-
-        # 2. Fire off the announcements for the games whose time has come
-        for item in games_to_announce:
-            mode = resolve_mode_name(item.get("mode"))
-            if mode != item.get("mode"):
-                item["mode"] = mode
-            host_id = item["host_id"]
-            day = item["day"]
-            game_timestamp = item["game_timestamp"]
-
-            host = guild.get_member(host_id)
-            if not host:
-                print(f"Host {host_id} not found for scheduled game.")
-                continue
-
-            mode_config = MODE_CONFIG.get(mode)
-            if not mode_config or not mode_config.get("announcement_channel_id"):
-                continue
-
-            announce_channel = guild.get_channel(mode_config["announcement_channel_id"])
-            if not announce_channel:
-                continue
-
-            ping_role_id = mode_config.get("ping_role_id")
-            ping_mention = f"<@&{ping_role_id}>" if ping_role_id else "@here"
-
-            # Determine base_mode (whose rules channel / rulesets the game uses)
-            base_mode = _announce_base_mode(mode)
-
-            # Raw integer timestamp passed straight through — embeds render it
-            # with native <t:...> tags; the compact UTC string is only for the
-            # thread name (plain text, tags don't render there).
-            date_str = datetime.datetime.fromtimestamp(
-                game_timestamp, tz=datetime.timezone.utc
-            ).strftime("%d.%m.%Y")
-
-            # --- Resolve the scheduled add-on into per-game flags (mirrors /announce_game) ---
-            addon_value = _current_addon(item.get("add_on")) or "none"
-            if addon_value in _UNAVAILABLE_ADDONS and not item.get("addon_test"):
-                addon_value = "none"
-            randomizer_only = (addon_value == "randomizer")
-            submod = SUBMOD_ADDONS.get(addon_value)
-            randomizer_mode = item.get("randomizer_mode", "casual") if randomizer_only else None
-            randomizer_type = (
-                _normalize_randomizer_types(item.get("randomizer_type"))
-                if randomizer_only else None
-            )
-            if randomizer_only and not randomizer_type:
-                # Legacy slots scheduled before the flavor step — default to all flavors.
-                randomizer_type = list(RANDOMIZER_TYPE_ORDER)
-
-            # Post Mod & Rules Embeds: the preset's / calendar's lists, else the
-            # mode's standard ones (casino games always add the casino rules).
-            mod_entries = _slot_resource_entries(item, mode, "mods")
-            rule_entries = _slot_resource_entries(item, mode, "rules", casino=randomizer_only)
-            mod_msg_id = await post_mod_embed(guild, mode, game_timestamp, entries=mod_entries)
-            rules_msg_id = await post_rules_embed(guild, base_mode, mode, game_timestamp, False, entries=rule_entries)
-
-            # A preset's own nation groups: nations outside its playable groups
-            # are hidden from the list and map, and stay locked.
-            nation_layout = item.get("nation_layout") or None
-            not_playable = [str(n) for n in item.get("layout_disabled_nations") or []] if nation_layout else []
-            locked_at_start = list(dict.fromkeys([*(item.get("locked_regions") or []), *not_playable]))
-
-
-            # Build the add-on header line + reservation command for the announcement
-            if randomizer_only:
-                rtype_label = f" — {_randomizer_type_label(randomizer_type)}" if randomizer_type else ""
-                rm_label = "Competitive" if randomizer_mode == "competitive" else "Casual"
-                addon_line = f"\n🎲 **CASINO PROTOCOL{rtype_label}** ({rm_label})"
-                reserve_cmd = "/gamble"
-            elif submod:
-                addon_line = f"\n{submod['emoji']} **{submod['label'].upper()} SUBMOD**"
-                reserve_cmd = None
-            else:
-                addon_line = ""
-                reserve_cmd = None
-
-            draft_config = _extract_draft_config(item)
-            if draft_config:
-                addon_line = f"{addon_line}\n🎯 **DRAFT GAME**"
-                reserve_cmd = None
-
-            # Short on purpose: the bell header, the time (Discord shows it in
-            # each reader's own time zone), the host and the map link. Rules and
-            # mods live behind the map's 📜 Rules / 🧩 Mods buttons.
-            reserve_label = (
-                "Join the Draft Here" if draft_config
-                else "Roll at the Casino" if randomizer_only
-                else "Reserve Here"
-            )
-            bell = await _announce_bell(announce_channel)
-            announcement_content = (
-                f"# {bell} Game Announcement {bell}\n"
-                f"||{ping_mention}||{addon_line}\n\n"
-                f"**:clock4: <t:{game_timestamp}:F> (<t:{game_timestamp}:R>)**\n"
-                f"**:video_game: Host - {host.mention}**\n"
-                f"**:pencil: __MAP_LINK__**"
-                # (No IronLegion line, Niko 2026-11-09: the map tells players
-                # who must authenticate, with the link, when they try.)
-                # The host's note (game setup → Description), after one empty line.
-                f"{_announcement_description_block(item.get('description'))}"
-            )
-            # No reservation thread any more: the game is saved under the
-            # announcement post's id, and players reserve on the website.
-            anno_message = await announce_channel.send(
-                content=announcement_content.replace("__MAP_LINK__", f"{reserve_label} *(creating link…)*")
-            )
-            game_key = str(anno_message.id)
-            thread_name = f"{mode} Game - {day} - {date_str}"
-            # Casino games: players roll on tkcasino.online, through GameMaster.
-            reserve_url = _casino_game_url(game_key) if randomizer_only else _map_game_url(game_key)
-            # The label is the link; <…> keeps Discord from adding a preview card.
-            await anno_message.edit(
-                content=announcement_content.replace("__MAP_LINK__", f"[{reserve_label}](<{reserve_url}>)"),
-                suppress=True,
-            )
-            # The game's thread on the announcement post (talk about this game;
-            # reserving stays on the website). Its id is the game's.
-            thread_seed: dict = {"host_id": host.id}
-            game_thread = await _create_game_thread(anno_message, thread_seed, game_key, thread_name)
-
-            # Save to GAMES_FILE just like standard /announce_game
-            games_data = await read_json(GAMES_FILE)
-            games_data[game_key] = {
-                "guild_id": str(cur_gid()),
-                "no_thread": True,
-                "mode": mode,
-                "base_mode": base_mode,
-                "thread_name": thread_name,
-                "host_id": host.id,
-                "message_ids": [],
-                "announcement_message_id": anno_message.id,
-                "announcement_channel_id": announce_channel.id,
-                "mod_message_id": mod_msg_id,
-                "rules_message_id": rules_msg_id,
-                "reservations": {},
-                "major_lock_level": item.get("major_lock_level", "Trusted"),
-                "minor_lock_level": item.get("minor_lock_level", "All Users"),
-                "locked_majors": True,
-                # Nations the host locked on the web calendar start locked
-                # (plus a preset's not-playable nations, for good).
-                "locked_regions": locked_at_start,
-                "nation_lock_releases": _nation_lock_releases_from_slot(item),
-                "preset_id": item.get("preset_id"),
-                "preset_name": item.get("preset_name"),
-                "require_ironlegion": item.get("require_ironlegion"),
-                # The add-on by name (the website reads it), and Casino
-                # co-hosts as strings: JavaScript rounds 19-digit ids.
-                "add_on": addon_value if addon_value != "none" else None,
-                "co_hosts": [str(uid) for uid in item.get("co_hosts") or []],
-                "casino_settings": item.get("casino_settings") if randomizer_only else None,
-                # Wanted game: the website reads this flag (docs/wanted-system.md).
-                "wanted": bool(item.get("wanted")),
-                "nation_layout": nation_layout,
-                "layout_disabled_nations": not_playable,
-                # The game's own map with its nations, as they were when it was scheduled.
-                "custom_map": item.get("custom_map"),
-                "managed_mods": mod_entries,
-                "managed_rulesets": rule_entries,
-                "late_join_nations": [],
-                "game_started": False,
-                "coops_unlocked_by_host": False,
-                "fillers_unlocked_by_host": False,
-                "lockdown": False,
-                "randomizer_only": randomizer_only,
-                "randomizer_type": randomizer_type,
-                "randomizer_mode": randomizer_mode,
-                "randomizer_reroll_count": {},
-                "submod": addon_value if submod else None,
-                "logging_mode": item.get("logging_mode", "Strict"),
-                "description": _clean_game_description(item.get("description")),
-                "start_timestamp": game_timestamp,
-                "automatic_reminder": bool(item.get("automatic_reminder")),
-                "scheduled_checksum": item.get("scheduled_checksum"),
-                "automated_unlock": bool(item.get("automated_unlock")),
-                "automated_unlocks": dict(item.get("automated_unlocks") or {}),
-                "game_thread_id": game_thread.id if game_thread is not None else None,
-                "game_thread_intro_id": thread_seed.get("game_thread_intro_id"),
-                "game_thread_intro_version": thread_seed.get("game_thread_intro_version"),
-            }
-            if draft_config:
-                new_game = games_data[game_key]
-                new_game["is_draft"] = True
-                new_game["draft"] = _new_draft_state(
-                    teams=_draft_build_teams(draft_config, new_game),
-                    coin_flip=bool(draft_config.get("coin_flip")),
-                    first_picker=draft_config.get("first_picker"),
-                    pool_cap=get_draft_pool_capacity(
-                        mode, len(not_playable),
-                        hidden_majors=len(set(not_playable) & set(get_major_nations_for_mode(mode))),
-                    ),
-                )
-            await write_json(GAMES_FILE, games_data)
-            item["thread_id"] = anno_message.id
-            await _update_schedule_slot_draft_config(item, thread_id=anno_message.id)
-            # Timestamp sync audit — the scheduled slot's integer must land
-            # verbatim in games.start_timestamp.
-            _audit_log(
-                "INFO",
-                f"auto-announce game={game_key} start_timestamp={int(game_timestamp)} "
-                f"slot_game_timestamp={int(item.get('game_timestamp') or 0)} "
-                f"match={int(item.get('game_timestamp') or 0) == int(game_timestamp)}",
-            )
-            print(f"Automated announcement posted for {mode} hosted by {host.display_name}.")
-
+        games_to_announce = await _set_slots_announced(due, True)
     except Exception as e:
         print(f"Error in check_scheduled_announcements loop: {e}")
+        return
+
+    # 2. Fire off the announcements for the games whose time has come, each on
+    #    its own: one that fails is tried again and never stops the others.
+    for item in games_to_announce:
+        posted: dict = {"posts": []}
+        try:
+            await _announce_scheduled_game(guild, item, posted)
+            _announce_tries.pop(str(item.get("slot_id") or ""), None)
+        except Exception as e:
+            try:
+                await _announcement_failed(guild, item, posted, e)
+            except Exception as again:
+                print(f"⚠️ Could not reset a failed announcement: {type(again).__name__}: {again}")
+
+
+async def _announcement_failed(guild, item: dict, posted: dict, error: Exception) -> None:
+    """A scheduled game couldn't be announced: take down whatever was already
+    posted and let the next minute try again. After ANNOUNCE_MAX_TRIES, or when
+    a second ping can't be ruled out, tell the host instead."""
+    slot_id = str(item.get("slot_id") or "")
+    tries = _announce_tries.get(slot_id, 0) + 1
+    print(f"⚠️ Announcing the {item.get('mode')} game {slot_id} failed (try {tries}/{ANNOUNCE_MAX_TRIES}): {type(error).__name__}: {error}")
+    if posted.get("saved"):
+        return  # The game is up; only the calendar's pointer to it is missing.
+    _announce_tries[slot_id] = tries
+
+    key = posted.get("key")
+    refused = isinstance(error, discord.HTTPException) and 400 <= error.status < 500
+    # Sent, but no answer from Discord: the post may be up after all.
+    unsure = bool(posted.get("sending")) and not key and not refused
+    if key:
+        # Out of memory too; the next games write drops it from the database.
+        _all_games().pop(key, None)
+        if posted.get("thread") is not None:
+            try:
+                await posted["thread"].delete()
+            except discord.HTTPException as e:
+                print(f"[WARN] could not delete the thread of a failed announcement: {e}")
+    for channel_id, message_id in posted["posts"]:
+        channel = guild.get_channel(channel_id) if channel_id and message_id else None
+        if channel is None:
+            continue
+        try:
+            await channel.get_partial_message(message_id).delete()
+        except discord.NotFound:
+            pass
+        except discord.HTTPException as e:
+            print(f"[WARN] could not delete a post of a failed announcement: {e}")
+            unsure = unsure or str(message_id) == key
+
+    if tries < ANNOUNCE_MAX_TRIES and not unsure:
+        await _set_slots_announced({slot_id}, False)
+        return
+    _announce_tries.pop(slot_id, None)
+    host = guild.get_member(item.get("host_id")) or await guild.fetch_member(item.get("host_id"))
+    await _dm_user_safe(host, embed=discord.Embed(
+        title="❌ Your game wasn't announced",
+        description=(
+            f"GameMaster couldn't post your **{item.get('mode')}** game "
+            f"(<t:{int(item.get('game_timestamp') or 0)}:F>) in **{guild.name}**.\n\n"
+            "Please look at the announcement channel. If the post isn't there, "
+            "schedule the game again on the website."
+        ),
+        color=EmbedColor.DANGER,
+    ), label="failed announcement")
+
+
+async def _announce_scheduled_game(guild, item: dict, posted: dict) -> None:
+    """Post one scheduled game and save it. `posted` collects what is already
+    up, for _announcement_failed."""
+    mode = resolve_mode_name(item.get("mode"))
+    if mode != item.get("mode"):
+        item["mode"] = mode
+    host_id = item["host_id"]
+    day = item["day"]
+    game_timestamp = item["game_timestamp"]
+
+    # Right after a restart the bot doesn't know every member yet: ask Discord.
+    host = guild.get_member(host_id)
+    if host is None:
+        try:
+            host = await guild.fetch_member(host_id)
+        except discord.NotFound:
+            print(f"Host {host_id} not found for scheduled game.")
+            return
+
+    mode_config = MODE_CONFIG.get(mode)
+    if not mode_config or not mode_config.get("announcement_channel_id"):
+        raise RuntimeError(f"no announcement channel is set for {mode}")
+
+    announce_channel = guild.get_channel(mode_config["announcement_channel_id"])
+    if not announce_channel:
+        raise RuntimeError(f"the announcement channel of {mode} wasn't found")
+
+    ping_role_id = mode_config.get("ping_role_id")
+    ping_mention = f"<@&{ping_role_id}>" if ping_role_id else "@here"
+
+    # Determine base_mode (whose rules channel / rulesets the game uses)
+    base_mode = _announce_base_mode(mode)
+
+    # Raw integer timestamp passed straight through — embeds render it
+    # with native <t:...> tags; the compact UTC string is only for the
+    # thread name (plain text, tags don't render there).
+    date_str = datetime.datetime.fromtimestamp(
+        game_timestamp, tz=datetime.timezone.utc
+    ).strftime("%d.%m.%Y")
+
+    # --- Resolve the scheduled add-on into per-game flags (mirrors /announce_game) ---
+    addon_value = _current_addon(item.get("add_on")) or "none"
+    if addon_value in _UNAVAILABLE_ADDONS and not item.get("addon_test"):
+        addon_value = "none"
+    randomizer_only = (addon_value == "randomizer")
+    submod = SUBMOD_ADDONS.get(addon_value)
+    randomizer_mode = item.get("randomizer_mode", "casual") if randomizer_only else None
+    randomizer_type = (
+        _normalize_randomizer_types(item.get("randomizer_type"))
+        if randomizer_only else None
+    )
+    if randomizer_only and not randomizer_type:
+        # Legacy slots scheduled before the flavor step — default to all flavors.
+        randomizer_type = list(RANDOMIZER_TYPE_ORDER)
+
+    # Post Mod & Rules Embeds: the preset's / calendar's lists, else the
+    # mode's standard ones (casino games always add the casino rules).
+    mod_entries = _slot_resource_entries(item, mode, "mods")
+    rule_entries = _slot_resource_entries(item, mode, "rules", casino=randomizer_only)
+    mod_msg_id = await post_mod_embed(guild, mode, game_timestamp, entries=mod_entries)
+    posted["posts"].append((mode_config.get("mods_channel_id"), mod_msg_id))
+    rules_msg_id = await post_rules_embed(guild, base_mode, mode, game_timestamp, False, entries=rule_entries)
+    posted["posts"].append(((MODE_CONFIG.get(base_mode) or {}).get("rules_channel_id"), rules_msg_id))
+
+    # A preset's own nation groups: nations outside its playable groups
+    # are hidden from the list and map, and stay locked.
+    nation_layout = item.get("nation_layout") or None
+    not_playable = [str(n) for n in item.get("layout_disabled_nations") or []] if nation_layout else []
+    locked_at_start = list(dict.fromkeys([*(item.get("locked_regions") or []), *not_playable]))
+
+
+    # Build the add-on header line + reservation command for the announcement
+    if randomizer_only:
+        rtype_label = f" — {_randomizer_type_label(randomizer_type)}" if randomizer_type else ""
+        rm_label = "Competitive" if randomizer_mode == "competitive" else "Casual"
+        addon_line = f"\n🎲 **CASINO PROTOCOL{rtype_label}** ({rm_label})"
+        reserve_cmd = "/gamble"
+    elif submod:
+        addon_line = f"\n{submod['emoji']} **{submod['label'].upper()} SUBMOD**"
+        reserve_cmd = None
+    else:
+        addon_line = ""
+        reserve_cmd = None
+
+    draft_config = _extract_draft_config(item)
+    if draft_config:
+        addon_line = f"{addon_line}\n🎯 **DRAFT GAME**"
+        reserve_cmd = None
+
+    # Short on purpose: the bell header, the time (Discord shows it in
+    # each reader's own time zone), the host and the map link. Rules and
+    # mods live behind the map's 📜 Rules / 🧩 Mods buttons.
+    reserve_label = (
+        "Join the Draft Here" if draft_config
+        else "Roll at the Casino" if randomizer_only
+        else "Reserve Here"
+    )
+    bell = await _announce_bell(announce_channel)
+    announcement_content = (
+        f"# {bell} Game Announcement {bell}\n"
+        f"||{ping_mention}||{addon_line}\n\n"
+        f"**:clock4: <t:{game_timestamp}:F> (<t:{game_timestamp}:R>)**\n"
+        f"**:video_game: Host - {host.mention}**\n"
+        f"**:pencil: __MAP_LINK__**"
+        # (No IronLegion line, Niko 2026-11-09: the map tells players
+        # who must authenticate, with the link, when they try.)
+        # The host's note (game setup → Description), after one empty line.
+        f"{_announcement_description_block(item.get('description'))}"
+    )
+    # No reservation thread any more: the game is saved under the
+    # announcement post's id, and players reserve on the website.
+    posted["sending"] = True
+    anno_message = await announce_channel.send(
+        content=announcement_content.replace("__MAP_LINK__", f"{reserve_label} *(creating link…)*")
+    )
+    posted["posts"].append((announce_channel.id, anno_message.id))
+    posted["key"] = game_key = str(anno_message.id)
+    thread_name = f"{mode} Game - {day} - {date_str}"
+    # Casino games: players roll on tkcasino.online, through GameMaster.
+    reserve_url = _casino_game_url(game_key) if randomizer_only else _map_game_url(game_key)
+    # The label is the link; <…> keeps Discord from adding a preview card.
+    await anno_message.edit(
+        content=announcement_content.replace("__MAP_LINK__", f"[{reserve_label}](<{reserve_url}>)"),
+        suppress=True,
+    )
+    # The game's thread on the announcement post (talk about this game;
+    # reserving stays on the website). Its id is the game's.
+    thread_seed: dict = {"host_id": host.id}
+    game_thread = await _create_game_thread(anno_message, thread_seed, game_key, thread_name)
+    posted["thread"] = game_thread
+
+    # Save to GAMES_FILE just like standard /announce_game
+    games_data = await read_json(GAMES_FILE)
+    games_data[game_key] = {
+        "guild_id": str(cur_gid()),
+        "no_thread": True,
+        "mode": mode,
+        "base_mode": base_mode,
+        "thread_name": thread_name,
+        "host_id": host.id,
+        "message_ids": [],
+        "announcement_message_id": anno_message.id,
+        "announcement_channel_id": announce_channel.id,
+        "mod_message_id": mod_msg_id,
+        "rules_message_id": rules_msg_id,
+        "reservations": {},
+        "major_lock_level": item.get("major_lock_level", "Trusted"),
+        "minor_lock_level": item.get("minor_lock_level", "All Users"),
+        "locked_majors": True,
+        # Nations the host locked on the web calendar start locked
+        # (plus a preset's not-playable nations, for good).
+        "locked_regions": locked_at_start,
+        "nation_lock_releases": _nation_lock_releases_from_slot(item),
+        "preset_id": item.get("preset_id"),
+        "preset_name": item.get("preset_name"),
+        "require_ironlegion": item.get("require_ironlegion"),
+        # The add-on by name (the website reads it), and Casino
+        # co-hosts as strings: JavaScript rounds 19-digit ids.
+        "add_on": addon_value if addon_value != "none" else None,
+        "co_hosts": [str(uid) for uid in item.get("co_hosts") or []],
+        "casino_settings": item.get("casino_settings") if randomizer_only else None,
+        # Wanted game: the website reads this flag (docs/wanted-system.md).
+        "wanted": bool(item.get("wanted")),
+        "nation_layout": nation_layout,
+        "layout_disabled_nations": not_playable,
+        # The game's own map with its nations, as they were when it was scheduled.
+        "custom_map": item.get("custom_map"),
+        "managed_mods": mod_entries,
+        "managed_rulesets": rule_entries,
+        "late_join_nations": [],
+        "game_started": False,
+        "coops_unlocked_by_host": False,
+        "fillers_unlocked_by_host": False,
+        "lockdown": False,
+        "randomizer_only": randomizer_only,
+        "randomizer_type": randomizer_type,
+        "randomizer_mode": randomizer_mode,
+        "randomizer_reroll_count": {},
+        "submod": addon_value if submod else None,
+        "logging_mode": item.get("logging_mode", "Strict"),
+        "description": _clean_game_description(item.get("description")),
+        "start_timestamp": game_timestamp,
+        "automatic_reminder": bool(item.get("automatic_reminder")),
+        "scheduled_checksum": item.get("scheduled_checksum"),
+        "automated_unlock": bool(item.get("automated_unlock")),
+        "automated_unlocks": dict(item.get("automated_unlocks") or {}),
+        "game_thread_id": game_thread.id if game_thread is not None else None,
+        "game_thread_intro_id": thread_seed.get("game_thread_intro_id"),
+        "game_thread_intro_version": thread_seed.get("game_thread_intro_version"),
+    }
+    if draft_config:
+        new_game = games_data[game_key]
+        new_game["is_draft"] = True
+        new_game["draft"] = _new_draft_state(
+            teams=_draft_build_teams(draft_config, new_game),
+            coin_flip=bool(draft_config.get("coin_flip")),
+            first_picker=draft_config.get("first_picker"),
+            pool_cap=get_draft_pool_capacity(
+                mode, len(not_playable),
+                hidden_majors=len(set(not_playable) & set(get_major_nations_for_mode(mode))),
+            ),
+        )
+    await write_json(GAMES_FILE, games_data)
+    posted["saved"] = True
+    item["thread_id"] = anno_message.id
+    await _update_schedule_slot_draft_config(item, thread_id=anno_message.id)
+    # Timestamp sync audit — the scheduled slot's integer must land
+    # verbatim in games.start_timestamp.
+    _audit_log(
+        "INFO",
+        f"auto-announce game={game_key} start_timestamp={int(game_timestamp)} "
+        f"slot_game_timestamp={int(item.get('game_timestamp') or 0)} "
+        f"match={int(item.get('game_timestamp') or 0) == int(game_timestamp)}",
+    )
+    print(f"Automated announcement posted for {mode} hosted by {host.display_name}.")
 
 
 def _resolve_web_lock_tier(slot: dict, settings: dict | None, now: int) -> int:
@@ -37047,10 +37146,10 @@ def _guild_suffix() -> str:
     return "" if gid == GUILD_ID else f":g{gid}"
 
 
-def _interaction_guild(interaction) -> int:
+def _interaction_guild(interaction, made_in: int | None = None) -> int:
     """The server an interaction belongs to: a ":g<id>" button suffix, else
     the server it happened in, else (DMs) the game whose thread id the button
-    carries, else the home server."""
+    carries, else the server its view / form was made for, else the home server."""
     data = getattr(interaction, "data", None) or {}
     custom_id = str(data.get("custom_id") or "") if isinstance(data, dict) else ""
     match = _GUILD_SUFFIX_RE.search(custom_id)
@@ -37063,7 +37162,7 @@ def _interaction_guild(interaction) -> int:
         _, game = _find_game_entry(games, token)
         if game:
             return _game_guild_id(game)
-    return GUILD_ID
+    return made_in or GUILD_ID
 
 
 async def _tree_interaction_check(interaction) -> bool:
@@ -37072,22 +37171,38 @@ async def _tree_interaction_check(interaction) -> bool:
     return True
 
 
+_ORIGINAL_VIEW_INIT = discord.ui.view.BaseView.__init__
 _ORIGINAL_VIEW_TASK = discord.ui.View._scheduled_task
 _ORIGINAL_MODAL_TASK = discord.ui.Modal._scheduled_task
+_ORIGINAL_DYNAMIC_TASK = discord.ui.view.ViewStore.schedule_dynamic_item_call
+
+
+def _view_init_for_guild(self, *args, **kwargs):
+    """Views and forms remember their server: a form sent from a DM doesn't say."""
+    self._gm_made_in = cur_gid()
+    _ORIGINAL_VIEW_INIT(self, *args, **kwargs)
 
 
 async def _view_task_for_guild(self, item, interaction):
-    enter_guild(_interaction_guild(interaction))
+    enter_guild(_interaction_guild(interaction, getattr(self, "_gm_made_in", None)))
     return await _ORIGINAL_VIEW_TASK(self, item, interaction)
 
 
 async def _modal_task_for_guild(self, interaction, *args, **kwargs):
-    enter_guild(_interaction_guild(interaction))
+    enter_guild(_interaction_guild(interaction, getattr(self, "_gm_made_in", None)))
     return await _ORIGINAL_MODAL_TASK(self, interaction, *args, **kwargs)
+
+
+async def _dynamic_task_for_guild(self, component_type, factory, interaction, *args, **kwargs):
+    """Restart-proof buttons (DynamicItem) don't go through a view's task."""
+    enter_guild(_interaction_guild(interaction))
+    return await _ORIGINAL_DYNAMIC_TASK(self, component_type, factory, interaction, *args, **kwargs)
 
 
 def _install_interaction_routing() -> None:
     """Buttons, menus, modals and commands each run for their own server."""
+    discord.ui.view.BaseView.__init__ = _view_init_for_guild
+    discord.ui.view.ViewStore.schedule_dynamic_item_call = _dynamic_task_for_guild
     discord.ui.View._scheduled_task = _view_task_for_guild
     discord.ui.Modal._scheduled_task = _modal_task_for_guild
     bot.tree.interaction_check = _tree_interaction_check
