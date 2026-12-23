@@ -16,10 +16,11 @@ export function RpHeader({ children }: { children?: ReactNode }) {
   );
 }
 
-/** A nation's flag (base-game tags; hidden when there's no picture). */
-export function Flag({ tag, className = "h-4 w-6" }: { tag: string; className?: string }) {
+/** A nation's flag (base-game tags; its tag when there's no picture).
+ * `src`: a flag that isn't one of the site's own. Null: there is none. */
+export function Flag({ tag, src = `/assets/flags/${tag}.png`, className = "h-4 w-6" }: { tag: string; src?: string | null; className?: string }) {
   const [failed, setFailed] = useState(false);
-  if (!tag || failed) {
+  if (!tag || !src || failed) {
     return (
       <span className={`inline-flex shrink-0 items-center justify-center bg-ink-700 text-[8px] font-bold text-ink-300 ${className}`}>
         {tag.slice(0, 3)}
@@ -29,7 +30,7 @@ export function Flag({ tag, className = "h-4 w-6" }: { tag: string; className?: 
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={`/assets/flags/${tag}.png`}
+      src={src}
       alt=""
       onError={() => setFailed(true)}
       className={`shrink-0 object-cover ring-1 ring-black/40 ${className}`}

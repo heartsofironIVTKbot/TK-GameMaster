@@ -68,6 +68,8 @@ export interface ArchiveRow {
   nation: string;
   /** Map tag for the flag, when known. */
   tag: string | null;
+  /** On a custom map: the nation's own flag there. Null: it has none. */
+  flag_url?: string | null;
   coop: boolean;
   player: { name: string; avatar_url: string | null } | null;
   presence: ArchivePresence;

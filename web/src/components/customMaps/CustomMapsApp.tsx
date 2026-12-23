@@ -102,10 +102,13 @@ function PickButton({ id, label, folder = false, disabled, onWait, onPick }: Pic
 /** Paste it into the folder window's address bar to jump straight there. */
 function CopyPath({ path }: { path: string }) {
   const [copied, setCopied] = useState(false);
+  /** Some browsers don't let a page copy: then the path is there to copy by hand. */
+  const [refused, setRefused] = useState(false);
+  if (refused) return <p className="select-all break-all text-xs text-ink-300">{path}</p>;
   return (
     <button
       type="button" className="block text-left text-xs text-ink-300 underline decoration-dotted hover:text-ink-100"
-      onClick={() => void navigator.clipboard.writeText(path).then(() => setCopied(true))}
+      onClick={() => void navigator.clipboard.writeText(path).then(() => setCopied(true), () => setRefused(true))}
     >
       {copied ? "Copied. Paste it into the folder window." : `Copy path: …${path.slice(path.lastIndexOf("\\"))}`}
     </button>
@@ -399,6 +402,7 @@ export default function CustomMapsApp({ start }: { start: LibraryMod[] }) {
             map={map}
             suggestedName={(save?.name ?? map.mods.at(-1) ?? "").replace(/\.hoi4$/i, "")}
             busy={busy}
+            status={waiting ?? status}
             onSelect={setSelected}
             onSave={(name, nations) =>
               void run("Collecting the pictures…", async (current) => {

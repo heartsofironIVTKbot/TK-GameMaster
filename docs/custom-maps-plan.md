@@ -124,14 +124,17 @@ calendar's "Game controls" button opened the wrong game.
 
 **Still to do in stage 2**
 
-1. Start a game on a custom map once more, with someone in voice: Yes in the
-   DM, Gamer Pass, attendance. The first start (23 Dec) made the right voice
-   channel under the map's own majors, the voice check saw the player, and
-   cancelling removed exactly that game's channels and pass. The Yes button
-   failed: DM buttons looked for the game on the home server (fixed, with a
-   test in `dm_buttons.py`; needs a bot restart).
-2. Save a map from a real save on the live site (tested on Niko's PC only).
-3. After that, Niko decides when TommyKay's server gets it: both `OPEN_ON`
+1. ~~Start a game on a custom map with someone in voice.~~ Done 23 Dec on the
+   test server: voice channel under the map's own majors, Yes in the DM, Gamer
+   Pass, two attendance checks, and a clean cancel. Not tried yet: ending one
+   normally (rating poll, archive).
+2. ~~Save a map from a real save on the live site.~~ Done 23 Dec with one of
+   Niko's repainted saves (28 Mar 1941, 64 nations): it matches the game.
+3. **Before opening it to real games:** the AI roleplay grading finds a player's
+   nation by its standard name (`_hoi4_tag_for_nation`), so on a custom map it
+   skips nearly everyone (62 of 64 nations on the map from step 2). It has to
+   use the tags in the game's `custom_map`.
+4. After that, Niko decides when TommyKay's server gets it: both `OPEN_ON`
    (`gameMap.ts`) and `CUSTOM_MAPS_GUILD_ID` (bot).
 
 **Online storage is connected (23 Dec):** a private Backblaze bucket with a key

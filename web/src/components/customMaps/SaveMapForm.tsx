@@ -9,13 +9,16 @@ interface SaveMapFormProps {
   map: CustomMap;
   suggestedName: string;
   busy: boolean;
+  /** How the saving goes. The page's own line is above the map, out of sight from here. */
+  status: string;
   /** Show this nation on the map. */
   onSelect: (tag: string) => void;
   onSave: (name: string, nations: SavedNation[]) => void;
 }
 
 /** The last step: name the map and say who can be played. */
-export default function SaveMapForm({ map, suggestedName, busy, onSelect, onSave }: SaveMapFormProps) {
+export default function SaveMapForm({ map, suggestedName, busy, status, onSelect, onSave }: SaveMapFormProps) {
+  const [sent, setSent] = useState(false);
   const [name, setName] = useState(() => suggestedName.slice(0, MAX_NAME));
   const [nations, setNations] = useState(() => suggestNations(map));
   const [query, setQuery] = useState("");
@@ -35,7 +38,9 @@ export default function SaveMapForm({ map, suggestedName, busy, onSelect, onSave
       id="save-map" className="gm-plate space-y-3 p-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (ready && !busy) onSave(name.trim(), nations);
+        if (!ready || busy) return;
+        setSent(true);
+        onSave(name.trim(), nations);
       }}
     >
       <h2 className="font-semibold">4. Save this map</h2>
@@ -48,6 +53,7 @@ export default function SaveMapForm({ map, suggestedName, busy, onSelect, onSave
           Save the map
         </button>
       </div>
+      {sent && <p id="save-status" className="font-semibold">{status}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <p>
           <b>{playable.length}</b> of {nations.length} nations playable, <b>{majors}</b> of them majors

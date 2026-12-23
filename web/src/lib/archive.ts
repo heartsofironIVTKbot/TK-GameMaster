@@ -20,6 +20,8 @@ import {
   type ArchiveTab,
 } from "@/lib/archiveTypes";
 import { HOME_GUILD_ID } from "@/lib/currentGuild";
+import { readGameMap, type GameMap } from "@/lib/customMaps/gameMap";
+import { getSavedMaps } from "@/lib/customMaps/savedMapStore";
 import { parseBigJson } from "@/lib/attendance";
 import { getPool } from "@/lib/db";
 import { lookupMembers } from "@/lib/memberDirectory";
@@ -66,6 +68,8 @@ export interface RawArchiveGame {
   layout: unknown;
   /** A preset game's own nation groups. */
   preset_layout: unknown;
+  /** The map it was played on, when it wasn't its mode's own. */
+  custom_map?: GameMap | null;
   graded: boolean;
   /** Who the latest attendance sample counted (a running game). */
   sample_present: string[] | null;
@@ -130,6 +134,7 @@ const GAME_SELECT = `SELECT g.thread_id, g.mode, g.thread_name, g.start_timestam
       'ended_at', JSON_EXTRACT(g.game_data, '$.ended_at'),
       'layout', JSON_EXTRACT(g.game_data, '$.archive_layout'),
       'preset_layout', JSON_EXTRACT(g.game_data, '$.nation_layout'),
+      'custom_map', JSON_EXTRACT(g.game_data, '$.custom_map'),
       'graded', JSON_EXTRACT(g.game_data, '$.ai_analysis.at'),
       'samples', JSON_EXTRACT(g.game_data, '$.presence_snapshots[last].present_ids')
     ) AS CHAR) AS data
@@ -186,6 +191,7 @@ export function rawFromData(row: {
     hosting_evaluated: data.hosting_evaluated === true,
     layout: data.layout ?? null,
     preset_layout: data.preset_layout ?? null,
+    custom_map: readGameMap(data.custom_map),
     graded: data.graded != null,
     sample_present: Array.isArray(data.samples) ? ids(data.samples) : null,
   };
@@ -447,7 +453,26 @@ function layoutOf(game: RawArchiveGame): [string, string[]][] {
   return [];
 }
 
-function sectionsOf(game: RawArchiveGame, names: NameMap, status: ArchiveStatus): ArchiveSection[] {
+/** The flags of the game's custom map, by tag. Without them the page still works. */
+async function flagsFor(game: RawArchiveGame): Promise<Record<string, string>> {
+  if (!game.custom_map) return {};
+  try {
+    return (await getSavedMaps()?.flags(game.custom_map.id)) ?? {};
+  } catch (error) {
+    console.error("[archive] custom map flags failed:", error);
+    return {};
+  }
+}
+
+function sectionsOf(game: RawArchiveGame, names: NameMap, status: ArchiveStatus, flags: Record<string, string> = {}): ArchiveSection[] {
+  const map = game.custom_map;
+  const flagOf = (nation: string): Pick<ArchiveRow, "tag" | "flag_url"> => {
+    if (!map) return { tag: tagOf(nation) };
+    const tag = map.tags[map.nations.indexOf(nation)] ?? null;
+    return { tag, flag_url: (tag && flags[tag]) || null };
+  };
+  // Custom maps have one name per nation. "Russian Empire" isn't the Soviet Union there.
+  const plainName = map ? (nation: string) => nation : canonicalName;
   const playerOf = (user: string) => {
     const known = names.get(`${game.guild_id}:${user}`);
     return { name: known?.name || "A player", avatar_url: known?.avatar_url ?? null };
@@ -458,7 +483,7 @@ function sectionsOf(game: RawArchiveGame, names: NameMap, status: ArchiveStatus)
       const coop = slot !== nation;
       return {
         nation: coop ? `${nation} (co-op)` : nation,
-        tag: tagOf(nation),
+        ...flagOf(nation),
         coop,
         player: playerOf(user),
         presence: presenceOf(game, slot, user, status),
@@ -478,19 +503,19 @@ function sectionsOf(game: RawArchiveGame, names: NameMap, status: ArchiveStatus)
   for (const list of slotsByNation.values()) list.sort((a, b) => (a.includes("_coop") ? 1 : 0) - (b.includes("_coop") ? 1 : 0) || a.localeCompare(b));
 
   const placed = new Set<string>();
-  const byCanonical = new Map([...slotsByNation.keys()].map((nation) => [canonicalName(nation), nation]));
+  const byCanonical = new Map([...slotsByNation.keys()].map((nation) => [plainName(nation), nation]));
   const sections: ArchiveSection[] = [];
   for (const [title, nations] of layoutOf(game)) {
     const rows: ArchiveRow[] = [];
     let open = 0;
     for (const listed of nations) {
-      const reserved = slotsByNation.has(listed) ? listed : byCanonical.get(canonicalName(listed));
+      const reserved = slotsByNation.has(listed) ? listed : byCanonical.get(plainName(listed));
       if (reserved && !placed.has(reserved)) {
         placed.add(reserved);
         rows.push(...rowsFor(reserved, slotsByNation.get(reserved) ?? []));
       } else if (!reserved) {
         open += 1;
-        rows.push({ nation: listed, tag: tagOf(listed), coop: false, player: null, presence: "none", marks: { ...EMPTY_MARKS } });
+        rows.push({ nation: listed, ...flagOf(listed), coop: false, player: null, presence: "none", marks: { ...EMPTY_MARKS } });
       }
     }
     if (rows.length) sections.push({ title, rows, open });
@@ -655,10 +680,10 @@ export async function listArchiveGames(query: ArchiveQuery): Promise<ArchiveList
 export async function getArchiveGame(id: string, viewerId: string | null): Promise<ArchiveGameDetail | null> {
   const game = await loadRawArchiveGame(id);
   if (!game || !isArchived(game)) return null;
-  const [names, servers] = await Promise.all([loadNames([game]), loadServers([game.guild_id])]);
+  const [names, servers, flags] = await Promise.all([loadNames([game]), loadServers([game.guild_id]), flagsFor(game)]);
   const server = servers.get(game.guild_id) ?? { id: game.guild_id, name: "Discord server", icon_url: null };
   const status = statusOf(game);
-  const sections = sectionsOf(game, names, status);
+  const sections = sectionsOf(game, names, status, flags);
   const card = cardOf(game, sections, server, names);
   let viewer: ArchiveGameDetail["viewer"] = null;
   if (viewerId && raterEligible(game, viewerId)) {

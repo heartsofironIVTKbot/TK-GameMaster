@@ -186,9 +186,12 @@ test("Steam is asked for dates only, and hidden mods are left out", async () => 
 
 const settings = { keyId: "id", appKey: "secret", bucket: "my-bucket", endpoint: "s3.eu-central-003.backblazeb2.com" };
 
-/** Backblaze in memory. `trouble` can answer instead, to play a bad day. */
+/** Backblaze in memory. `trouble` can answer instead, to play a bad day.
+ * Like the real one it keeps what a file held before. */
 function fakeBackblaze(trouble = () => null) {
   const files = new Map();
+  const before = new Map();
+  const version = (key) => `v${before.get(key)?.length ?? 0}-${key}`;
   const asked = [];
   const request = async (url, { method, headers, body }) => {
     asked.push(`${method} ${url.pathname}${url.search}`);
@@ -197,12 +200,15 @@ function fakeBackblaze(trouble = () => null) {
     assert.match(headers.authorization, /^AWS4-HMAC-SHA256 Credential=id\/\d{8}\/eu-central-003\/s3\/aws4_request, /);
     const key = decodeURIComponent(url.pathname).replace(/^\/my-bucket\/?/, "");
     if (method === "PUT") {
+      if (files.has(key)) before.set(key, [...(before.get(key) ?? []), files.get(key)]);
       files.set(key, new Uint8Array(body));
       return new Response();
     }
     if (method === "DELETE") {
-      assert.equal(url.searchParams.get("versionId"), `v-${key}`, "without a version, B2 only hides the file");
-      files.delete(key);
+      assert.equal(url.searchParams.get("versionId"), version(key), "without a version, B2 only hides the file");
+      const back = before.get(key)?.pop();
+      if (back) files.set(key, back);
+      else files.delete(key);
       return new Response(null, { status: 204 });
     }
     if (key === "") {
@@ -217,7 +223,7 @@ function fakeBackblaze(trouble = () => null) {
     const bytes = files.get(key);
     if (!bytes) return new Response(null, { status: 404 });
     const range = /^bytes=(\d+)-(\d+)$/.exec(headers.range ?? "");
-    if (method === "HEAD") return new Response(null, { headers: { "content-length": String(bytes.length), "x-amz-version-id": `v-${key}` } });
+    if (method === "HEAD") return new Response(null, { headers: { "content-length": String(bytes.length), "x-amz-version-id": version(key) } });
     return new Response(range ? bytes.slice(Number(range[1]), Number(range[2]) + 1) : bytes, { status: range ? 206 : 200 });
   };
   return { files, asked, bucket: new Bucket(settings, request, async () => {}) };
@@ -250,6 +256,15 @@ test("the bucket on a bad day: tries again, then says so without details", async
   const denied = fakeBackblaze(() => new Response("<Error><Code>AccessDenied</Code><Message>key 0012345</Message></Error>", { status: 403 }));
   await assert.rejects(denied.bucket.list("versions/"), { message: "The mod library's storage refused to list (403, AccessDenied)" });
   assert.equal(denied.asked.length, 1, "a refusal is final");
+});
+
+test("a removed file doesn't come back as it was before", async () => {
+  const { bucket, files } = fakeBackblaze();
+  for (const byte of [1, 2, 3]) await bucket.put("map-list/a.json", new Uint8Array([byte]));
+  await bucket.put("map-list/b.json", new Uint8Array([1]));
+  await bucket.remove("map-list/a.json");
+  assert.deepEqual([...files.keys()], ["map-list/b.json"]);
+  await bucket.remove("map-list/a.json");
 });
 
 test("the bucket's list is only read again where it changed", async () => {

@@ -249,7 +249,7 @@ function BoardRow({ row, running }: { row: ArchiveRow; running: boolean }) {
   const PresenceIcon = presence?.icon;
   return (
     <div className="grid grid-cols-[22px_minmax(0,1fr)_auto_auto] items-center gap-x-2.5 gap-y-1 border-t border-ink-800/60 px-2 py-2 text-[13px] first:border-t-0 sm:grid-cols-[22px_180px_minmax(0,1fr)_150px_96px] sm:py-0 sm:h-[38px]">
-      <Flag tag={row.tag ?? ""} className="h-3.5 w-[22px]" />
+      <Flag tag={row.tag ?? ""} src={row.flag_url} className="h-3.5 w-[22px]" />
       <span className={`truncate font-semibold ${row.player ? "text-ink-100" : "text-ink-400"}`}>{row.nation}</span>
       <span className="col-start-2 row-start-2 min-w-0 sm:col-auto sm:row-auto">
         {row.player ? (

@@ -4,10 +4,14 @@
 //   maps/<id>/<file>      drawing, nations and pictures; never changed
 import fs from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
 import { Bucket, readBucketSettings, type BucketEntry } from "../modLibrary/bucket.ts";
 import { ByteCache } from "../modLibrary/byteCache.ts";
 import { MAP_ID } from "./gameMap.ts";
 import { findPicture, PICTURES_NAME, type SavedMap } from "./savedMap.ts";
+
+const unpack = promisify(gunzip);
 
 /** The few things needed from a bucket. */
 export type Shelf = Pick<Bucket, "put" | "get" | "list" | "remove">;
@@ -61,6 +65,7 @@ const IN_MEMORY = 48e6;
 export class SavedMapStore {
   private readonly shelf: Shelf;
   private readonly files = new ByteCache(IN_MEMORY);
+  private readonly flagLists = new Map<string, Record<string, string>>();
   private known = new Map<string, { etag: string; saved: SavedMap }>();
   private listing: Promise<void> | null = null;
   private listedAt = -Infinity;
@@ -110,6 +115,18 @@ export class SavedMapStore {
     return bytes ? bytes.subarray(found.start, found.start + found.size) : null;
   }
 
+  /** The nations' flags by tag, for pages that don't draw the map. */
+  async flags(id: string): Promise<Record<string, string>> {
+    const before = this.flagLists.get(id);
+    if (before) return before;
+    const bytes = (await this.find(id)) && (await this.file(id, "nations"));
+    if (!bytes) return {};
+    const { nations } = JSON.parse((await unpack(bytes)).toString("utf8")) as { nations: Record<string, { flagUrl: string }> };
+    const flags = Object.fromEntries(Object.entries(nations).map(([tag, nation]) => [tag, nation.flagUrl]));
+    this.flagLists.set(id, flags);
+    return flags;
+  }
+
   async stored(): Promise<StoredFile[]> {
     return (await this.shelf.list("maps/")).flatMap(({ key, size, putAt }) => {
       const [, id, name] = key.split("/");
@@ -121,6 +138,7 @@ export class SavedMapStore {
   async remove(id: string): Promise<void> {
     await this.shelf.remove(this.listKey(id));
     this.known.delete(this.listKey(id));
+    this.flagLists.delete(id);
     for (const file of await this.shelf.list(this.fileKey(id, ""))) await this.shelf.remove(file.key);
   }
 

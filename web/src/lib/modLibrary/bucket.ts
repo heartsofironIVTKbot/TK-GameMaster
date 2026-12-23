@@ -26,6 +26,8 @@ const NAMES = {
   endpoint: "B2_LIBRARY_ENDPOINT",
 } as const;
 const TRIES = 4;
+/** Files are written once or twice; this only stops an endless loop. */
+const MOST_VERSIONS = 100;
 
 /** Null when nothing is set. Half-set is a mistake worth stopping for. */
 export function readBucketSettings(env: Record<string, string | undefined>): BucketSettings | null {
@@ -100,14 +102,18 @@ export class Bucket {
   }
 
   /** For good: without its version, B2 would only hide a file and go on
-   * counting it. */
+   * counting it. B2 also keeps what the file held before, and that comes back
+   * once the newest version is gone: so until nothing is left. */
   async remove(key: string): Promise<void> {
-    const found = await this.send("HEAD", key);
-    if (found.status === 404) return;
-    if (!found.ok) await this.fail("look up", found);
-    const versionId = found.headers.get("x-amz-version-id");
-    const answer = await this.send("DELETE", key, { query: versionId ? { versionId } : {} });
-    if (!answer.ok && answer.status !== 404) await this.fail("remove", answer);
+    for (let version = 0; version < MOST_VERSIONS; version += 1) {
+      const found = await this.send("HEAD", key);
+      if (found.status === 404) return;
+      if (!found.ok) await this.fail("look up", found);
+      const versionId = found.headers.get("x-amz-version-id");
+      const answer = await this.send("DELETE", key, { query: versionId ? { versionId } : {} });
+      if (!answer.ok && answer.status !== 404) await this.fail("remove", answer);
+    }
+    throw new Error("The mod library's storage keeps bringing a removed file back");
   }
 
   async list(prefix: string): Promise<BucketEntry[]> {

@@ -109,8 +109,13 @@ test("a map is saved, and players get exactly what was on the host's screen", ()
     assert.equal((await fresh.picture(saved, place)).length, 64);
     for (const wrong of ["pictures-0:0:99999999", "pictures-1:0:10", "../x", "pictures-0:0:0"]) assert.equal(await fresh.picture(saved, wrong), null, wrong);
 
+    const flags = await fresh.flags(ID);
+    assert.deepEqual(flags, Object.fromEntries(Object.entries(made.sent.scenario.nations).map(([tag, nation]) => [tag, nation.flagUrl])));
+    assert.deepEqual(await fresh.flags("cd".repeat(16)), {}, "a map that is gone has no flags");
+
     asked.length = 0;
     for (let player = 0; player < 50; player += 1) {
+      await fresh.flags(ID);
       await fresh.find(ID);
       await fresh.file(ID, "map");
       await fresh.picture(saved, place);
