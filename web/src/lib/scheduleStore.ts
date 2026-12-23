@@ -453,7 +453,8 @@ export async function withStarted<T extends { thread_id: string | null; started:
     "SELECT CAST(thread_id AS CHAR) AS thread_id, game_started, status FROM games WHERE thread_id IN (?)",
     [threads],
   );
-  const started = new Set(rows.filter((row) => Boolean(row.game_started)).map((row) => String(row.thread_id)));
+  const running = rows.filter((row) => Boolean(row.game_started) && row.status !== "ended" && row.status !== "cancelled");
+  const started = new Set(running.map((row) => String(row.thread_id)));
   return slots.map((slot) => (slot.thread_id && started.has(slot.thread_id) ? { ...slot, started: true } : slot));
 }
 

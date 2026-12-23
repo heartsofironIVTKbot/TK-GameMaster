@@ -87,7 +87,8 @@ export function gameState(
 ): GameState {
   if (game.status === "cancelled") return "cancelled";
   if (game.status === "ended") return "ended";
-  if (game.started) return "live";
+  // Nobody ended it: after a day it isn't running any more (the live map drops it then too).
+  if (game.started && game.game_timestamp > nowSec - 24 * 3600) return "live";
   // Never started and long past: the bot never marked it, but it's over.
   if (game.game_timestamp < nowSec - 6 * 3600) return "ended";
   return game.announced ? "announced" : "scheduled";
