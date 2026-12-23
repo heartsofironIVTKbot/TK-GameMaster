@@ -1,7 +1,7 @@
 # Custom maps: hosts make their own live map
 
 *Plan, 23 Dec 2026. Stage 1 (the reader) is built and tried out by Niko. Stage 2
-(the mod library, saved maps, games on them) is built and tested on Niko's PC.
+(the mod library, saved maps, games on them) is live since 23 Dec.
 Games can only use custom maps on the test server until Niko says otherwise.*
 
 **Goal:** a host gives GameMaster their mod, checks a preview, and gets a live
@@ -52,8 +52,8 @@ and lists laws as spirits. Rebuilding it with the new reader fixes both.
 
 ## Stage 2 so far (23 Dec 2026)
 
-Code: `web/src/lib/modLibrary/`, `/api/mod-library`. On the live site these
-addresses answer "not found". On Niko's PC the library is the folder
+Code: `web/src/lib/modLibrary/`, `/api/mod-library`. The live site
+uses the Backblaze bucket. On Niko's PC the library is the folder
 `web/.mod-library` (never committed), or the Backblaze bucket when its settings
 are in `web/.env.local`. Same test page: `localhost:3000/custom-maps`.
 
@@ -113,11 +113,21 @@ server only for now (`CUSTOM_MAPS_GUILD_ID`).
 | Saved and read back on real saves and mods | Same map. At most 2 nations renamed |
 | In a browser: save, schedule, edit, open the live map, remove | Works. A map loads in 0.02 s once in memory |
 
+**First live test (23 Dec, test server, real bot and database):** saved a map of
+Road to 56 + RP + TK (100 of 101 nations playable, Argentina an extra major),
+scheduled a Roleplay game on it, and the bot announced it in 19 s. Reserving,
+refusing locked and not-playable nations, moving a player with the Host Tool,
+locking a nation, changing the time and cancelling all worked. Found and fixed:
+the Games page called the map a "preset", Kaiserreich games on a custom map
+pointed players at a faction's voice channel, and (older, every server) the
+calendar's "Game controls" button opened the wrong game.
+
 **Still to do in stage 2**
 
-1. Put the four `B2_LIBRARY_*` settings in Render, which switches the library on.
-2. An extra backup, then a first real game on the test server. The new tables
-   and database questions could not be tried on Niko's PC (no database there).
+1. Start a game on a custom map with someone in voice: its voice channels,
+   Gamer Pass and attendance. Starting clears the last 100 messages of the
+   server's game-info channel.
+2. Save a map from a real save on the live site (tested on Niko's PC only).
 3. After that, Niko decides when TommyKay's server gets it: both `OPEN_ON`
    (`gameMap.ts`) and `CUSTOM_MAPS_GUILD_ID` (bot).
 

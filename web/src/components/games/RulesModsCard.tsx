@@ -80,7 +80,7 @@ export default function RulesModsCard({ game, onChanged }: { game: GameControl; 
       <p className="mt-1 text-sm text-ink-300">
         What the game&apos;s Rules and Mods buttons list. Changes show up there right away.
       </p>
-      {game.preset && (
+      {game.preset && (game.preset.name || !game.custom_map) && (
         <p className="mt-1 text-[11px] text-ink-500">Set from the preset “{game.preset.name ?? "custom"}” when it was scheduled.</p>
       )}
 

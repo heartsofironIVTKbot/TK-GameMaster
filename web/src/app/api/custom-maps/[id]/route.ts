@@ -15,7 +15,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
     const saved = await retireMap(store, { ...user, isStaff: await isStaffHere() }, id);
     await recordAudit({
       guildId: user.guildId, category: "maps", action: "map_removed", actorId: user.id, actorName: user.name,
-      summary: `Removed the map ${saved.name}`, details: { map_id: id },
+      summary: `${user.name} removed the map ${saved.name}`, details: { map_id: id },
     });
     return Response.json({ ok: true });
   });

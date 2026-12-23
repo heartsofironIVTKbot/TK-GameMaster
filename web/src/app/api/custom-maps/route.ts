@@ -31,7 +31,7 @@ export async function POST(request: Request) {
     const saved = await acceptMap(store, { id: user.id, name: user.name, guildId: user.guildId }, new Uint8Array(await request.arrayBuffer()));
     await recordAudit({
       guildId: user.guildId, category: "maps", action: "map_saved", actorId: user.id, actorName: user.name,
-      summary: `Saved the map ${saved.name} (${saved.nations.filter((nation) => nation.playable).length} playable nations)`,
+      summary: `${user.name} saved the map ${saved.name} (${saved.nations.filter((nation) => nation.playable).length} playable nations)`,
       details: { map_id: saved.id },
     });
     after(() => tidyMaps(store).catch((error: unknown) => console.error("[custom-maps] tidying failed:", error)));

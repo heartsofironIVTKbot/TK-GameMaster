@@ -35,6 +35,7 @@ import type { GameMessageRecipient } from "@/lib/messageTypes";
 import { moderationOptions } from "@/lib/playerIndex";
 import type { ResourceEntry } from "@/lib/presetTypes";
 import { parsePresetData } from "@/lib/presetValidation";
+import { readGameMap } from "@/lib/customMaps/gameMap";
 import { parseRequireIronLegion } from "@/lib/ironlegion";
 import { settingsOf } from "@/lib/serverSettings";
 import { vipOpenNations } from "@/lib/vipStatus";
@@ -322,6 +323,7 @@ export async function getGameControl(gameId: string, viewer: HostProfile): Promi
             not_playable: notPlayable,
           }
         : null,
+    custom_map: readGameMap(data.custom_map)?.name ?? null,
     resources: {
       mods: gameResourceEntries(data, "mods", standard?.mods ?? [], casino),
       rules: gameResourceEntries(data, "rules", standard?.rules ?? [], casino),

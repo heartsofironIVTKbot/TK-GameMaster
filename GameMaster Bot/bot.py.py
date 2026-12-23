@@ -17098,7 +17098,7 @@ def _build_reservation_vc_map(guild, reservations: dict, vc_ids: list, game_mode
     for slot_key in reservations:
         base = str(slot_key).replace("_FILL_", "", 1).split("_coop", 1)[0]
         vc_name = base
-        if "Kaiserreich" in (game_mode or ""):
+        if "Kaiserreich" in (game_mode or "") and not isinstance(game_mode, CustomMapMode):
             faction_names = {
                 "Entente": "Entente",
                 "Third International": "3rd Internationale",
@@ -19191,7 +19191,7 @@ async def _game_start_core(guild, actor, thread_id_str: str, *, game_id: str, pa
         guild,
         game.get("reservations", {}),
         vc_ids,
-        game_mode,
+        _nation_mode(game, game_mode),
     )
     try:
         await _save_starting_game(thread_id_str, game)

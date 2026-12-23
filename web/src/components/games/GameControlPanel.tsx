@@ -238,10 +238,11 @@ export default function GameControlPanel({
                 title={game.preset.not_playable.length ? `Not playable: ${game.preset.not_playable.join(", ")}` : undefined}
               >
                 <Layers aria-hidden className="h-3 w-3" />
-                Preset: {game.preset.name ?? "custom groups"}
-                {game.preset.groups && <span className="text-ink-400">({game.preset.groups.map((group) => group.name).join(", ")})</span>}
+                {game.custom_map && `Map: ${game.custom_map}${game.preset.name ? ", " : ""}`}
+                {(game.preset.name || !game.custom_map) && `Preset: ${game.preset.name ?? "custom groups"}`}
+                {game.preset.groups && !game.custom_map && <span className="text-ink-400">({game.preset.groups.map((group) => group.name).join(", ")})</span>}
                 {game.preset.not_playable.length > 0 && (
-                  <span className="text-ink-400">, {game.preset.not_playable.length} nations not playable</span>
+                  <span className="text-ink-400">, {game.preset.not_playable.length} {game.preset.not_playable.length === 1 ? "nation" : "nations"} not playable</span>
                 )}
               </p>
             )}

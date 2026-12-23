@@ -277,6 +277,23 @@ crowd = gm._nation_mode({"custom_map": {"nations": many, "majors": []}}, MODE)
 check("never more than 50 in a category", [len(names) for _name, names in voices(crowd, dict.fromkeys(many, 1))] == [50, 50, 20])
 check("a hot join lands in the same category", gm.get_category_name_for_nation("Japanese Empire", own) == "🎮 MAJORS"
       and gm.get_category_name_for_nation("Free France", own) == "🎮 MINORS")
+# After a start, each player is pointed at their nation's channel. Standard
+# Kaiserreich games have faction channels; a map of its own never does.
+class Rooms:
+    def __init__(self, *names):
+        self.rooms = {n: type("Room", (), {"id": n, "name": name})() for n, name in enumerate(names, 1)}
+
+    def get_channel(self, n):
+        return self.rooms.get(n)
+
+
+FFA = "Kaiserreich (FFA)"
+kr_nation = gm.KAISERREICH_REGIONS["Entente"]["Majors"][0]
+on_map = gm._nation_mode({"custom_map": {"nations": [kr_nation], "majors": []}}, FFA)
+check("Kaiserreich on its own map: the nation's channel",
+      gm._build_reservation_vc_map(Rooms(kr_nation), {kr_nation: 1}, [1], on_map) == {kr_nation: {"name": kr_nation, "id": 1}})
+check("Kaiserreich without one: the faction's channel",
+      gm._build_reservation_vc_map(Rooms("Entente"), {kr_nation: 1}, [1], FFA) == {kr_nation: {"name": "Entente", "id": 1}})
 gm.asyncio.sleep = real_sleep
 
 print("\n".join(results))

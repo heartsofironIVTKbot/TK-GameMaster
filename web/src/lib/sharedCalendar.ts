@@ -31,6 +31,7 @@ interface SharedSlotRow extends RowDataPacket {
   mode: string | null;
   game_timestamp: number | string | null;
   announced: number | boolean;
+  thread_id: string | null;
   slot_data: unknown;
 }
 
@@ -68,7 +69,8 @@ export async function listSharedCalendar(
   }
 
   const [slotRows] = await pool.query<SharedSlotRow[]>(
-    `SELECT slot_id, CAST(guild_id AS CHAR) AS guild_id, status, mode, game_timestamp, announced, slot_data
+    `SELECT slot_id, CAST(guild_id AS CHAR) AS guild_id, status, mode, game_timestamp, announced,
+            JSON_UNQUOTE(JSON_EXTRACT(slot_data, '$.thread_id')) AS thread_id, slot_data
        FROM schedule_slots
       WHERE guild_id IN (?) AND game_timestamp BETWEEN ? AND ?
       ORDER BY game_timestamp`,
@@ -77,7 +79,6 @@ export async function listSharedCalendar(
   const games = await withStarted(
     slotRows.map((row) => {
       const data = parseJson(row.slot_data);
-      const thread = String(data.thread_id ?? "");
       return {
         id: String(row.slot_id),
         guild_id: String(row.guild_id),
@@ -87,7 +88,7 @@ export async function listSharedCalendar(
         announced: Boolean(row.announced) || Boolean(data.announced),
         started: false,
         add_on: currentAddOn(typeof data.add_on === "string" ? data.add_on : null, data.addon_test === true),
-        thread_id: /^\d{5,25}$/.test(thread) ? thread : null,
+        thread_id: /^\d{5,25}$/.test(row.thread_id ?? "") ? row.thread_id : null,
       };
     }),
   );

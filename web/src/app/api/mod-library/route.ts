@@ -37,7 +37,7 @@ export async function POST(request: Request) {
       await recordAudit({
         ...audit,
         action: "mod_added",
-        summary: `Added ${version.name} to the mod library (${megabytes(sizeOf(version))}, as ${user.as === "host" ? "a host" : "a mod developer"})`,
+        summary: `${user.name} added ${version.name} to the mod library (${megabytes(sizeOf(version))}, as ${user.as === "host" ? "a host" : "a mod developer"})`,
         details: about(version),
       });
       after(async () => {

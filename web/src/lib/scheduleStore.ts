@@ -240,6 +240,7 @@ interface SlotRow extends RowDataPacket {
   game_timestamp: number | string | null;
   announce_timestamp: number | string | null;
   announced: number | boolean;
+  thread_id: string | null;
   slot_data: unknown;
 }
 
@@ -276,11 +277,13 @@ interface GameStateRow extends RowDataPacket {
   status: string | null;
 }
 
-// BIGINT snowflakes exceed 2^53, so ids are read as strings (CAST AS CHAR).
+// BIGINT snowflakes exceed 2^53, so ids are read as strings (CAST AS CHAR). The
+// bot stores slot_data.thread_id as a number, which JSON.parse would round.
 // `week` is DATE in schema.sql but VARCHAR in the bot's DDL — CAST covers both.
 const SLOT_COLUMNS = `slot_id, CAST(week AS CHAR) AS week, day,
   CAST(host_id AS CHAR) AS host_id, host_username, status, mode,
-  game_timestamp, announce_timestamp, announced, slot_data`;
+  game_timestamp, announce_timestamp, announced,
+  JSON_UNQUOTE(JSON_EXTRACT(slot_data, '$.thread_id')) AS thread_id, slot_data`;
 
 function slotFromRow(row: SlotRow, viewerId: string): CalendarSlot {
   const data = parseJson(row.slot_data);
@@ -302,7 +305,7 @@ function slotFromRow(row: SlotRow, viewerId: string): CalendarSlot {
     locked_nations: lockedRegions.length,
     from_web: data.source === "web",
     mine: hostId === viewerId,
-    thread_id: /^\d{5,25}$/.test(String(data.thread_id ?? "")) ? String(data.thread_id) : null,
+    thread_id: /^\d{5,25}$/.test(row.thread_id ?? "") ? row.thread_id : null,
   };
 }
 
@@ -464,7 +467,7 @@ async function mysqlSlotDetails(slotId: string, viewerId: string, guildId: strin
   if (!row) return null;
   const slot = slotFromRow(row, viewerId);
   const data = parseJson(row.slot_data);
-  const threadId = data.thread_id ? String(data.thread_id) : null;
+  const threadId = slot.thread_id;
   let gameStarted = false;
   if (threadId) {
     const [games] = await pool.query<GameStateRow[]>(

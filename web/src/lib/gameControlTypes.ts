@@ -91,6 +91,8 @@ export interface GameControl extends GameControlSummary {
   reminders: GameReminders;
   /** The preset it was set up from (copied in when it was scheduled), or null. */
   preset: GamePresetInfo | null;
+  /** The custom map it is played on (its name), or null: the mode's own. */
+  custom_map: string | null;
   /** Its public mods and rules posts (formerly /post_mods, /post_rules). */
   resources: GameResources;
   /** Who a message to the players can reach (formerly /dm_participants). */
