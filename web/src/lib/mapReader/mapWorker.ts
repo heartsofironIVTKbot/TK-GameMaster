@@ -79,7 +79,10 @@ async function fetchPart(address: string, range?: string): Promise<Response> {
   // The browser's cache lets only one request at a time into a file, which
   // would fetch pictures one by one. They are remembered below instead.
   const answer = await fetch(address, range ? { headers: { Range: range }, cache: "no-store" } : {});
-  if (!answer.ok) throw new Error("The mod library could not be reached. Try again.");
+  if (!answer.ok) {
+    const { error } = (await answer.json().catch(() => ({}))) as { error?: string };
+    throw new Error(error ?? "The mod library could not be reached. Try again.");
+  }
   return answer;
 }
 

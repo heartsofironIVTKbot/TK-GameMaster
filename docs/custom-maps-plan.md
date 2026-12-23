@@ -80,7 +80,7 @@ the page ticks the mods it was played with and names the ones that are missing.
 
 **Who may use it:** hosts, and members with a server's Developer role (Server
 setup → Tickets). Every mod and map notes who added it, and the audit log too.
-The page is `/custom-maps`. It has no menu link yet.
+The page is `/custom-maps`. It has no menu link yet. How it looks: `docs/branding.md`.
 
 **Daily Steam check:** the bot compares the library with Steam once a day and
 tells Host Management which mods have a newer version, once per update. Test
@@ -88,8 +88,8 @@ server only for now (`CUSTOM_MAPS_GUILD_ID`).
 
 ### Games on a custom map
 
-1. **Save this map** (step 4 on the page): a name, who is playable, who is a
-   major. Suggested: everyone playable, the usual seven majors, and the strongest
+1. **Nations** and **Finish** on the page: who is playable, who is a major, and
+   a name. Suggested: everyone playable, the usual seven majors, and the strongest
    others in place of those that fell.
 2. **Schedule:** pick it under Map in the game setup. The nations, majors and
    locks follow the map. A preset still brings its rules, mods and access.
@@ -160,8 +160,22 @@ Music, 3D models, focus icons and the rest are never copied. Road to 56 is
 It's kept in online storage (Backblaze, already used for backups), not on the
 bot's own disk: the website needs it too. Today's 10 maps are 198 MB in total.
 Checked 23 Dec: the first 10 GB are free, and so are downloads up to three times
-what is stored. All 20 mods on Niko's PC would take 1-2 GB. The backups share
-this allowance.
+what is stored, but at most 1 GB and 2,500 reads a day. After that Backblaze
+refuses downloads until midnight UTC, and the page says so. All 20 mods on Niko's
+PC would take 1-2 GB. The backups share this allowance.
+
+What was downloaded stays on the site's own disk (up to 400 MB, free on Render,
+emptied at every deploy), so the same mods aren't downloaded twice. Measured for
+one map made and saved, on a site that was just restarted:
+
+| Map | Before | Now | Next host, same mods |
+| --- | --- | --- | --- |
+| Road to 56 + RP + TommyKay's submod | 106 MB, 86 reads | 75 MB, 200 reads | nothing (before: 106 MB again) |
+| Millennium Dawn, after that one | 125 MB, 97 reads | 83 MB, 258 reads | nothing |
+| The plain game, after both | 66 MB, 54 reads | 14 MB, 54 reads | nothing |
+
+Test with the copy in `web/.mod-library`, not online: this limit is shared with
+the live site.
 
 ### When a mod updates
 

@@ -3,7 +3,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Bucket, readBucketSettings } from "./bucket.ts";
-import { ByteCache } from "./byteCache.ts";
+import { DiskCache } from "./diskCache.ts";
 import type { SaveCodes } from "../mapReader/binaryFormat.ts";
 import { FINGERPRINT, PART_NAME, type LibraryVersion } from "./libraryTypes.ts";
 
@@ -32,10 +32,12 @@ export interface StoredPart {
 }
 
 const CODES = "save-codes.json";
-/** Pictures are asked for one by one, while Backblaze only answers so many
- * questions a day for free. So a whole stretch is read and kept for a while. */
-const STRETCH = 1024 * 1024;
-const STRETCHES_IN_MEMORY = 32e6;
+/** For free, Backblaze sends 1 GB and answers 2,500 reads a day. Pictures are
+ * asked for one by one and are tiny (some 6 KB), so a whole stretch around each
+ * is read: this size takes about as much of the one limit as of the other. */
+const STRETCH = 256 * 1024;
+/** Then everything read is kept on the server's disk, which is free. */
+const KEPT_ON_DISK = 400e6;
 
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 
@@ -146,10 +148,11 @@ export class BucketLibraryStore implements LibraryStore {
   private readonly bucket: Bucket;
   /** Entries already read, for as long as the bucket has them unchanged. */
   private known = new Map<string, { etag: string; version: LibraryVersion }>();
-  private readonly stretches = new ByteCache(STRETCHES_IN_MEMORY);
+  private readonly disk: DiskCache;
 
-  constructor(bucket: Bucket) {
+  constructor(bucket: Bucket, disk: DiskCache) {
     this.bucket = bucket;
+    this.disk = disk;
   }
 
   async versions(): Promise<LibraryVersion[]> {
@@ -183,12 +186,15 @@ export class BucketLibraryStore implements LibraryStore {
     });
   }
 
-  removeFile(fingerprint: string, name: string): Promise<void> {
-    return this.bucket.remove(this.file(fingerprint, name));
+  async removeFile(fingerprint: string, name: string): Promise<void> {
+    await this.bucket.remove(this.file(fingerprint, name));
+    await this.disk.forget(this.keptName(fingerprint, name));
   }
 
-  putFile(fingerprint: string, name: string, bytes: Uint8Array): Promise<void> {
-    return this.bucket.put(this.file(fingerprint, name), bytes);
+  /** The same mod added again after it was removed can be packed differently. */
+  async putFile(fingerprint: string, name: string, bytes: Uint8Array): Promise<void> {
+    await this.bucket.put(this.file(fingerprint, name), bytes);
+    await this.disk.forget(this.keptName(fingerprint, name));
   }
 
   async fileSize(fingerprint: string, name: string): Promise<number | null> {
@@ -200,22 +206,16 @@ export class BucketLibraryStore implements LibraryStore {
 
   async readFile(fingerprint: string, name: string, start: number, size: number): Promise<Uint8Array> {
     const key = this.file(fingerprint, name);
-    const gone = () => new Error("This library file is gone");
-    if (size >= STRETCH) {
-      const bytes = await this.bucket.get(key, { start, size });
-      if (!bytes) throw gone();
+    const piece = async (from: number, length: number) => {
+      const bytes = await this.disk.get(`${this.keptName(fingerprint, name)}${from}-${length}`, () => this.bucket.get(key, { start: from, size: length }));
+      if (!bytes) throw new Error("This library file is gone");
       return bytes;
-    }
+    };
+    if (size >= STRETCH) return piece(start, size);
     const first = Math.floor(start / STRETCH);
     const last = Math.floor((start + size - 1) / STRETCH);
-    const parts = await Promise.all(
-      Array.from({ length: last - first + 1 }, (_, index) => {
-        const from = (first + index) * STRETCH;
-        return this.stretches.get(`${key}:${from}`, () => this.bucket.get(key, { start: from, size: STRETCH }));
-      }),
-    );
-    if (parts.some((part) => !part)) throw gone();
-    return new Uint8Array(Buffer.concat(parts as Uint8Array[])).subarray(start - first * STRETCH, start - first * STRETCH + size);
+    const parts = await Promise.all(Array.from({ length: last - first + 1 }, (_, index) => piece((first + index) * STRETCH, STRETCH)));
+    return new Uint8Array(Buffer.concat(parts)).subarray(start - first * STRETCH, start - first * STRETCH + size);
   }
 
   async saveCodes(): Promise<SaveCodes | null> {
@@ -227,6 +227,11 @@ export class BucketLibraryStore implements LibraryStore {
     if (!FINGERPRINT.test(fingerprint) || !PART_NAME.test(name)) throw new Error("Not a library file");
     return `mods/${fingerprint}/${name}`;
   }
+
+  /** How the names of a file's pieces on the disk begin. */
+  private keptName(fingerprint: string, name: string): string {
+    return `${fingerprint}-${name}-`;
+  }
 }
 
 let store: LibraryStore | null = null;
@@ -237,9 +242,11 @@ export function getLibraryStore(): LibraryStore | null {
   if (!store) {
     const settings = readBucketSettings(process.env);
     if (!settings && process.env.NODE_ENV === "production") return null;
+    const here = (...names: string[]) => path.join(/* turbopackIgnore: true */ process.cwd(), ...names);
     store = settings
-      ? new BucketLibraryStore(new Bucket(settings))
-      : new LocalLibraryStore(path.join(/* turbopackIgnore: true */ process.cwd(), ".mod-library"));
+      // Next to the site's own temporary files: /tmp may be kept in memory.
+      ? new BucketLibraryStore(new Bucket(settings), new DiskCache(here(".next", "cache", "mod-library"), KEPT_ON_DISK))
+      : new LocalLibraryStore(here(".mod-library"));
   }
   return store;
 }

@@ -65,6 +65,10 @@ export function signRequest(
 const unescape = (text: string) =>
   text.replace(/&(lt|gt|quot|apos|amp);/g, (_, name: string) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[name] ?? "");
 
+/** Today's free downloads are used up. B2 answers this with "access denied",
+ * and starts counting again at midnight UTC. */
+export class UsedUpError extends Error {}
+
 export class Bucket {
   private readonly settings: BucketSettings;
   private readonly request: typeof fetch;
@@ -97,6 +101,8 @@ export class Bucket {
   async size(key: string): Promise<number | null> {
     const answer = await this.send("HEAD", key);
     if (answer.status === 404) return null;
+    // This kind of answer never says why; a read of one byte does.
+    if (answer.status === 403) await this.get(key, { start: 0, size: 1 });
     if (!answer.ok) await this.fail("look up", answer);
     return Number(answer.headers.get("content-length"));
   }
@@ -170,7 +176,9 @@ export class Bucket {
 
   /** Only B2's short error code: its full answer can repeat the key's id. */
   private async fail(action: string, answer: Response): Promise<never> {
-    const code = /<Code>(\w+)<\/Code>/.exec(await answer.text().catch(() => ""))?.[1] ?? "no reason given";
+    const text = await answer.text().catch(() => "");
+    if (/\bcap exceeded\b/i.test(text)) throw new UsedUpError(`The mod library's storage is used up for today (${action})`);
+    const code = /<Code>(\w+)<\/Code>/.exec(text)?.[1] ?? "no reason given";
     throw new Error(`The mod library's storage refused to ${action} (${answer.status}, ${code})`);
   }
 }

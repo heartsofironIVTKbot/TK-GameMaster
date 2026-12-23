@@ -9,7 +9,8 @@ import { test } from "node:test";
 import { buildCustomMap, openMapSource } from "../src/lib/mapReader/customMap.ts";
 import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
 import { readSave } from "../src/lib/mapReader/saveData.ts";
-import { Bucket, readBucketSettings, signRequest } from "../src/lib/modLibrary/bucket.ts";
+import { Bucket, readBucketSettings, signRequest, UsedUpError } from "../src/lib/modLibrary/bucket.ts";
+import { DiskCache } from "../src/lib/modLibrary/diskCache.ts";
 import { libraryAccess } from "../src/lib/modLibrary/libraryAccess.ts";
 import { acceptFile, acceptVersion, readRange, tidyLibrary, UploadMeter } from "../src/lib/modLibrary/libraryRequests.ts";
 import { BucketLibraryStore, getLibraryStore, LocalLibraryStore } from "../src/lib/modLibrary/libraryStore.ts";
@@ -229,6 +230,12 @@ function fakeBackblaze(trouble = () => null) {
   return { files, asked, bucket: new Bucket(settings, request, async () => {}) };
 }
 
+async function tempDisk(t, limit = 1e9) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "mod-disk-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  return Object.assign(new DiskCache(root, limit), { folder: root });
+}
+
 test("requests to the bucket are signed the way Amazon documents it", () => {
   const empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
   const key = { keyId: "AKIAIOSFODNN7EXAMPLE", appKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", region: "us-east-1" };
@@ -256,6 +263,13 @@ test("the bucket on a bad day: tries again, then says so without details", async
   const denied = fakeBackblaze(() => new Response("<Error><Code>AccessDenied</Code><Message>key 0012345</Message></Error>", { status: 403 }));
   await assert.rejects(denied.bucket.list("versions/"), { message: "The mod library's storage refused to list (403, AccessDenied)" });
   assert.equal(denied.asked.length, 1, "a refusal is final");
+  // B2's own words (2026-12-23), so that hosts are told to wait instead of to try again.
+  const usedUp = fakeBackblaze(() => new Response(
+    "<Error><Code>AccessDenied</Code><Message>Cannot download file, download bandwidth or transaction (Class B) cap exceeded. See the Caps &amp; Alerts page to increase your cap.</Message></Error>",
+    { status: 403 },
+  ));
+  await assert.rejects(usedUp.bucket.get("a"), UsedUpError);
+  await assert.rejects(usedUp.bucket.size("a"), UsedUpError);
 });
 
 test("a removed file doesn't come back as it was before", async () => {
@@ -267,9 +281,9 @@ test("a removed file doesn't come back as it was before", async () => {
   await bucket.remove("map-list/a.json");
 });
 
-test("the bucket's list is only read again where it changed", async () => {
+test("the bucket's list is only read again where it changed", async (t) => {
   const { bucket, asked, files } = fakeBackblaze();
-  const store = new BucketLibraryStore(bucket);
+  const store = new BucketLibraryStore(bucket, await tempDisk(t));
   assert.equal(await store.saveCodes(), null);
   files.set("save-codes.json", new TextEncoder().encode('{"20000":"date"}'));
   assert.deepEqual(await store.saveCodes(), { 20000: "date" });
@@ -289,7 +303,7 @@ test("the bucket's list is only read again where it changed", async () => {
 for (const kind of ["folder", "bucket"]) test(`the server only stores whole, honest, new versions (${kind})`, async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "mod-library-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  const store = kind === "folder" ? new LocalLibraryStore(root) : new BucketLibraryStore(fakeBackblaze().bucket);
+  const store = kind === "folder" ? new LocalLibraryStore(root) : new BucketLibraryStore(fakeBackblaze().bucket, await tempDisk(t));
   const print = "a".repeat(64);
   const bytes = new Uint8Array([1, 2, 3]);
   const sha = Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
@@ -330,6 +344,73 @@ for (const kind of ["folder", "bucket"]) test(`the server only stores whole, hon
   assert.equal((await store.versions()).length, 5, "several hosts adding at once lose nothing");
 });
 
+test("a mod is downloaded once for everyone, in stretches", async (t) => {
+  const { bucket, files, asked } = fakeBackblaze();
+  const disk = await tempDisk(t);
+  const print = "a".repeat(64);
+  const pictures = Uint8Array.from({ length: 700_000 }, (_, index) => index % 251);
+  const texts = Uint8Array.from({ length: 600_000 }, (_, index) => index % 7);
+  files.set(`mods/${print}/pictures-0`, pictures).set(`mods/${print}/texts-0`, texts);
+  const host = async (store) => {
+    const places = [[0, 10], [5000, 6000], [262_000, 400], [699_990, 10], [300_000, 9]];
+    const read = await Promise.all(places.map(([start, size]) => store.readFile(print, "pictures-0", start, size)));
+    for (const [index, [start, size]] of places.entries()) assert.deepEqual(read[index], pictures.slice(start, start + size));
+    assert.deepEqual(new Uint8Array(await store.readFile(print, "texts-0", 0, texts.length)), texts);
+  };
+  const store = new BucketLibraryStore(bucket, disk);
+  await host(store);
+  assert.equal(asked.length, 4, "three stretches of pictures, and the texts in one go");
+  await host(store);
+  await host(new BucketLibraryStore(bucket, new DiskCache(disk.folder, 1e9)));
+  assert.equal(asked.length, 4, "nothing again, not for the next host and not after a restart");
+
+  // Added again after it was removed, its pictures may lie elsewhere in the file.
+  await store.removeFile(print, "pictures-0");
+  await assert.rejects(store.readFile(print, "pictures-0", 0, 10), /gone/);
+  await store.putFile(print, "pictures-0", new Uint8Array(20).fill(9));
+  assert.deepEqual([...(await store.readFile(print, "pictures-0", 0, 3))], [9, 9, 9]);
+});
+
+test("the disk keeps the most used files, inside its size", async (t) => {
+  const disk = await tempDisk(t, 100);
+  let loads = 0;
+  const load = (size, value = 1) => async () => ((loads += 1), new Uint8Array(size).fill(value));
+  await Promise.all(Array.from({ length: 10 }, () => disk.get("a", load(40))));
+  assert.equal(loads, 1, "ten at once share one download");
+  await disk.get("b", load(40));
+  await disk.get("a", load(40));
+  await disk.get("c", load(40));
+  assert.deepEqual((await fs.readdir(disk.folder)).sort(), ["a", "c"], "b was used the least");
+  assert.equal((await disk.get("huge", load(101))).length, 101);
+  assert.deepEqual((await fs.readdir(disk.folder)).sort(), ["a", "c"], "too big to keep, but still answered");
+  assert.equal(await disk.get("missing", async () => null), null);
+  await assert.rejects(disk.get("bad", async () => { throw new Error("offline"); }), /offline/);
+  assert.equal((await disk.get("bad", load(5))).length, 5, "a failed download isn't remembered");
+  for (const name of ["../a", "a/b", ""]) assert.throws(() => disk.get(name, load(1)), /Not a name/);
+
+  // Left by an earlier run: one cut short, one half written, and too much in all.
+  await fs.writeFile(path.join(disk.folder, "a"), new Uint8Array(3));
+  loads = 0;
+  assert.equal((await disk.get("a", load(40))).length, 40);
+  assert.equal(loads, 1, "a file of another size isn't trusted");
+  await fs.writeFile(path.join(disk.folder, "d.123.tmp"), "half");
+  const smaller = new DiskCache(disk.folder, 50);
+  await smaller.get("e", load(1));
+  const left = await fs.readdir(disk.folder);
+  assert.ok(!left.some((name) => name.endsWith(".tmp")) && left.includes("e"));
+  assert.ok((await Promise.all(left.map(async (name) => (await fs.stat(path.join(disk.folder, name))).size))).reduce((sum, size) => sum + size, 0) <= 50);
+});
+
+test("without a usable disk every file still arrives", async (t) => {
+  const { folder } = await tempDisk(t);
+  await fs.writeFile(path.join(folder, "file"), "not a folder");
+  const warned = t.mock.method(console, "warn", () => {});
+  const disk = new DiskCache(path.join(folder, "file"), 100);
+  for (const name of ["a", "a", "b"]) assert.equal((await disk.get(name, async () => new Uint8Array(4))).length, 4);
+  await disk.forget("a");
+  assert.equal(warned.mock.callCount(), 1, "said once, not for every file");
+});
+
 test("hosts and mod developers of any server get in, nobody else", () => {
   const server = (id, more = {}) => ({ id, isHost: false, roleIds: new Set(["10"]), developerRoles: ["77"], ...more });
   const developer = { roleIds: new Set(["10", "77"]) };
@@ -344,9 +425,9 @@ test("hosts and mod developers of any server get in, nobody else", () => {
   assert.deepEqual(libraryAccess([server("1"), server("2", developer)], "1"), { guildId: "2", as: "developer" });
 });
 
-test("the library stays inside the free storage", async () => {
+test("the library stays inside the free storage", async (t) => {
   const { bucket, files } = fakeBackblaze();
-  const store = new BucketLibraryStore(bucket);
+  const store = new BucketLibraryStore(bucket, await tempDisk(t));
   const niko = { id: "42", name: "Niko", guildId: "1" };
   const bytes = new Uint8Array([1, 2, 3]);
   const sha = Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
@@ -375,7 +456,7 @@ for (const kind of ["folder", "bucket"]) test(`tidying removes what is left over
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "mod-library-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const { bucket, files } = fakeBackblaze();
-  const store = kind === "folder" ? new LocalLibraryStore(root) : new BucketLibraryStore(bucket);
+  const store = kind === "folder" ? new LocalLibraryStore(root) : new BucketLibraryStore(bucket, await tempDisk(t));
   const put = async (letter, more) => {
     await store.putFile(letter.repeat(64), "texts-0", new Uint8Array([1, 2, 3]));
     if (more) await store.saveVersion(version({ fingerprint: letter.repeat(64), files: [{ name: "texts-0", size: 3 }], ...more }));

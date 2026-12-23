@@ -1,3 +1,4 @@
+import { UsedUpError } from "./bucket.ts";
 import { LibraryRequestError } from "./libraryRequests.ts";
 import { getLibraryStore, type LibraryStore } from "./libraryStore.ts";
 import { getLibraryUser, type LibraryUser } from "./libraryUser.ts";
@@ -16,6 +17,7 @@ export async function libraryRoute(work: (store: LibraryStore, user: LibraryUser
   } catch (error) {
     if (error instanceof LibraryRequestError) return refuse(error.status, error.message);
     console.error("[mod-library]", error);
+    if (error instanceof UsedUpError) return refuse(503, "The mod library has reached its limit for today. It works again after midnight UTC.");
     return refuse(503, "The mod library can't be reached right now. Try again shortly.");
   }
 }
