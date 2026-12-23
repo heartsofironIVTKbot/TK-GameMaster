@@ -21,7 +21,7 @@ import {
 } from "@/lib/archiveTypes";
 import { HOME_GUILD_ID } from "@/lib/currentGuild";
 import { readGameMap, type GameMap } from "@/lib/customMaps/gameMap";
-import { getSavedMaps } from "@/lib/customMaps/savedMapStore";
+import { flagsOfGame } from "@/lib/customMaps/savedMapStore";
 import { parseBigJson } from "@/lib/attendance";
 import { getPool } from "@/lib/db";
 import { lookupMembers } from "@/lib/memberDirectory";
@@ -453,23 +453,12 @@ function layoutOf(game: RawArchiveGame): [string, string[]][] {
   return [];
 }
 
-/** The flags of the game's custom map, by tag. Without them the page still works. */
-async function flagsFor(game: RawArchiveGame): Promise<Record<string, string>> {
-  if (!game.custom_map) return {};
-  try {
-    return (await getSavedMaps()?.flags(game.custom_map.id)) ?? {};
-  } catch (error) {
-    console.error("[archive] custom map flags failed:", error);
-    return {};
-  }
-}
-
-function sectionsOf(game: RawArchiveGame, names: NameMap, status: ArchiveStatus, flags: Record<string, string> = {}): ArchiveSection[] {
+function sectionsOf(game: RawArchiveGame, names: NameMap, status: ArchiveStatus, flags: Record<string, string> | null = null): ArchiveSection[] {
   const map = game.custom_map;
   const flagOf = (nation: string): Pick<ArchiveRow, "tag" | "flag_url"> => {
     if (!map) return { tag: tagOf(nation) };
     const tag = map.tags[map.nations.indexOf(nation)] ?? null;
-    return { tag, flag_url: (tag && flags[tag]) || null };
+    return { tag, flag_url: (tag && flags?.[tag]) || null };
   };
   // Custom maps have one name per nation. "Russian Empire" isn't the Soviet Union there.
   const plainName = map ? (nation: string) => nation : canonicalName;
@@ -680,7 +669,7 @@ export async function listArchiveGames(query: ArchiveQuery): Promise<ArchiveList
 export async function getArchiveGame(id: string, viewerId: string | null): Promise<ArchiveGameDetail | null> {
   const game = await loadRawArchiveGame(id);
   if (!game || !isArchived(game)) return null;
-  const [names, servers, flags] = await Promise.all([loadNames([game]), loadServers([game.guild_id]), flagsFor(game)]);
+  const [names, servers, flags] = await Promise.all([loadNames([game]), loadServers([game.guild_id]), flagsOfGame(game.custom_map)]);
   const server = servers.get(game.guild_id) ?? { id: game.guild_id, name: "Discord server", icon_url: null };
   const status = statusOf(game);
   const sections = sectionsOf(game, names, status, flags);

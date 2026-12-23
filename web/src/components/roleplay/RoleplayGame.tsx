@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Avatar from "@/components/database/Avatar";
 import { ArrowLeft, ScrollText, Search } from "lucide-react";
 import { Spinner } from "@/components/schedule/ui";
-import { searchTerms, type RpGameDetail, type RpLine, type RpPlayer } from "@/lib/rpArchiveTypes";
+import { flagSrc, searchTerms, type RpGameDetail, type RpLine, type RpPlayer } from "@/lib/rpArchiveTypes";
 import { Flag, ModeBadge, RpHeader, ServerChip, VerdictBadge, playedOn, words } from "./shared";
 
 /**
@@ -127,6 +127,7 @@ function GameView({ game }: { game: RpGameDetail }) {
             <PlayerCard
               key={player.key}
               player={player}
+              flags={game.flags}
               onRead={() => {
                 setFocusTag(player.tag);
                 document.getElementById("rp-log")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -154,7 +155,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function PlayerCard({ player, onRead }: { player: RpPlayer; onRead: () => void }) {
+function PlayerCard({ player, flags, onRead }: { player: RpPlayer; flags: RpGameDetail["flags"]; onRead: () => void }) {
   const [more, setMore] = useState(false);
   const shown = more ? player.snippets : player.snippets.slice(0, 1);
   const share = player.words > 0 ? Math.round((player.ic_words / player.words) * 100) : 0;
@@ -165,7 +166,7 @@ function PlayerCard({ player, onRead }: { player: RpPlayer; onRead: () => void }
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold text-ink-100">{player.name}</p>
           <p className="flex items-center gap-1.5 truncate text-xs text-ink-400">
-            <Flag tag={player.tag} className="h-3.5 w-5" />
+            <Flag tag={player.tag} src={flagSrc(flags, player.tag)} className="h-3.5 w-5" />
             {player.nation}
             {player.role === "COOP" ? ", co-op" : ""}
             {player.left_early ? ", left early" : ""}
@@ -286,7 +287,7 @@ function LogView({ game, focusTag, onFocusTag }: { game: RpGameDetail; focusTag:
             </NationChip>
             {nations.map((nation) => (
               <NationChip key={nation.tag} active={focusTag === nation.tag} onClick={() => onFocusTag(focusTag === nation.tag ? null : nation.tag)}>
-                <Flag tag={nation.tag} className="h-3 w-[18px]" />
+                <Flag tag={nation.tag} src={flagSrc(game.flags, nation.tag)} className="h-3 w-[18px]" />
                 {nation.name}
                 <span className="text-ink-500">{nation.count}</span>
               </NationChip>
@@ -303,7 +304,14 @@ function LogView({ game, focusTag, onFocusTag }: { game: RpGameDetail; focusTag:
         ) : (
           <ol className="font-[450]">
             {shown.slice(0, limit).map((line, index) => (
-              <LogLine key={line.n} line={line} terms={terms} fileChanged={index > 0 && shown[index - 1].file !== line.file} files={game.files} />
+              <LogLine
+                key={line.n}
+                line={line}
+                terms={terms}
+                fileChanged={index > 0 && shown[index - 1].file !== line.file}
+                files={game.files}
+                flags={game.flags}
+              />
             ))}
           </ol>
         )}
@@ -347,11 +355,13 @@ function LogLine({
   terms,
   fileChanged,
   files,
+  flags,
 }: {
   line: RpLine;
   terms: string[];
   fileChanged: boolean;
   files: RpGameDetail["files"];
+  flags: RpGameDetail["flags"];
 }) {
   if (line.tag === null && line.text.startsWith("=====")) return null;
   return (
@@ -370,7 +380,7 @@ function LogLine({
         <span className="w-10 shrink-0 select-none pt-0.5 text-right text-[10px] tabular-nums text-ink-600">{line.n}</span>
         {line.tag ? (
           <span className="flex w-36 shrink-0 items-start gap-1.5 truncate pt-0.5 sm:w-44">
-            <Flag tag={line.tag} className="mt-0.5 h-3 w-[18px]" />
+            <Flag tag={line.tag} src={flagSrc(flags, line.tag)} className="mt-0.5 h-3 w-[18px]" />
             <span className="truncate text-xs font-semibold" style={{ color: tagColour(line.tag) }} title={line.speaker ?? line.tag}>
               {line.speaker || line.tag}
             </span>

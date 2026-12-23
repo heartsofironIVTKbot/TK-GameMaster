@@ -1,6 +1,8 @@
 import type { RowDataPacket } from "mysql2";
 import { readChatLogs } from "@/lib/chatLogs";
 import { HOME_GUILD_ID } from "@/lib/currentGuild";
+import { readGameMap, type GameMap } from "@/lib/customMaps/gameMap";
+import { flagsOfGame } from "@/lib/customMaps/savedMapStore";
 import { getPool } from "@/lib/db";
 import { lookupMembers } from "@/lib/memberDirectory";
 import { demoRpGames } from "@/lib/rpArchiveDemo";
@@ -41,6 +43,7 @@ export interface RawRpGame {
   guild_id: string;
   analysis: Record<string, unknown>;
   given: Record<string, unknown>;
+  custom_map?: GameMap | null;
 }
 
 interface Indexed {
@@ -83,6 +86,7 @@ interface GameRow extends RowDataPacket {
   original: string | null;
   ai: string | null;
   given: string | null;
+  custom_map: string | null;
 }
 
 const GAME_SELECT = `SELECT g.thread_id, g.mode, g.thread_name, g.start_timestamp, CAST(g.host_id AS CHAR) AS host_id,
@@ -90,7 +94,8 @@ const GAME_SELECT = `SELECT g.thread_id, g.mode, g.thread_name, g.start_timestam
     JSON_UNQUOTE(JSON_EXTRACT(g.game_data, '$.lobby_thread_id')) AS lobby,
     JSON_UNQUOTE(JSON_EXTRACT(g.game_data, '$.original_thread_id')) AS original,
     CAST(JSON_EXTRACT(g.game_data, '$.ai_analysis') AS CHAR) AS ai,
-    CAST(JSON_EXTRACT(g.game_data, '$.ai_rewards_given') AS CHAR) AS given
+    CAST(JSON_EXTRACT(g.game_data, '$.ai_rewards_given') AS CHAR) AS given,
+    CAST(JSON_EXTRACT(g.game_data, '$.custom_map') AS CHAR) AS custom_map
   FROM games g`;
 
 function fromRow(row: GameRow): RawRpGame {
@@ -106,6 +111,7 @@ function fromRow(row: GameRow): RawRpGame {
     guild_id: row.guild_id ?? HOME_GUILD_ID,
     analysis: parseJson(row.ai),
     given: parseJson(row.given),
+    custom_map: readGameMap(row.custom_map),
   };
 }
 
@@ -328,10 +334,11 @@ export async function listRpGames(query: RpQuery): Promise<RpListResponse> {
 export async function getRpGame(id: string): Promise<RpGameDetail | null> {
   const game = await loadRawGame(id);
   if (!game) return null;
-  const [names, servers, files] = await Promise.all([
+  const [names, servers, files, flags] = await Promise.all([
     loadNames([game]),
     loadServers([game.guild_id]),
     readChatLogs(game.keys).catch(() => []),
+    flagsOfGame(game.custom_map),
   ]);
   const players = playersOf(game, names);
   const server = servers.get(game.guild_id) ?? { id: game.guild_id, name: "Discord server", icon_url: null };
@@ -356,6 +363,7 @@ export async function getRpGame(id: string): Promise<RpGameDetail | null> {
     files: fileInfo,
     lines,
     truncated,
+    flags,
     graded_at: num(game.analysis.at),
   };
 }

@@ -363,6 +363,38 @@ check("Custom map: the AI is told its name and what its tags mean",
 check("Normal games: the mode's nations, and no word of an own map",
       "- SOV: Soviet Union" in asked[1] and "- NEP: Kingdom of Nepal" in asked[1] and "its own map" not in asked[1])
 
+# ---- Posting the log in Discord ----------------------------------------------
+class LogChannel:
+    def __init__(self, broken=False):
+        self.broken, self.sent = broken, 0
+
+    async def send(self, **_kwargs):
+        if self.broken:
+            raise RuntimeError("Missing Access")
+        self.sent += 1
+
+
+class LogBot:
+    def __init__(self, channel):
+        self.channel = channel
+
+    def get_channel(self, _id):
+        return self.channel
+
+    def get_guild(self, _id):
+        return None
+
+
+real = gm.bot, gm.MODE_CONFIG, gm._public_log_channel_for_base
+works, broken = LogChannel(), LogChannel(broken=True)
+outcomes = []
+for channel_id, channel in [(0, None), (5, works), (5, broken), (5, None)]:
+    gm.bot, gm.MODE_CONFIG = LogBot(channel), {"Roleplay": {"public_log_channel_id": channel_id}}
+    gm._public_log_channel_for_base = lambda _base: 0
+    outcomes.append(asyncio.run(gm._archive_game_chat_log({"mode": "Roleplay", "reservations": {}}, "9", [{"filename": "a.txt", "content": "x"}]))[0])
+gm.bot, gm.MODE_CONFIG, gm._public_log_channel_for_base = real
+check("Log in Discord: no channel set, posted, refused and gone are told apart", outcomes == [None, True, False, False] and works.sent == 1, outcomes)
+
 failed = [name for name, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")
 sys.exit(1 if failed else 0)

@@ -550,12 +550,14 @@ function LiveCard({
   busy: boolean;
   onEnd: () => void;
 }) {
-  const ending = game.phase === "ending";
+  // Being ended right now, or left half-way (then the host can finish it).
+  const working = game.phase === "ending" && (busy || game.in_flight === "game_end");
+  const stuck = game.phase === "ending" && !working;
   const confirmed = game.roster.filter((player) => player.confirmed).length;
   return (
     <section data-tour="games.live" className="gm-plate grid gap-5 p-4 sm:p-[18px] xl:grid-cols-[minmax(0,1fr)_330px]">
       <div>
-        <CardTitle icon={Radio} title={ending ? "Ending" : "Live game"} />
+        <CardTitle icon={Radio} title={game.phase === "ending" ? "Ending" : "Live game"} />
         <p className="mb-3.5 text-[13px] text-ink-400">
           Follow who&apos;s in voice and fix mistakes on the{" "}
           <Link href={`/attendance?game=${game.id}`} className="font-semibold text-brand-400 hover:underline">
@@ -571,8 +573,9 @@ function LiveCard({
         </div>
       </div>
       <div className="space-y-2.5">
-        <CardTitle icon={FlagTriangleRight} title={ending ? "Finish ending" : "End the game"} tone="danger" />
-        {ending && (
+        <CardTitle icon={FlagTriangleRight} title={stuck ? "Finish ending" : working ? "Ending the game" : "End the game"} tone="danger" />
+        {working && <p className="text-xs leading-snug text-ink-400">The bot is ending this game. That can take a minute.</p>}
+        {stuck && (
           <p className="text-xs leading-snug text-yellow-200">
             The last end didn&apos;t finish (the bot may have restarted). Ending again picks up where it stopped.
           </p>
@@ -591,7 +594,7 @@ function LiveCard({
           }}
         />
         {canEnd ? (
-          <SubmitButton label={ending ? "Finish ending the game" : "End game"} danger busy={busy} disabled={busy} onConfirm={onEnd} />
+          <SubmitButton label={stuck ? "Finish ending the game" : "End game"} danger busy={busy || working} disabled={busy || working} onConfirm={onEnd} />
         ) : (
           <p className="text-xs text-ink-500">Only the game&apos;s host or Host Management can end it.</p>
         )}

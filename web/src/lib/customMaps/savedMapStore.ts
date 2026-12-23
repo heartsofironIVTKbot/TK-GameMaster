@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import { Bucket, readBucketSettings, type BucketEntry } from "../modLibrary/bucket.ts";
 import { ByteCache } from "../modLibrary/byteCache.ts";
-import { MAP_ID } from "./gameMap.ts";
+import { MAP_ID, type GameMap } from "./gameMap.ts";
 import { findPicture, PICTURES_NAME, type SavedMap } from "./savedMap.ts";
 
 const unpack = promisify(gunzip);
@@ -195,4 +195,16 @@ export function getSavedMaps(): SavedMapStore | null {
     store = new SavedMapStore(settings ? new Bucket(settings) : new LocalShelf(path.join(/* turbopackIgnore: true */ process.cwd(), ".mod-library")));
   }
   return store;
+}
+
+/** The flags of a game's custom map, by tag. Null: it was played on its mode's
+ * own map. A page still works without them, so a failure is only logged. */
+export async function flagsOfGame(map: Pick<GameMap, "id"> | null | undefined): Promise<Record<string, string> | null> {
+  if (!map) return null;
+  try {
+    return (await getSavedMaps()?.flags(map.id)) ?? {};
+  } catch (error) {
+    console.error("[custom maps] flags failed:", error);
+    return {};
+  }
 }

@@ -97,8 +97,15 @@ export interface RpGameDetail {
   lines: RpLine[];
   /** Lines were left out because the log is very long. */
   truncated: boolean;
+  /** The nations' flags by tag, when the game had its own map. */
+  flags: Record<string, string> | null;
   graded_at: number;
 }
+
+/** A nation's flag picture. Undefined: the site's own for that tag. Null: none,
+ * because on a custom map a tag can be another country ("ENG" the Union of Britain). */
+export const flagSrc = (flags: RpGameDetail["flags"], tag: string): string | null | undefined =>
+  flags ? (flags[tag] ?? null) : undefined;
 
 // ---- Reading a chat log (mirrors bot.py.py) -----------------------------------
 

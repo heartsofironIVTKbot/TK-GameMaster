@@ -24107,14 +24107,15 @@ def _rp_page_url(game_id: str) -> str:
     return f"{WEB_SITE_URL}/roleplay/{game_id}"
 
 
-async def _archive_game_chat_log(game: dict, key: str, files: list[dict]) -> tuple[bool, int]:
-    """Post the log files to the mode's public archive and tell the players (once per set of files)."""
+async def _archive_game_chat_log(game: dict, key: str, files: list[dict]) -> tuple[bool | None, int]:
+    """Post the log files to the mode's public archive and tell the players (once per set of files).
+    Returns (posted, players told). posted is None when the server has no channel for it."""
     mode = game.get("mode", "Roleplay")
     archive_id = (MODE_CONFIG.get(mode) or {}).get("public_log_channel_id") or _public_log_channel_for_base(
         game.get("base_mode", "Roleplay")
     )
     channel = bot.get_channel(int(archive_id)) if archive_id else None
-    posted = False
+    posted = False if archive_id else None
     if channel is not None:
         lobby_ref = game.get("lobby_thread_id") or game.get("original_thread_id") or key
         content = (
@@ -24197,7 +24198,12 @@ async def _run_web_game_log_analysis(request_id: str, actor, key: str, game: dic
             notes = []
             if first_time:
                 posted, notified = await _archive_game_chat_log(target, key, files)
-                notes.append("Archived the log in the public log channel." if posted else "Couldn't post to the public log archive.")
+                if posted is None:
+                    notes.append("The log is on the website only: this server has no Discord channel for it (server setup, Live game posts).")
+                elif posted:
+                    notes.append("Archived the log in the public log channel.")
+                else:
+                    notes.append("Couldn't post the log in its Discord channel. Check that GameMaster can write there. It is on the website.")
                 notes.append(f"Told {notified} player(s) where to read the roleplay and their result.")
             host_log = _audit_channel()
             if host_log is not None:

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { OOC_WORDS, isOocText, parseLogLine, searchTerms, verdictOf, verdictRank } from "../src/lib/rpArchiveTypes.ts";
+import { OOC_WORDS, flagSrc, isOocText, parseLogLine, searchTerms, verdictOf, verdictRank } from "../src/lib/rpArchiveTypes.ts";
 
 test("a log line: tag, in-game name and text", () => {
   assert.deepEqual(parseLogLine("GERWilhelm: The Reich marches west."), {
@@ -24,6 +24,13 @@ test("HOI4's invisible control characters don't hide the tag", () => {
   const line = parseLogLine("[19:17] (\u0012PHIBranko1): And welcome back to our rp game\r");
   assert.deepEqual(line, { tag: "PHI", speaker: "Branko1", text: "And welcome back to our rp game", ooc: false });
   assert.equal(parseLogLine("\u0012GERWilhelm: The Reich\u0011 marches.").text, "The Reich marches.");
+});
+
+test("flags: a custom map's own, never the standard one for that tag", () => {
+  assert.equal(flagSrc(null, "ENG"), undefined, "the mode's own map: the site's flag");
+  const flags = { ENG: "/api/custom-maps/x/picture/1" };
+  assert.equal(flagSrc(flags, "ENG"), "/api/custom-maps/x/picture/1");
+  assert.equal(flagSrc(flags, "MEN"), null);
 });
 
 test("system lines and joins aren't anyone's roleplay", () => {

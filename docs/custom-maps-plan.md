@@ -134,8 +134,9 @@ calendar's "Game controls" button opened the wrong game.
    nations on the map from step 2), because it only knew the base game's names.
    Fixed 23 Dec, for the mods' own maps too: it uses the tags of the game's map
    (`_game_nation_tags`; `MAP_NATION_TAGS` comes from
-   `scripts/export_map_nations.py`). Needs a bot restart. Not tried yet with a
-   real chat log from a custom map.
+   `scripts/export_map_nations.py`). Tried live the same day on the test server:
+   a whole game on the map from step 2, ended normally, with a made-up chat log.
+   Found there and fixed: the roleplay page showed the standard flags.
 4. After that, Niko decides when TommyKay's server gets it: both `OPEN_ON`
    (`gameMap.ts`) and `CUSTOM_MAPS_GUILD_ID` (bot).
 
