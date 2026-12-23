@@ -1,8 +1,7 @@
 import type { RowDataPacket } from "mysql2";
-import { botNationName } from "@/lib/botNation";
 import { getPool } from "@/lib/db";
+import { gameNations } from "@/lib/gameNations";
 import { mapAccessFor } from "@/lib/mapAccess";
-import { moderationOptions } from "@/lib/playerIndex";
 import { gameClosedRefusal, nationRefusal, parseGameData, type RuleGame } from "@/lib/reserveRules";
 import { isSchedulerDemo } from "@/lib/scheduleStore";
 import tagToSlotJson from "@/lib/tag_to_slot.json";
@@ -39,16 +38,16 @@ async function check(threadId: string, userId: string, tag: string): Promise<str
   const gameData = parseGameData(game.game_data);
   const closed = gameClosedRefusal(game, gameData);
   if (closed) return closed.message;
-  const options = await moderationOptions(game.guild_id ?? undefined).catch(() => null);
-  const lists = options?.mode_nations?.[String(game.mode ?? "")];
-  const slot = botNationName(lists, tag, tagToSlot[tag] ?? tag);
+  const nations = await gameNations(game.guild_id ?? undefined, String(game.mode ?? ""), gameData.custom_map);
+  const slot = nations.slotOf(tag, tagToSlot[tag] ?? tag);
+  if (slot === null) return "That nation isn't playable in this game";
   const refusal = await nationRefusal(getPool(), {
     game,
     gameData,
     slot,
     mapTag: tag,
     userId,
-    modeMajors: lists?.majors ?? null,
+    modeMajors: nations.lists?.majors ?? null,
   });
   return refusal?.message ?? null;
 }

@@ -5,7 +5,7 @@ import type { Nation } from "@/lib/mapReader/nations";
 import type { MapReader } from "@/lib/mapReader/workerClient";
 
 /** One nation as the live map would show it. Mount it with the tag as key. */
-export default function LabNation({ nation, reader }: { nation: Nation; reader: MapReader }) {
+export default function NationPreview({ nation, reader }: { nation: Nation; reader: MapReader }) {
   const [pictures, setPictures] = useState<Record<string, string>>({});
 
   useEffect(() => {

@@ -25,6 +25,8 @@
  * crashing.
  */
 
+import type { DrawnMap } from "@/lib/customMaps/gameMap";
+import { mapAddress } from "@/lib/customMaps/savedMap";
 import { modeOption } from "@/lib/scheduleOptions";
 
 /** Party share map keyed by the game's own party keys — the four vanilla
@@ -146,8 +148,8 @@ export const MODERN_GROUP_LABEL = "Modern Day";
 /** Group of vanilla-based historical multiplayer mods (each own map). */
 export const HISTORICAL_GROUP_LABEL = "Historical";
 
-/** Scenario identifiers. Keep in sync with the SCENARIOS registry below. */
-export type ScenarioId =
+/** The maps that come with the site. Keep in sync with the SCENARIOS registry below. */
+export type ModeScenarioId =
   | "vanilla_1936"
   | "road_to_56"
   | "kaiserreich"
@@ -158,6 +160,11 @@ export type ScenarioId =
   | "oak"
   | "horst"
   | "bffu";
+
+/** A host's own map (docs/custom-maps-plan.md): "custom:" and the map's id. */
+export type CustomScenarioId = `custom:${string}`;
+
+export type ScenarioId = ModeScenarioId | CustomScenarioId;
 
 /** Scenario grouping: variants of one group share a TopBar sub-toggle. */
 export type ScenarioGroup = "classic" | "modern" | "historical";
@@ -307,9 +314,11 @@ export interface ScenarioDefinition {
       map's tags. Keyed by MAP tag -> scenario nation key (e.g. NV's PRC is
       mainland China, which the canonical map tags CHI, so ``CHI: "PRC"``). */
   tagAliases?: Record<string, string>;
+  /** Custom maps: the majors its host picked. */
+  majorTags?: ReadonlySet<string>;
 }
 
-export const SCENARIOS: Record<ScenarioId, ScenarioDefinition> = {
+export const SCENARIOS: Record<ModeScenarioId, ScenarioDefinition> = {
   vanilla_1936: {
     id: "vanilla_1936",
     label: VANILLA_1936_LABEL,
@@ -380,10 +389,26 @@ export const SCENARIOS: Record<ScenarioId, ScenarioDefinition> = {
   },
 };
 
-export const DEFAULT_SCENARIO: ScenarioId = "vanilla_1936";
+export const DEFAULT_SCENARIO: ModeScenarioId = "vanilla_1936";
+
+const customScenarios = new Map<ScenarioId, ScenarioDefinition>();
+
+export const isCustomScenario = (id: ScenarioId): id is CustomScenarioId => id.startsWith("custom:");
+
+/** Make a host's map known to this page, before showing it. */
+export function customScenario(map: DrawnMap): CustomScenarioId {
+  const id: CustomScenarioId = `custom:${map.id}`;
+  // A saved map never changes.
+  if (!customScenarios.has(id)) customScenarios.set(id, { id, label: map.name, mapUrl: `${mapAddress(map.id)}/map`, majorTags: new Set(map.majorTags) });
+  return id;
+}
+
+export function scenarioOf(id: ScenarioId): ScenarioDefinition {
+  return (isCustomScenario(id) ? customScenarios.get(id) : SCENARIOS[id]) ?? SCENARIOS[DEFAULT_SCENARIO];
+}
 
 export const SCENARIO_OPTIONS = (
-  Object.keys(SCENARIOS) as ScenarioId[]
+  Object.keys(SCENARIOS) as ModeScenarioId[]
 ).map((id) => ({ id, label: SCENARIOS[id].label }));
 
 /** Options for the TopBar's main scenario select: the classic scenarios plus
@@ -403,14 +428,14 @@ export function groupVariantOptions(group: ScenarioGroup) {
 }
 
 /** The default variant selected when the user picks a group entry. */
-export const GROUP_DEFAULTS: Record<Exclude<ScenarioGroup, "classic">, ScenarioId> = {
+export const GROUP_DEFAULTS: Record<Exclude<ScenarioGroup, "classic">, ModeScenarioId> = {
   modern: "modern_md",
   historical: "tfb",
 };
 
 /** The active scenario's group (undefined for the classic scenarios). */
 export function scenarioGroupOf(id: ScenarioId): ScenarioGroup | undefined {
-  return SCENARIOS[id]?.group;
+  return scenarioOf(id).group;
 }
 
 /**
@@ -419,7 +444,7 @@ export function scenarioGroupOf(id: ScenarioId): ScenarioGroup | undefined {
  * the Road to 56 Workshop mod — and everything else that resolves to the
  * Roleplay family falls back to it too.
  */
-const MODE_ALIASES: Record<ScenarioId, string[]> = {
+const MODE_ALIASES: Record<ModeScenarioId, string[]> = {
   vanilla_1936: ["vanilla", "historical"],
   road_to_56: ["road to 56", "r56", "roleplay"],
   kaiserreich: ["kaiserreich", "kr"],
@@ -450,12 +475,17 @@ export function scenarioIdFromMode(mode: string | null | undefined): ScenarioId 
   if (exact) return exact;
   const folded = mode.trim().toLowerCase();
   for (const generic of [false, true]) {
-    for (const id of Object.keys(MODE_ALIASES) as ScenarioId[]) {
+    for (const id of Object.keys(MODE_ALIASES) as ModeScenarioId[]) {
       const aliases = MODE_ALIASES[id].filter((alias) => GENERIC_MODE_ALIASES.has(alias) === generic);
       if (aliases.some((alias) => folded.includes(alias))) return id;
     }
   }
   return null;
+}
+
+/** The map a game is played on: its host's own, else its mode's. */
+export function scenarioIdOf(game: { mode: string | null; custom_map?: DrawnMap | null }): ScenarioId | null {
+  return game.custom_map ? customScenario(game.custom_map) : scenarioIdFromMode(game.mode);
 }
 
 // --- Small, dependency-free image helpers ---------------------------------
@@ -490,7 +520,7 @@ export function placeholderFlag(tag: string): string {
   return svgDataUri(svg);
 }
 
-function placeholderPortrait(name: string, seed: string): string {
+export function placeholderPortrait(name: string, seed: string): string {
   const color = seedColor(seed);
   const initials =
     name

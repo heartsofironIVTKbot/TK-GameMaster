@@ -3,6 +3,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Bucket, readBucketSettings } from "./bucket.ts";
+import { ByteCache } from "./byteCache.ts";
 import type { SaveCodes } from "../mapReader/binaryFormat.ts";
 import { FINGERPRINT, PART_NAME, type LibraryVersion } from "./libraryTypes.ts";
 
@@ -14,11 +15,27 @@ export interface LibraryStore {
   /** Null when there is no such file. */
   fileSize(fingerprint: string, name: string): Promise<number | null>;
   readFile(fingerprint: string, name: string, start: number, size: number): Promise<Uint8Array>;
+  /** Everything stored, also parts that were sent but never listed. */
+  parts(): Promise<StoredPart[]>;
+  removeFile(fingerprint: string, name: string): Promise<void>;
+  /** Off the list only: its files go with removeFile. */
+  unlist(fingerprint: string): Promise<void>;
   /** What the numbers in the game's normal saves mean. */
   saveCodes(): Promise<SaveCodes | null>;
 }
 
+export interface StoredPart {
+  fingerprint: string;
+  name: string;
+  size: number;
+  putAt: number;
+}
+
 const CODES = "save-codes.json";
+/** Pictures are asked for one by one, while Backblaze only answers so many
+ * questions a day for free. So a whole stretch is read and kept for a while. */
+const STRETCH = 1024 * 1024;
+const STRETCHES_IN_MEMORY = 32e6;
 
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 
@@ -41,10 +58,33 @@ export class LocalLibraryStore implements LibraryStore {
   }
 
   saveVersion(version: LibraryVersion): Promise<void> {
-    const save = this.saving.then(async () => {
-      const others = (await this.versions()).filter((known) => known.fingerprint !== version.fingerprint);
-      await this.write(this.index(), JSON.stringify([...others, version], null, 1));
-    });
+    return this.relist((versions) => [...versions.filter((known) => known.fingerprint !== version.fingerprint), version]);
+  }
+
+  unlist(fingerprint: string): Promise<void> {
+    return this.relist((versions) => versions.filter((known) => known.fingerprint !== fingerprint));
+  }
+
+  async parts(): Promise<StoredPart[]> {
+    const folders = (await fs.readdir(this.root).catch(() => [])).filter((name) => FINGERPRINT.test(name));
+    const found = await Promise.all(
+      folders.map(async (fingerprint) => {
+        const names = (await fs.readdir(path.join(this.root, fingerprint))).filter((name) => PART_NAME.test(name));
+        return Promise.all(names.map(async (name) => {
+          const { size, mtimeMs } = await fs.stat(this.file(fingerprint, name));
+          return { fingerprint, name, size, putAt: mtimeMs };
+        }));
+      }),
+    );
+    return found.flat();
+  }
+
+  removeFile(fingerprint: string, name: string): Promise<void> {
+    return fs.rm(this.file(fingerprint, name), { force: true });
+  }
+
+  private relist(change: (versions: LibraryVersion[]) => LibraryVersion[]): Promise<void> {
+    const save = this.saving.then(async () => this.write(this.index(), JSON.stringify(change(await this.versions()), null, 1)));
     this.saving = save.catch(() => {});
     return save;
   }
@@ -106,6 +146,7 @@ export class BucketLibraryStore implements LibraryStore {
   private readonly bucket: Bucket;
   /** Entries already read, for as long as the bucket has them unchanged. */
   private known = new Map<string, { etag: string; version: LibraryVersion }>();
+  private readonly stretches = new ByteCache(STRETCHES_IN_MEMORY);
 
   constructor(bucket: Bucket) {
     this.bucket = bucket;
@@ -130,6 +171,22 @@ export class BucketLibraryStore implements LibraryStore {
     return this.bucket.put(`versions/${version.fingerprint}.json`, new TextEncoder().encode(JSON.stringify(version)));
   }
 
+  unlist(fingerprint: string): Promise<void> {
+    if (!FINGERPRINT.test(fingerprint)) throw new Error("Not a library version");
+    return this.bucket.remove(`versions/${fingerprint}.json`);
+  }
+
+  async parts(): Promise<StoredPart[]> {
+    return (await this.bucket.list("mods/")).flatMap(({ key, size, putAt }) => {
+      const [, fingerprint, name] = key.split("/");
+      return FINGERPRINT.test(fingerprint) && PART_NAME.test(name) ? { fingerprint, name, size, putAt } : [];
+    });
+  }
+
+  removeFile(fingerprint: string, name: string): Promise<void> {
+    return this.bucket.remove(this.file(fingerprint, name));
+  }
+
   putFile(fingerprint: string, name: string, bytes: Uint8Array): Promise<void> {
     return this.bucket.put(this.file(fingerprint, name), bytes);
   }
@@ -142,9 +199,23 @@ export class BucketLibraryStore implements LibraryStore {
   }
 
   async readFile(fingerprint: string, name: string, start: number, size: number): Promise<Uint8Array> {
-    const bytes = await this.bucket.get(this.file(fingerprint, name), { start, size });
-    if (!bytes) throw new Error("This library file is gone");
-    return bytes;
+    const key = this.file(fingerprint, name);
+    const gone = () => new Error("This library file is gone");
+    if (size >= STRETCH) {
+      const bytes = await this.bucket.get(key, { start, size });
+      if (!bytes) throw gone();
+      return bytes;
+    }
+    const first = Math.floor(start / STRETCH);
+    const last = Math.floor((start + size - 1) / STRETCH);
+    const parts = await Promise.all(
+      Array.from({ length: last - first + 1 }, (_, index) => {
+        const from = (first + index) * STRETCH;
+        return this.stretches.get(`${key}:${from}`, () => this.bucket.get(key, { start: from, size: STRETCH }));
+      }),
+    );
+    if (parts.some((part) => !part)) throw gone();
+    return new Uint8Array(Buffer.concat(parts as Uint8Array[])).subarray(start - first * STRETCH, start - first * STRETCH + size);
   }
 
   async saveCodes(): Promise<SaveCodes | null> {
@@ -160,11 +231,12 @@ export class BucketLibraryStore implements LibraryStore {
 
 let store: LibraryStore | null = null;
 
-/** Null on the live site, until it checks who may add mods. */
+/** Null when the library is off: on the live site, until the bucket's
+ * settings are there. */
 export function getLibraryStore(): LibraryStore | null {
-  if (process.env.NODE_ENV === "production") return null;
   if (!store) {
     const settings = readBucketSettings(process.env);
+    if (!settings && process.env.NODE_ENV === "production") return null;
     store = settings
       ? new BucketLibraryStore(new Bucket(settings))
       : new LocalLibraryStore(path.join(/* turbopackIgnore: true */ process.cwd(), ".mod-library"));

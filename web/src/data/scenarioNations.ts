@@ -15,12 +15,18 @@
 import { useEffect, useSyncExternalStore } from "react";
 import {
   DEFAULT_SCENARIO,
-  SCENARIOS,
   buildFallback,
+  isCustomScenario,
+  placeholderFlag,
+  placeholderPortrait,
+  scenarioOf,
   type CountryScenarioData,
+  type CustomScenarioId,
   type IdeologyInfo,
+  type ModeScenarioId,
   type ScenarioId,
 } from "./scenarioData";
+import { mapAddress, type SavedScenario } from "@/lib/customMaps/savedMap";
 
 export interface ScenarioNations {
   /** Scraped nations keyed by the scenario's own country tag. */
@@ -29,12 +35,14 @@ export interface ScenarioNations {
       for the ideology wheel. Absent on legacy datasets: the drawer falls
       back to the four vanilla families. */
   ideologies?: Record<string, IdeologyInfo>;
+  /** Custom maps bring their capitals; the others are in mapCapitals.json. */
+  capitals?: Record<string, number[]>;
 }
 
 type JsonModule = { default: unknown };
 
 // One literal import per file, so the bundler makes one chunk per scenario.
-const LOADERS: Record<ScenarioId, () => Promise<JsonModule>> = {
+const LOADERS: Record<ModeScenarioId, () => Promise<JsonModule>> = {
   vanilla_1936: () => import("./scenarios/vanilla_1936.json"),
   road_to_56: () => import("./scenarios/road_to_56.json"),
   kaiserreich: () => import("./scenarios/kaiserreich.json"),
@@ -51,6 +59,18 @@ const loaded = new Map<ScenarioId, ScenarioNations>();
 const pending = new Map<ScenarioId, Promise<ScenarioNations>>();
 const listeners = new Set<() => void>();
 
+/** A host's own map. Pictures its mods don't have get a stand-in. */
+async function loadCustom(id: CustomScenarioId): Promise<ScenarioNations> {
+  const answer = await fetch(`${mapAddress(id.slice("custom:".length))}/nations`);
+  if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+  const data = (await answer.json()) as SavedScenario;
+  for (const nation of Object.values(data.nations)) {
+    nation.flagUrl ||= placeholderFlag(nation.tag);
+    nation.leader.portraitUrl ||= placeholderPortrait(nation.leader.name, nation.tag);
+  }
+  return data;
+}
+
 /** The scraper writes ``{ nations, ideologies }``; older datasets are flat tag maps. */
 function normalise(raw: unknown): ScenarioNations {
   const data = raw as { nations?: Record<string, CountryScenarioData>; ideologies?: Record<string, IdeologyInfo> };
@@ -66,11 +86,8 @@ export function loadScenarioNations(id: ScenarioId): Promise<ScenarioNations> {
   if (ready) return Promise.resolve(ready);
   const inFlight = pending.get(id);
   if (inFlight) return inFlight;
-  const loader = LOADERS[id];
-  if (!loader) return Promise.resolve({ nations: {} });
-  const promise = loader()
-    .then((module) => {
-      const data = normalise(module.default);
+  const promise = (isCustomScenario(id) ? loadCustom(id) : LOADERS[id]().then((module) => normalise(module.default)))
+    .then((data) => {
       loaded.set(id, data);
       pending.delete(id);
       for (const listener of listeners) listener();
@@ -129,9 +146,7 @@ export function getCountryData(
   scenario: ScenarioId = DEFAULT_SCENARIO,
   data?: ScenarioNations | null,
 ): CountryScenarioData {
-  const definition = SCENARIOS[scenario];
-  if (!definition) return buildFallback(tag, (name ?? tag).trim() || tag);
-  const key = definition.tagAliases?.[tag] ?? tag;
+  const key = scenarioOf(scenario).tagAliases?.[tag] ?? tag;
   const scraped = (data ?? loaded.get(scenario))?.nations[key];
   if (scraped) return scraped;
   return buildFallback(tag, (name ?? key).trim() || tag);

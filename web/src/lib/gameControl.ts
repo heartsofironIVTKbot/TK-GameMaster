@@ -3,6 +3,7 @@ import { HOME_GUILD_ID } from "@/lib/currentGuild";
 import { DEFAULT_AI_RULES, type AiPlayerResult, type AiRules, type AiStatus, type AiTier, type GameAiAnalysis } from "@/lib/aiAnalysisTypes";
 import { chatLogSignature, listChatLogs } from "@/lib/chatLogs";
 import { getPool } from "@/lib/db";
+import { gameNations } from "@/lib/gameNations";
 import {
   GAME_ACTIVITY_SQL,
   GAME_COLUMNS,
@@ -253,11 +254,14 @@ export async function getGameControl(gameId: string, viewer: HostProfile): Promi
 
   const samples = Array.isArray(data.presence_snapshots) ? data.presence_snapshots.length : 0;
   const level = (value: unknown): AccessLevel => ACCESS_LEVELS.find((entry) => entry === value) ?? "All Users";
-  const options = await moderationOptions(viewer.guild_id).catch(() => null);
+  const [options, nations] = await Promise.all([
+    moderationOptions(viewer.guild_id).catch(() => null),
+    gameNations(viewer.guild_id, raw.mode, data.custom_map),
+  ]);
   // A preset's not-playable nations: locked for good, so they're kept out of the access tools.
   const notPlayable = Array.isArray(data.layout_disabled_nations) ? data.layout_disabled_nations.map(String) : [];
   const hidden = new Set(notPlayable);
-  const allNations = options?.mode_nations?.[raw.mode ?? ""] ?? null;
+  const allNations = nations.lists;
   const modeNations = allNations
     ? { majors: allNations.majors.filter((name) => !hidden.has(name)), minors: allNations.minors.filter((name) => !hidden.has(name)) }
     : null;

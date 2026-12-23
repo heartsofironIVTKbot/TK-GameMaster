@@ -12,7 +12,7 @@ import {
   listHosts,
 } from "@/lib/scheduleStore";
 import { branchOfMode } from "@/lib/hostBranches";
-import type { HostProfile, RosterAssignPayload } from "@/lib/scheduleTypes";
+import type { HostProfile, RosterAssignPayload, SlotSettings } from "@/lib/scheduleTypes";
 import {
   validateDayLock,
   validateRosterAssign,
@@ -51,16 +51,37 @@ import {
 import { notePresetUsed } from "@/lib/presetStore";
 import { HOME_ONLY_ADD_ONS, addOnLocked } from "@/lib/scheduleOptions";
 import { hasCasino } from "@/lib/serverSettingsTypes";
-import { botNationName } from "@/lib/botNation";
-import { moderationOptions } from "@/lib/playerIndex";
+import { hostServersOf } from "@/lib/currentGuild";
+import { canPlayCustomMaps } from "@/lib/customMaps/gameMap";
+import { forGame } from "@/lib/customMaps/savedMap";
+import { mapsFor } from "@/lib/customMaps/savedMapRequests";
+import { getSavedMaps } from "@/lib/customMaps/savedMapStore";
+import { gameNations } from "@/lib/gameNations";
 import { getPool } from "@/lib/db";
 import type { RowDataPacket } from "mysql2";
 
-/** A game's mode (the bot's nation lists are per mode). */
-async function gameModeOf(threadId: string): Promise<string | null> {
-  if (isSchedulerDemo()) return "Roleplay";
-  const [rows] = await getPool().query<(RowDataPacket & { mode: string | null })[]>("SELECT mode FROM games WHERE thread_id = ? LIMIT 1", [threadId]);
-  return rows[0]?.mode ?? null;
+/** What decides a game's nations: its mode, or its host's own map. */
+async function gameMapOf(threadId: string): Promise<{ mode: string | null; custom_map: string | null }> {
+  if (isSchedulerDemo()) return { mode: "Roleplay", custom_map: null };
+  const [rows] = await getPool().query<(RowDataPacket & { mode: string | null; custom_map: string | null })[]>(
+    "SELECT mode, CAST(JSON_EXTRACT(game_data, '$.custom_map') AS CHAR) AS custom_map FROM games WHERE thread_id = ? LIMIT 1",
+    [threadId],
+  );
+  return rows[0] ?? { mode: null, custom_map: null };
+}
+
+/** The map a game is set up on, in full: the game keeps this copy, whatever
+ * happens to the saved one. `settings`: the game being edited. */
+async function customMapFor(host: HostProfile, id: string | null, settings?: SlotSettings): Promise<{ ok: true; map: object | null } | { ok: false; error: string }> {
+  if (!id) return { ok: true, map: null };
+  if (settings?.custom_map?.id === id) return { ok: true, map: { ...settings.custom_map, not_playable: settings.not_playable } };
+  if (!canPlayCustomMaps(host.guild_id)) return { ok: false, error: "Custom maps aren't available on this server yet." };
+  const store = getSavedMaps();
+  const servers = (await hostServersOf(host.discord_id)).map((server) => server.id);
+  const saved = store && (await mapsFor(store, { id: host.discord_id, guildId: host.guild_id, isStaff: host.is_staff }, [host.guild_id, ...servers])).find((entry) => entry.id === id);
+  if (!saved) return { ok: false, error: "That map was removed: pick another one." };
+  const { map, notPlayable } = forGame(saved);
+  return { ok: true, map: { ...map, not_playable: notPlayable } };
 }
 
 /** The Casino is the Casino servers' only (TommyKay and its test server; the bot checks too). */
@@ -213,6 +234,9 @@ export async function POST(request: Request) {
       if (homeOnly) return jsonError(homeOnly, 403);
       const refusal = await branchRefusal(host, validation.value.mode, null);
       if (refusal) return jsonError(refusal, 403);
+      const { custom_map_id: mapId, ...payload } = validation.value;
+      const customMap = await customMapFor(host, mapId);
+      if (!customMap.ok) return jsonError(customMap.error, 409);
       // Pre-assigned so the bot's save is idempotent and the page can link it.
       const slotId = crypto.randomBytes(16).toString("hex");
       await insertRequest({
@@ -220,7 +244,7 @@ export async function POST(request: Request) {
         action: "create",
         slotId,
         hostId: host.discord_id,
-        payload: { ...validation.value },
+        payload: { ...payload, custom_map: customMap.map },
       });
       if (validation.value.preset_id) await notePresetUsed(validation.value.preset_id, host.guild_id);
       return Response.json({ request_id: requestId, slot_id: slotId }, { status: 202 });
@@ -282,13 +306,15 @@ export async function POST(request: Request) {
         const refusal = await branchRefusal(host, editedMode, handover);
         if (refusal) return jsonError(refusal, 403);
       }
-      await insertRequest({
-        requestId,
-        action: "update",
-        slotId,
-        hostId: host.discord_id,
-        payload: { ...validation.value, new_host_id: newHostId ?? null },
-      });
+      const payload: Record<string, unknown> = { ...validation.value, new_host_id: newHostId ?? null };
+      if ("custom_map_id" in validation.value) {
+        const { custom_map_id: mapId } = validation.value;
+        const customMap = await customMapFor(host, typeof mapId === "string" ? mapId : null, details.settings);
+        if (!customMap.ok) return jsonError(customMap.error, 409);
+        delete payload.custom_map_id;
+        payload.custom_map = customMap.map;
+      }
+      await insertRequest({ requestId, action: "update", slotId, hostId: host.discord_id, payload });
       // A preset newly loaded into an existing game counts as a use too.
       const presetId = "preset_id" in validation.value ? validation.value.preset_id : null;
       if (typeof presetId === "string" && presetId !== details.settings.preset_id) await notePresetUsed(presetId, host.guild_id);
@@ -320,8 +346,10 @@ export async function POST(request: Request) {
       if (body.action === "roster_assign") {
         const assign = payload as RosterAssignPayload;
         if (assign.nation && assign.kind !== "filler") {
-          const [options, mode] = await Promise.all([moderationOptions(gameGuild).catch(() => null), gameModeOf(assign.thread_id)]);
-          assign.nation = botNationName(options?.mode_nations?.[mode ?? ""], assign.tag, assign.nation);
+          const game = await gameMapOf(assign.thread_id);
+          const nation = (await gameNations(gameGuild, game.mode, game.custom_map)).slotOf(assign.tag ?? null, assign.nation);
+          if (nation === null) return jsonError("That nation isn't playable in this game.", 409);
+          assign.nation = nation;
         }
       }
       await insertRequest({

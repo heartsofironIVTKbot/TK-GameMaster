@@ -1,0 +1,245 @@
+// Run from web\:  node --test tests/customMaps.test.mjs
+// Finished maps: names nobody can mix up, what the server accepts and keeps,
+// and what a game played on one carries (2026-12-23).
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { canonicalName, nationMatchKeys } from "../src/data/nationMatching.ts";
+import { finishMap, packPictures, suggestNations } from "../src/lib/customMaps/finishMap.ts";
+import { canPlayCustomMaps, drawnMap, nationLists, readGameMap, slotOnMap } from "../src/lib/customMaps/gameMap.ts";
+import { nameClashes, uniqueNames } from "../src/lib/customMaps/nationNames.ts";
+import { forGame, MAX_NATIONS, pictureAddress } from "../src/lib/customMaps/savedMap.ts";
+import { acceptMap, acceptPictures, mapsFor, retireMap, tidyMaps } from "../src/lib/customMaps/savedMapRequests.ts";
+import { LocalShelf, SavedMapStore } from "../src/lib/customMaps/savedMapStore.ts";
+import { buildCustomMap, openMapSource } from "../src/lib/mapReader/customMap.ts";
+import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
+import { ByteCache } from "../src/lib/modLibrary/byteCache.ts";
+import { UploadMeter } from "../src/lib/modLibrary/libraryRequests.ts";
+import { baseGame } from "./support/fakeGame.mjs";
+
+const DAY = 24 * 60 * 60 * 1000;
+const HOST = { id: "1", name: "Niko", guildId: "10" };
+const OTHER = { id: "2", name: "Someone", guildId: "20" };
+const here = (person, isStaff = false) => ({ ...person, isStaff });
+const ID = "ab".repeat(16);
+
+const webp = (size) => {
+  const bytes = new Uint8Array(size);
+  bytes.set(Buffer.from("RIFF"), 0);
+  bytes.set(Buffer.from("WEBP"), 8);
+  return bytes;
+};
+
+const map = await buildCustomMap(await openMapSource(await GameFiles.open(baseGame(), [])), null);
+
+/** The map as a browser would send it. */
+async function finished(change = () => {}, id = ID) {
+  const { files, places } = await packPictures(map, async () => new Blob([webp(64)]));
+  const about = {
+    id, name: " Germany won ", date: map.date, mods: map.mods, nations: suggestNations(map),
+    pictures: [...files].map(([name, blob]) => ({ name, size: blob.size })),
+  };
+  const sent = structuredClone({ about, ...finishMap(map, about, places) });
+  change(sent);
+  return { sent, files, body: new Uint8Array(gzipSync(JSON.stringify(sent))) };
+}
+
+async function withStore(work) {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), "maps-"));
+  try {
+    const asked = [];
+    const shelf = new LocalShelf(folder);
+    const counted = { put: (...a) => shelf.put(...a), remove: (...a) => shelf.remove(...a), list: (...a) => (asked.push("list"), shelf.list(...a)), get: (key) => (asked.push(key), shelf.get(key)) };
+    await work(new SavedMapStore(counted), { shelf, asked, reopen: () => new SavedMapStore(counted) });
+  } finally {
+    await fs.rm(folder, { recursive: true, force: true });
+  }
+}
+
+async function save(store, { files, body }, person = HOST, now = Date.now(), id = ID) {
+  for (const [name, blob] of files) await acceptPictures(store, person, new UploadMeter(), id, name, new Uint8Array(await blob.arrayBuffer()));
+  return acceptMap(store, person, body, now);
+}
+
+test("names that could be mistaken for each other get their tag", () => {
+  const names = uniqueNames([
+    { tag: "GER", name: "Greater German Reich" }, { tag: "DDR", name: "Germany" }, { tag: "FRA", name: "France" },
+    { tag: "VIC", name: "French Republic" }, { tag: "ZZA", name: "Free_City*" }, { tag: "ZZB", name: "Filler land" }, { tag: "ZZC", name: "  " },
+  ]);
+  assert.equal(names.get("GER"), "Greater German Reich", "a name of its own stays");
+  assert.equal(names.get("DDR"), "Germany (DDR)");
+  assert.equal(names.get("ZZA"), "Free City");
+  assert.doesNotMatch(names.get("ZZB"), /^Filler/);
+  assert.equal(names.get("ZZC"), "ZZC");
+  const nations = [...names].map(([tag, name]) => ({ tag, name }));
+  assert.deepEqual(nameClashes(nations), []);
+  // What the site does everywhere: look a reservation up by its name.
+  for (const { tag, name } of nations) {
+    const holders = nations.filter((nation) => nationMatchKeys(nation.tag, nation.name, nation.name).has(canonicalName(name)));
+    assert.deepEqual(holders.map((nation) => nation.tag), [tag]);
+  }
+});
+
+test("the host starts with every nation playable and the strongest as majors", () => {
+  const nations = suggestNations(map);
+  const drawn = map.map.features.filter((feature) => feature.properties.slot_key !== null).map((feature) => feature.properties.tag);
+  assert.deepEqual(nations.map((nation) => nation.tag).sort(), drawn.sort());
+  assert.ok(nations.every((nation) => nation.playable));
+  assert.equal(nations.filter((nation) => nation.major).length, Math.min(7, nations.length));
+});
+
+test("a map is saved, and players get exactly what was on the host's screen", () =>
+  withStore(async (store, { asked, reopen }) => {
+    const made = await finished();
+    const saved = await save(store, made);
+    assert.equal(saved.name, "Germany won");
+    assert.deepEqual(saved.addedBy, HOST);
+    const fresh = reopen();
+    assert.deepEqual(await fresh.find(ID), saved);
+    const read = async (name) => JSON.parse(gunzipSync(await fresh.file(ID, name)).toString());
+    assert.deepEqual(await read("map"), made.sent.map);
+    assert.deepEqual(await read("nations"), made.sent.scenario);
+    for (const { name, slot_key: slot } of made.sent.map.features.map((feature) => feature.properties)) if (slot !== null) assert.equal(slot, name);
+
+    const flag = Object.values(made.sent.scenario.nations).map((nation) => nation.flagUrl).find(Boolean);
+    const place = flag.slice(pictureAddress(ID, "").length);
+    assert.equal((await fresh.picture(saved, place)).length, 64);
+    for (const wrong of ["pictures-0:0:99999999", "pictures-1:0:10", "../x", "pictures-0:0:0"]) assert.equal(await fresh.picture(saved, wrong), null, wrong);
+
+    asked.length = 0;
+    for (let player = 0; player < 50; player += 1) {
+      await fresh.find(ID);
+      await fresh.file(ID, "map");
+      await fresh.picture(saved, place);
+      await fresh.find("cd".repeat(16));
+    }
+    assert.deepEqual(asked, [], "fifty players cost no storage reads, nor do made-up maps");
+  }));
+
+test("a saved map can't be replaced", () =>
+  withStore(async (store) => {
+    const made = await finished();
+    await save(store, made);
+    await assert.rejects(acceptMap(store, OTHER, made.body), { status: 409 });
+    await assert.rejects(acceptPictures(store, OTHER, new UploadMeter(), ID, "pictures-0", webp(20)), { status: 409 });
+  }));
+
+test("only sound maps are taken", () =>
+  withStore(async (store) => {
+    const refused = async (what, change, message) => {
+      const { files, body } = await finished(change);
+      for (const [name, blob] of files) await acceptPictures(store, HOST, new UploadMeter(), ID, name, new Uint8Array(await blob.arrayBuffer()));
+      await assert.rejects(acceptMap(store, HOST, body), (error) => error.status === 400 && message.test(error.message), what);
+    };
+    const first = (sent) => Object.values(sent.scenario.nations)[0];
+    await refused("a picture from elsewhere", (sent) => (first(sent).flagUrl = "https://example.com/x.png"), /picture/);
+    await refused("a script as a picture", (sent) => (first(sent).leader.portraitUrl = "javascript:alert(1)"), /picture/);
+    await refused("a strange color", (sent) => (sent.map.features[0].properties.color = "url(#x)"), /color/);
+    await refused("no name", (sent) => (sent.about.name = "  "), /name/);
+    await refused("nobody to play", (sent) => sent.about.nations.forEach((nation) => (nation.playable = false)), /playable/);
+    await refused("a name twice", (sent) => (sent.about.nations[1].name = sent.about.nations[0].name), /name/);
+    await refused("a co-op's name", (sent) => (sent.about.nations[0].name = "France_coop"), /GameMaster keeps/);
+    await refused("a nation that isn't drawn", (sent) => sent.about.nations.push({ tag: "XYZ", name: "Nowhere", playable: true, major: false }), /damaged|drawn/);
+    await refused("a drawing with holes in it", (sent) => (sent.map.features[0].geometry.coordinates = [[[["a", 1]]]]), /damaged/);
+    await refused("too many nations", (sent) => (sent.about.nations = Array.from({ length: MAX_NATIONS + 1 }, (_, n) => ({ tag: `A${n}`, name: `N${n}`, playable: true }))), /damaged/);
+    await assert.rejects(acceptMap(store, HOST, new Uint8Array([1, 2, 3])), { status: 400 });
+    assert.deepEqual(await store.all(), []);
+  }));
+
+test("unknown fields and missing pictures", () =>
+  withStore(async (store) => {
+    const extra = await finished((sent) => {
+      sent.scenario.nations[Object.keys(sent.scenario.nations)[0]].html = "<script>";
+      sent.scenario.__proto__ = {};
+    });
+    await save(store, extra);
+    assert.doesNotMatch(gunzipSync(await store.file(ID, "nations")).toString(), /html|<script/);
+    const other = await finished(() => {}, "cd".repeat(16));
+    await assert.rejects(acceptMap(store, HOST, other.body), { status: 409 }, "its pictures never arrived");
+  }));
+
+test("who sees and removes a map", () =>
+  withStore(async (store) => {
+    await save(store, await finished());
+    const seen = async (person, guilds) => (await mapsFor(store, here(person), guilds)).map((entry) => [entry.name, entry.removable]);
+    assert.deepEqual(await seen(HOST, []), [["Germany won", true]]);
+    assert.deepEqual(await seen(OTHER, ["10"]), [["Germany won", false]]);
+    assert.deepEqual(await seen(OTHER, ["20"]), []);
+    assert.equal("guildId" in (await mapsFor(store, here(HOST), []))[0], false);
+    await assert.rejects(retireMap(store, here(OTHER, true), ID), { status: 403 }, "staff of another server");
+    await assert.rejects(retireMap(store, here({ ...OTHER, guildId: "10" }), ID), { status: 403 });
+    await retireMap(store, here({ ...OTHER, guildId: "10" }, true), ID);
+    assert.deepEqual(await seen(HOST, ["10"]), []);
+    assert.ok(await store.file(ID, "map"), "games played on it still have it");
+  }));
+
+test("tidying keeps what games need", () =>
+  withStore(async (store, { shelf, reopen }) => {
+    await save(store, await finished());
+    await shelf.put(`maps/${"cd".repeat(16)}/pictures-0`, webp(20));
+    await tidyMaps(store);
+    assert.equal((await store.stored()).length, 4, "someone may still be sending these");
+    await tidyMaps(store, Date.now() + 2 * DAY);
+    assert.deepEqual([...new Set((await store.stored()).map((file) => file.id))], [ID]);
+    await retireMap(store, here(HOST), ID);
+    await tidyMaps(store, Date.now() + 30 * DAY);
+    assert.equal((await store.stored()).length, 3);
+    await tidyMaps(store, Date.now() + 61 * DAY);
+    assert.deepEqual(await store.stored(), []);
+    assert.deepEqual(await reopen().all(), []);
+  }));
+
+test("the map a game carries", () =>
+  withStore(async (store) => {
+    const saved = await save(store, await finished((sent) => {
+      sent.about.nations[0].playable = false;
+    }));
+    const { map: game, notPlayable } = forGame(saved);
+    assert.deepEqual(notPlayable, [saved.nations[0].name]);
+    assert.ok(!game.nations.includes(notPlayable[0]) && !game.majors.includes(notPlayable[0]));
+    assert.deepEqual(readGameMap(JSON.stringify(game)), game);
+    assert.deepEqual(readGameMap(game), game);
+    for (const none of [null, undefined, "null", "", "{", {}, { ...game, id: "x" }, { ...game, tags: [] }]) assert.equal(readGameMap(none), null);
+
+    const [tag, name] = [game.tags[0], game.nations[0]];
+    assert.equal(slotOnMap(game, tag, "whatever the map calls it"), name);
+    assert.equal(slotOnMap(game, null, tag), name);
+    assert.equal(slotOnMap(game, null, name), name);
+    assert.equal(slotOnMap(game, tag, `${name}_coop_2`), `${name}_coop_2`);
+    assert.equal(slotOnMap(game, null, "_FILL_Bob"), "_FILL_Bob");
+    assert.equal(slotOnMap(game, saved.nations[0].tag, saved.nations[0].name), null, "not playable");
+    assert.equal(slotOnMap(game, "XYZ", "Nowhere"), null);
+    const lists = nationLists(game);
+    assert.deepEqual([...lists.majors, ...lists.minors].sort(), [...game.nations].sort());
+    assert.deepEqual(drawnMap(game).majorTags.map((major) => game.nations[game.tags.indexOf(major)]).sort(), [...game.majors].sort());
+    assert.ok(canPlayCustomMaps("1434977277115891725") && !canPlayCustomMaps("341585283881631744"));
+  }));
+
+test("the memory cache stays inside its size and shares reads", async () => {
+  const cache = new ByteCache(100);
+  let reads = 0;
+  const load = (size) => async () => ((reads += 1), new Uint8Array(size));
+  await Promise.all(Array.from({ length: 10 }, () => cache.get("a", load(40))));
+  assert.equal(reads, 1);
+  await cache.get("b", load(40));
+  await cache.get("a", load(40));
+  await cache.get("c", load(40));
+  assert.equal(reads, 3);
+  await cache.get("a", load(40));
+  assert.equal(reads, 3, "b was used the least, so it went first");
+  await cache.get("b", load(40));
+  assert.equal(reads, 4);
+  assert.equal(await cache.get("gone", async () => null), null);
+});
+
+test("the usual majors are suggested unless they are weak", () => {
+  const nation = (tag, civilianFactories) => [tag, { tag, name: `Land ${tag}`, industry: { civilianFactories, militaryFactories: 0, navalDockyards: 0 } }];
+  const strong = Array.from({ length: 14 }, (_, n) => nation(`S${n + 10}`, 90 - n));
+  const nations = Object.fromEntries([...strong, nation("GER", 200), nation("ITA", 80.5), nation("FRA", 3)]);
+  const features = Object.keys(nations).map((tag) => ({ properties: { tag } }));
+  const majors = suggestNations({ map: { features }, nations }).filter((entry) => entry.major).map((entry) => entry.tag).sort();
+  assert.deepEqual(majors, ["GER", "ITA", "S10", "S11", "S12", "S13", "S14"]);
+});

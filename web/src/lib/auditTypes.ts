@@ -12,6 +12,7 @@ export const AUDIT_CATEGORIES = [
   "settings",
   "casino",
   "wanted",
+  "maps",
   "system",
 ] as const;
 
@@ -29,6 +30,7 @@ export const AUDIT_CATEGORY_LABELS: Record<AuditCategory, string> = {
   settings: "Settings",
   casino: "Casino",
   wanted: "Wanted",
+  maps: "Custom maps",
   system: "System",
 };
 

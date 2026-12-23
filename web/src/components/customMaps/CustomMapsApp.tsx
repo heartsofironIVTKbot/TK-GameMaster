@@ -1,19 +1,23 @@
 "use client";
 
 /**
- * Test bench for custom maps: add the game and mods to the library once, then
- * drop a save and see the finished map with the list of things to check.
- * Dev only: the library is a folder on this PC.
+ * Custom maps: add the game and mods to the library once, then drop a save
+ * and see the finished map with the list of things to check.
  */
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import LabMap from "@/components/lab/LabMap";
-import LabNation from "@/components/lab/LabNation";
+import MapPreview from "@/components/customMaps/MapPreview";
+import NationPreview from "@/components/customMaps/NationPreview";
+import SaveMapForm from "@/components/customMaps/SaveMapForm";
+import SavedMapsList from "@/components/customMaps/SavedMapsList";
+import SiteHeader from "@/components/site/SiteHeader";
 import {
   droppedEntries, isGame, isMod, readDropped, sortPickedFiles, type PickedFolder,
 } from "@/lib/mapReader/browserFolder";
 import type { CustomMap } from "@/lib/mapReader/customMap";
 import { MapReader } from "@/lib/mapReader/workerClient";
+import { fetchSavedMaps, type SavedMaps } from "@/lib/customMaps/savedMapClient";
+import { saveMap } from "@/lib/customMaps/saveMap";
 import { addToLibrary, fetchLibrary } from "@/lib/modLibrary/libraryClient";
 import { matchSaveMods, type LibraryMod } from "@/lib/modLibrary/libraryTypes";
 import { compareMaps, describeChanges } from "@/lib/modLibrary/mapChanges";
@@ -118,18 +122,26 @@ interface Save {
 const day = (time: number) => new Date(time).toLocaleDateString("en-GB").replaceAll("/", ".");
 const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 
-export default function CustomMapLab() {
+/** `start`: what the library held when the page opened. */
+export default function CustomMapsApp({ start }: { start: LibraryMod[] }) {
   const [reader, setReader] = useState<MapReader | null>(null);
-  const [library, setLibrary] = useState<LibraryMod[]>([]);
+  const [library, setLibrary] = useState(start);
   /** Keys of the mods the map is made with. */
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [save, setSave] = useState<Save | null>(null);
-  const [status, setStatus] = useState("Drop the game folder and your mods below. Each is needed only once.");
+  const [status, setStatus] = useState(
+    start.length > 0
+      ? "The library is ready. Drop a save, or tick mods and press Make the map."
+      : "Drop the game folder and your mods below. Each is needed only once.",
+  );
   /** What is being waited for right now, shown with a spinner. */
-  const [waiting, setWaiting] = useState<string | null>("Opening the library…");
+  const [waiting, setWaiting] = useState<string | null>(null);
   const [over, setOver] = useState(false);
-  const [map, setMap] = useState<CustomMap | null>(null);
+  const [map, showMap] = useState<CustomMap | null>(null);
+  /** Counts the maps made, so each starts with a fresh form. */
+  const [mapNumber, setMapNumber] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
+  const [saved, setSaved] = useState<SavedMaps | null>(null);
   const [changes, setChanges] = useState<{ title: string; lines: string[] } | null>(null);
   /** Fingerprints the reader has open, so another save opens nothing again. */
   const opened = useRef("");
@@ -138,19 +150,20 @@ export default function CustomMapLab() {
     const current = new MapReader((step, done, total) => setWaiting(`${step} (${done.toLocaleString("en")} of ${total.toLocaleString("en")})…`));
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a worker can only be started in the browser
     setReader(current);
-    let gone = false;
-    fetchLibrary()
-      .then((mods) => {
-        if (gone) return;
-        setLibrary(mods);
-        if (mods.length > 0) setStatus("Your library is ready. Drop a save, or tick mods and press Make the map.");
-      })
-      .catch((error: Error) => !gone && setStatus(error.message))
-      .finally(() => !gone && setWaiting(null));
-    return () => {
-      gone = true;
-      current.stop();
-    };
+    return () => current.stop();
+  }, []);
+
+  const setMap = (made: CustomMap) => {
+    showMap(made);
+    setMapNumber((number) => number + 1);
+  };
+
+  const showSaved = () =>
+    fetchSavedMaps()
+      .then(setSaved)
+      .catch(() => {}); // The rest of the page works without the list.
+  useEffect(() => {
+    void showSaved();
   }, []);
 
   const run = async (text: string, work: (reader: MapReader) => Promise<string>) => {
@@ -263,12 +276,12 @@ export default function CustomMapLab() {
   const nation = selected && map ? map.nations[selected] : null;
   const missing = save ? matchSaveMods(save.mods, library).missing : [];
   const versionLine = (mod: LibraryMod) => {
-    const [{ filesDate, files }] = mod.versions;
-    return `${day(filesDate)} · ${megabytes(files.reduce((sum, file) => sum + file.size, 0))}`;
+    const [{ filesDate, files, addedBy }] = mod.versions;
+    return `${day(filesDate)} · ${megabytes(files.reduce((sum, file) => sum + file.size, 0))}${addedBy ? ` · by ${addedBy}` : ""}`;
   };
   return (
-    <main
-      className="mx-auto min-h-screen max-w-[1600px] space-y-4 p-4 text-sm text-ink-100"
+    <div
+      className="min-h-screen w-full text-ink-100 accent-brand-400"
       onDragOver={(event) => {
         event.preventDefault();
         setOver(true);
@@ -278,7 +291,8 @@ export default function CustomMapLab() {
       }}
       onDrop={drop}
     >
-      <h1 className="text-lg font-semibold">Custom map lab</h1>
+      <SiteHeader page="maps" title="Custom maps" subtitle="Live maps from any mod and save" />
+      <main className="mx-auto max-w-[1600px] space-y-4 p-4 text-sm">
       <div className={`border-2 border-dashed p-6 text-center ${over ? "border-brand-400 bg-ink-900" : "border-ink-700"}`}>
         <p className="font-semibold">Drag the game folder, mod folders or a save here from Windows Explorer</p>
         <p className="mt-1 text-ink-300">
@@ -368,6 +382,7 @@ export default function CustomMapLab() {
         {waiting && <span aria-hidden className="gm-spin inline-block h-5 w-5 shrink-0 rounded-full border-2 border-ink-700 border-t-brand-400 will-change-transform" />}
         {waiting ?? status}
       </p>
+      {saved && saved.maps.length > 0 && <SavedMapsList saved={saved} busy={busy} onChange={showSaved} />}
       {changes && (
         <section id="changes" className="gm-plate space-y-2 p-4">
           <h2 className="font-semibold">{changes.title}</h2>
@@ -378,10 +393,24 @@ export default function CustomMapLab() {
       )}
       {map && (
         <>
-          <LabMap map={map} selected={selected} onSelect={setSelected} />
+          <MapPreview map={map} selected={selected} onSelect={setSelected} />
+          <SaveMapForm
+            key={mapNumber}
+            map={map}
+            suggestedName={(save?.name ?? map.mods.at(-1) ?? "").replace(/\.hoi4$/i, "")}
+            busy={busy}
+            onSelect={setSelected}
+            onSave={(name, nations) =>
+              void run("Collecting the pictures…", async (current) => {
+                await saveMap(current, map, name, nations, setWaiting);
+                await showSaved();
+                return `${name} is saved. ${saved?.playable ? "Pick it under Map when you schedule a game." : ""}`;
+              })
+            }
+          />
           <div className="grid gap-6 lg:grid-cols-2">
             <section id="nation">
-              {nation && reader ? <LabNation key={nation.tag} nation={nation} reader={reader} /> : <p>Click a nation on the map.</p>}
+              {nation && reader ? <NationPreview key={nation.tag} nation={nation} reader={reader} /> : <p>Click a nation on the map.</p>}
             </section>
             <section>
               <h2 className="font-semibold">To check ({map.doubts.length})</h2>
@@ -396,6 +425,7 @@ export default function CustomMapLab() {
           </div>
         </>
       )}
-    </main>
+      </main>
+    </div>
   );
 }

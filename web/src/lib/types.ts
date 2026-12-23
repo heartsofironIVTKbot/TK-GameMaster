@@ -1,5 +1,6 @@
 /** Shared domain types for the map viewer, top bar, and country drawer. */
 
+import type { DrawnMap } from "@/lib/customMaps/gameMap";
 import type { LobbyDraft } from "@/lib/draft";
 
 export interface NationFeatureProps {
@@ -43,6 +44,8 @@ export interface GameLobby {
   sealed_map?: boolean;
   /** Wanted game: bounties on every reserved nation (docs/wanted-system.md). */
   wanted?: boolean;
+  /** The host's own map this game is played on (lib/customMaps/gameMap.ts). */
+  custom_map?: DrawnMap | null;
 }
 
 export interface LobbyReservation {

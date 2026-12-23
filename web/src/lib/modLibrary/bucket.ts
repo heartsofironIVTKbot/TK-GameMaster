@@ -1,5 +1,5 @@
 // A private Backblaze B2 bucket through its S3-compatible address: put, get,
-// size and list are all the mod library needs. Server only: it holds the key.
+// size, list and remove are all the mod library needs. Server only: it holds the key.
 import { createHash, createHmac } from "node:crypto";
 
 export interface BucketSettings {
@@ -15,6 +15,8 @@ export interface BucketEntry {
   size: number;
   /** Changes whenever the contents do. */
   etag: string;
+  /** When it was put there, in milliseconds. */
+  putAt: number;
 }
 
 const NAMES = {
@@ -97,6 +99,17 @@ export class Bucket {
     return Number(answer.headers.get("content-length"));
   }
 
+  /** For good: without its version, B2 would only hide a file and go on
+   * counting it. */
+  async remove(key: string): Promise<void> {
+    const found = await this.send("HEAD", key);
+    if (found.status === 404) return;
+    if (!found.ok) await this.fail("look up", found);
+    const versionId = found.headers.get("x-amz-version-id");
+    const answer = await this.send("DELETE", key, { query: versionId ? { versionId } : {} });
+    if (!answer.ok && answer.status !== 404) await this.fail("remove", answer);
+  }
+
   async list(prefix: string): Promise<BucketEntry[]> {
     const found: BucketEntry[] = [];
     let next: string | undefined;
@@ -107,7 +120,7 @@ export class Bucket {
       const text = await answer.text();
       const field = (part: string, name: string) => unescape(new RegExp(`<${name}>([^<]*)</${name}>`).exec(part)?.[1] ?? "");
       for (const [, part] of text.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
-        found.push({ key: field(part, "Key"), size: Number(field(part, "Size")), etag: field(part, "ETag") });
+        found.push({ key: field(part, "Key"), size: Number(field(part, "Size")), etag: field(part, "ETag"), putAt: Date.parse(field(part, "LastModified")) });
       }
       next = field(text, "IsTruncated") === "true" ? field(text, "NextContinuationToken") || undefined : undefined;
     } while (next);

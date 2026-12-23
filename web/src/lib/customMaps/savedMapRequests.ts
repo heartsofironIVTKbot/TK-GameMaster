@@ -1,0 +1,101 @@
+// What the server accepts when a host saves a finished map.
+import { promisify } from "node:util";
+import { gunzip, gzip } from "node:zlib";
+import { LibraryRequestError, type UploadMeter } from "../modLibrary/libraryRequests.ts";
+import { PART_SIZE, type LibraryPerson } from "../modLibrary/libraryTypes.ts";
+import { MAP_ID } from "./gameMap.ts";
+import { PICTURES_NAME, readContents, readSavedMap, SavedMapError, type ListedMap, type SavedMap } from "./savedMap.ts";
+import type { SavedMapStore } from "./savedMapStore.ts";
+
+const unpack = promisify(gunzip);
+const pack = promisify(gzip);
+const DAY = 24 * 60 * 60 * 1000;
+/** Of the free 10 GB, next to the mods' LIBRARY_LIMIT: some 150 maps. */
+export const MAPS_LIMIT = 1.5e9;
+/** The drawing and nations together, compressed and not. */
+export const DRAWING_SIZE = 12e6;
+const UNPACKED_SIZE = 80e6;
+/** A removed map stays this long for the games that are played on it. */
+const KEEP_REMOVED = 60 * DAY;
+
+export interface MapUser {
+  id: string;
+  /** The server they are on now. */
+  guildId: string;
+  /** Host Management there. */
+  isStaff: boolean;
+}
+
+const refuse = (status: number, message: string): never => {
+  throw new LibraryRequestError(status, message);
+};
+
+export async function acceptPictures(
+  store: SavedMapStore, person: LibraryPerson, meter: UploadMeter, id: string, name: string, bytes: Uint8Array,
+): Promise<void> {
+  if (!MAP_ID.test(id) || !PICTURES_NAME.test(name)) refuse(404, "No such file");
+  if (bytes.length === 0 || bytes.length > PART_SIZE) refuse(413, "These pictures are empty or too big");
+  // A saved map never changes: games are played on it.
+  if (await store.find(id)) refuse(409, "This map is saved already");
+  if (!meter.add(person.id, bytes.length)) refuse(429, "You have added a lot today. Try again tomorrow.");
+  const stored = (await store.stored()).reduce((sum, file) => sum + file.size, 0);
+  if (stored + bytes.length > MAPS_LIMIT) refuse(507, "There is no room for more maps. Remove one you no longer need.");
+  await store.putPictures(id, name, bytes);
+}
+
+/** `body`: { about, map, scenario } as gzipped JSON, after its pictures. */
+export async function acceptMap(store: SavedMapStore, person: LibraryPerson, body: Uint8Array, now = Date.now()): Promise<SavedMap> {
+  if (body.length === 0 || body.length > DRAWING_SIZE) refuse(413, "This map is too big to save");
+  let sent: { about?: unknown };
+  try {
+    sent = JSON.parse((await unpack(body, { maxOutputLength: UNPACKED_SIZE })).toString("utf8")) as { about?: unknown };
+  } catch {
+    return refuse(400, "This map was damaged on the way. Try again.");
+  }
+  try {
+    const saved = readSavedMap(sent.about, person, now);
+    const contents = readContents(sent, saved);
+    if (await store.find(saved.id)) refuse(409, "This map is saved already");
+    const sizes = new Map((await store.stored()).filter((file) => file.id === saved.id).map((file) => [file.name, file.size]));
+    if (saved.pictures.some((file) => sizes.get(file.name) !== file.size)) refuse(409, "Not every picture has arrived yet. Try again.");
+    const [map, nations] = await Promise.all([contents.map, contents.scenario].map((part) => pack(JSON.stringify(part))));
+    await store.save(saved, { map, nations });
+    return saved;
+  } catch (error) {
+    if (error instanceof SavedMapError) return refuse(400, error.message);
+    throw error;
+  }
+}
+
+/** Its own maker, and Host Management of the server it was saved on. */
+const mayRemove = (saved: SavedMap, person: MapUser) => saved.addedBy.id === person.id || (person.isStaff && saved.addedBy.guildId === person.guildId);
+
+/** Maps a host can use: those saved on any server they host on. */
+export async function mapsFor(store: SavedMapStore, person: MapUser, guildIds: readonly string[]): Promise<ListedMap[]> {
+  return (await store.all())
+    .filter((saved) => !saved.removedAt && (guildIds.includes(saved.addedBy.guildId) || saved.addedBy.id === person.id))
+    .sort((a, b) => b.addedAt - a.addedAt)
+    .map((saved) => ({ ...saved, removable: mayRemove(saved, person) }))
+    .map(({ id, name, date, mods, nations, addedAt, addedBy, removable }) => ({
+      id, name, date, mods, nations, addedAt, addedBy: addedBy.name, removable,
+    }));
+}
+
+/** Off the list. */
+export async function retireMap(store: SavedMapStore, person: MapUser, id: string, now = Date.now()): Promise<SavedMap> {
+  const saved = await store.find(id);
+  if (!saved || saved.removedAt) return refuse(404, "This map is gone already.");
+  if (!mayRemove(saved, person)) refuse(403, "Only the host who saved this map or Host Management can remove it.");
+  const retired = { ...saved, removedAt: now };
+  await store.relabel(retired);
+  return retired;
+}
+
+/** Drop maps removed long ago, and pictures of maps that were never finished. */
+export async function tidyMaps(store: SavedMapStore, now = Date.now()): Promise<void> {
+  const maps = await store.all(now);
+  const known = new Set(maps.map((saved) => saved.id));
+  const old = maps.filter((saved) => saved.removedAt && now - saved.removedAt > KEEP_REMOVED).map((saved) => saved.id);
+  const left = (await store.stored()).filter((file) => !known.has(file.id) && now - file.putAt > DAY).map((file) => file.id);
+  for (const id of new Set([...old, ...left])) await store.remove(id);
+}

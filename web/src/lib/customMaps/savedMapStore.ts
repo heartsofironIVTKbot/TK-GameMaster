@@ -1,0 +1,180 @@
+// Where finished maps live: next to the mod library, in the same bucket, or
+// without one in a folder on the developer's PC (web/.mod-library/maps).
+//   map-list/<id>.json    what it is, one small file per map
+//   maps/<id>/<file>      drawing, nations and pictures; never changed
+import fs from "node:fs/promises";
+import path from "node:path";
+import { Bucket, readBucketSettings, type BucketEntry } from "../modLibrary/bucket.ts";
+import { ByteCache } from "../modLibrary/byteCache.ts";
+import { MAP_ID } from "./gameMap.ts";
+import { findPicture, PICTURES_NAME, type SavedMap } from "./savedMap.ts";
+
+/** The few things needed from a bucket. */
+export type Shelf = Pick<Bucket, "put" | "get" | "list" | "remove">;
+
+export class LocalShelf implements Shelf {
+  private readonly root: string;
+
+  constructor(root: string) {
+    this.root = root;
+  }
+
+  async put(key: string, bytes: Uint8Array): Promise<void> {
+    const target = path.join(this.root, key);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, bytes);
+  }
+
+  async get(key: string): Promise<Uint8Array | null> {
+    return fs.readFile(path.join(this.root, key)).catch(() => null);
+  }
+
+  async list(prefix: string): Promise<BucketEntry[]> {
+    const names = await fs.readdir(path.join(this.root, prefix), { recursive: true }).catch(() => []);
+    const entries = await Promise.all(names.map(async (name) => ({ name, about: await fs.stat(path.join(this.root, prefix, name)) })));
+    return entries.filter(({ about }) => about.isFile()).map(({ name, about }) => ({
+      key: prefix + name.replaceAll("\\", "/"), size: about.size, etag: `${about.mtimeMs}-${about.size}`, putAt: about.mtimeMs,
+    }));
+  }
+
+  async remove(key: string): Promise<void> {
+    await fs.rm(path.join(this.root, key), { force: true });
+  }
+}
+
+export type MapFile = "map" | "nations";
+
+export interface StoredFile {
+  id: string;
+  name: string;
+  size: number;
+  putAt: number;
+}
+
+/** Maps are only added here, so the list is seldom asked for again. */
+const LIST_FOR = 10 * 60 * 1000;
+/** For a map this server hasn't heard of, a little sooner. */
+const ASK_AGAIN = 30 * 1000;
+/** Players open a game's map together: it is read from storage once. */
+const IN_MEMORY = 48e6;
+
+export class SavedMapStore {
+  private readonly shelf: Shelf;
+  private readonly files = new ByteCache(IN_MEMORY);
+  private known = new Map<string, { etag: string; saved: SavedMap }>();
+  private listing: Promise<void> | null = null;
+  private listedAt = -Infinity;
+
+  constructor(shelf: Shelf) {
+    this.shelf = shelf;
+  }
+
+  /** Also those taken off the list. */
+  async all(now = Date.now()): Promise<SavedMap[]> {
+    if (now - this.listedAt > LIST_FOR) await this.relist(now);
+    return [...this.known.values()].map(({ saved }) => saved);
+  }
+
+  async find(id: string, now = Date.now()): Promise<SavedMap | null> {
+    if (!MAP_ID.test(id)) return null;
+    const found = (await this.all(now)).find((saved) => saved.id === id);
+    if (found || now - this.listedAt < ASK_AGAIN) return found ?? null;
+    await this.relist(now);
+    return this.known.get(this.listKey(id))?.saved ?? null;
+  }
+
+  async save(saved: SavedMap, files: Record<MapFile, Uint8Array>): Promise<void> {
+    await Promise.all(Object.entries(files).map(([name, bytes]) => this.shelf.put(this.fileKey(saved.id, name), bytes)));
+    await this.relabel(saved);
+  }
+
+  /** Change what is known about a map; its files stay as they are. */
+  async relabel(saved: SavedMap): Promise<void> {
+    await this.shelf.put(this.listKey(saved.id), new TextEncoder().encode(JSON.stringify(saved)));
+    this.known.set(this.listKey(saved.id), { etag: "", saved });
+  }
+
+  putPictures(id: string, name: string, bytes: Uint8Array): Promise<void> {
+    if (!PICTURES_NAME.test(name)) throw new Error("Not a picture file");
+    return this.shelf.put(this.fileKey(id, name), bytes);
+  }
+
+  /** Compressed with gzip. */
+  file(id: string, name: MapFile): Promise<Uint8Array | null> {
+    return this.read(id, name);
+  }
+
+  async picture(saved: SavedMap, place: string): Promise<Uint8Array | null> {
+    const found = findPicture(saved, place);
+    const bytes = found && (await this.read(saved.id, found.name));
+    return bytes ? bytes.subarray(found.start, found.start + found.size) : null;
+  }
+
+  async stored(): Promise<StoredFile[]> {
+    return (await this.shelf.list("maps/")).flatMap(({ key, size, putAt }) => {
+      const [, id, name] = key.split("/");
+      return MAP_ID.test(id) ? [{ id, name, size, putAt }] : [];
+    });
+  }
+
+  /** For good, with everything in it. */
+  async remove(id: string): Promise<void> {
+    await this.shelf.remove(this.listKey(id));
+    this.known.delete(this.listKey(id));
+    for (const file of await this.shelf.list(this.fileKey(id, ""))) await this.shelf.remove(file.key);
+  }
+
+  private read(id: string, name: string): Promise<Uint8Array | null> {
+    const key = this.fileKey(id, name);
+    return this.files.get(key, () => this.shelf.get(key));
+  }
+
+  private relist(now: number): Promise<void> {
+    this.listing ??= this.readList()
+      .then(() => {
+        this.listedAt = now;
+      })
+      .finally(() => {
+        this.listing = null;
+      });
+    return this.listing;
+  }
+
+  private async readList(): Promise<void> {
+    const entries = await this.shelf.list("map-list/");
+    const read = await Promise.all(
+      entries.map(async ({ key, etag }) => {
+        const before = this.known.get(key);
+        if (before?.etag === etag) return [key, before] as const;
+        const bytes = await this.shelf.get(key);
+        return bytes && ([key, { etag, saved: JSON.parse(new TextDecoder().decode(bytes)) as SavedMap }] as const);
+      }),
+    );
+    this.known = new Map(read.filter((entry) => entry !== null));
+  }
+
+  private listKey(id: string): string {
+    return `map-list/${this.checked(id)}.json`;
+  }
+
+  private fileKey(id: string, name: string): string {
+    return `maps/${this.checked(id)}/${name}`;
+  }
+
+  private checked(id: string): string {
+    if (!MAP_ID.test(id)) throw new Error("Not a saved map");
+    return id;
+  }
+}
+
+let store: SavedMapStore | null = null;
+
+/** Null while the library is off (see getLibraryStore). */
+export function getSavedMaps(): SavedMapStore | null {
+  if (!store) {
+    const settings = readBucketSettings(process.env);
+    if (!settings && process.env.NODE_ENV === "production") return null;
+    store = new SavedMapStore(settings ? new Bucket(settings) : new LocalShelf(path.join(/* turbopackIgnore: true */ process.cwd(), ".mod-library")));
+  }
+  return store;
+}

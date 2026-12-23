@@ -13,6 +13,7 @@ import {
   Layers,
   LogOut,
   Map as MapIcon,
+  MapPinned,
   Menu,
   Plus,
   ScrollText,
@@ -48,6 +49,7 @@ export type SitePage =
   | "attendance"
   | "database"
   | "presets"
+  | "maps"
   | "servers"
   | "audit"
   | "status"
@@ -70,6 +72,7 @@ export const PAGE_ICONS: Record<SitePage, LucideIcon> = {
   attendance: ClipboardCheck,
   database: Database,
   presets: Layers,
+  maps: MapPinned,
   servers: ServerCog,
   audit: History,
   status: Activity,

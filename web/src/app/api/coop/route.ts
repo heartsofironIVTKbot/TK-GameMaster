@@ -4,8 +4,7 @@ import type { RowDataPacket } from "mysql2";
 import { DatabaseConfigError, getPool } from "@/lib/db";
 import { HOME_GUILD_ID } from "@/lib/currentGuild";
 import { draftViewerIdentity } from "@/lib/draftStore";
-import { botNationName } from "@/lib/botNation";
-import { moderationOptions } from "@/lib/playerIndex";
+import { gameNations } from "@/lib/gameNations";
 import { coopStateFor, parseCoopRequests } from "@/lib/coopRequests";
 import { isSecretCasinoGame } from "@/lib/casinoSettings";
 import {
@@ -47,6 +46,8 @@ interface GameRow extends RowDataPacket {
   coop: string | null;
   /** The Casino switches (add_on, randomizer_only, host_settings, casino_settings), for House of Secrets. */
   casino: string | null;
+  /** The host's own map (lib/customMaps/gameMap.ts). */
+  custom_map: string | null;
 }
 
 function jsonError(message: string, status: number) {
@@ -63,6 +64,7 @@ async function loadGame(gameId: string): Promise<GameRow | null> {
   const [rows] = await getPool().query<GameRow[]>(
     `SELECT thread_id, CAST(guild_id AS CHAR) AS guild_id, mode, status, game_started,
             CAST(JSON_EXTRACT(game_data, '$.coop_requests') AS CHAR) AS coop,
+            CAST(JSON_EXTRACT(game_data, '$.custom_map') AS CHAR) AS custom_map,
             CAST(JSON_OBJECT('add_on', JSON_EXTRACT(game_data, '$.add_on'),
                              'randomizer_only', JSON_EXTRACT(game_data, '$.randomizer_only'),
                              'host_settings', JSON_EXTRACT(game_data, '$.host_settings'),
@@ -155,9 +157,10 @@ async function queue(request: NextRequest, method: "POST" | "DELETE" | "PATCH" |
       // The map's name ("German Reich") → the bot's for the game's mode ("Germany").
       const tag = typeof body.tag === "string" && TAG_RE.test(body.tag) ? body.tag : null;
       const guildId = game.guild_id ? String(game.guild_id) : undefined;
-      const options = await moderationOptions(guildId).catch(() => null);
-      const slot = tagToSlot[rawNation.toUpperCase()] ?? rawNation;
-      payload = { thread_id: game.thread_id, nation: botNationName(options?.mode_nations?.[String(game.mode ?? "")], tag, slot) };
+      const nations = await gameNations(guildId, String(game.mode ?? ""), game.custom_map);
+      const nation = nations.slotOf(tag, tagToSlot[rawNation.toUpperCase()] ?? rawNation);
+      if (nation === null) return jsonError("That nation isn't playable in this game.", 409);
+      payload = { thread_id: game.thread_id, nation };
     } else if (method === "PATCH") {
       payload = { thread_id: game.thread_id, user_id: userId, approve: body.approve === true };
     } else if (method === "PUT") {

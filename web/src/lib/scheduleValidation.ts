@@ -1,7 +1,9 @@
 import { MAX_CO_HOSTS, sanitizeCasinoConfig, toCasinoLevel, type CasinoConfig } from "@/lib/casinoSettings";
+import { MAP_ID } from "@/lib/customMaps/gameMap";
 import { parseRequireIronLegion } from "@/lib/ironlegion";
 import {
   ADD_ON_VALUES,
+  HOME_ONLY_ADD_ONS,
   LOCK_LEVEL_RANK,
   MAX_LOCK_GROUPS,
   MAX_LOCKED_NATIONS,
@@ -358,6 +360,16 @@ export function validateSchedulePayload(raw: unknown, nowSec: number): Validatio
   const wanted = input.wanted === true;
   if (wanted && casinoSettings?.secrets) issue("extras", "Wanted games can't use House of Secrets (yet): bounties need every nation visible.");
 
+  // The host's own map (Custom maps page); the bot refuses the same combinations.
+  const customMapId = typeof input.custom_map_id === "string" ? input.custom_map_id : null;
+  if (customMapId !== null) {
+    if (!MAP_ID.test(customMapId)) issue("game", "Pick a map.");
+    if (mode === "Other") issue("game", 'The "Other" mode can\'t use a custom map.');
+    if (typeof addOn === "string" && HOME_ONLY_ADD_ONS.has(addOn)) issue("extras", "Games on a custom map can't use the Casino yet.");
+    if (draft.ok && draft.value) issue("extras", "Games on a custom map can't be drafts yet.");
+    if (wanted) issue("extras", "Games on a custom map can't be Wanted games yet.");
+  }
+
   if (issues.length > 0 || !layout.ok || !rules.ok || !mods.ok || !draft.ok) return { ok: false, issues };
   return {
     ok: true,
@@ -382,6 +394,7 @@ export function validateSchedulePayload(raw: unknown, nowSec: number): Validatio
       preset_name: presetName,
       require_ironlegion: parseRequireIronLegion(input.require_ironlegion),
       nation_layout: layout.value,
+      custom_map_id: customMapId,
       rules: rules.value,
       mods: mods.value,
       draft: draft.value,

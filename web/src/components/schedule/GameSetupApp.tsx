@@ -7,7 +7,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTutorialFacts } from "@/components/tutorial/TutorialProvider";
 import { boardDisplayName, canonicalName, nationMatchKeys } from "@/data/nationCategories";
+import { customScenario } from "@/data/scenarioData";
 import { usePresetDefaults } from "@/components/presets/usePresetDefaults";
+import { canPlayCustomMaps, type PickedMap } from "@/lib/customMaps/gameMap";
 import { notPlayableNations, type GamePreset } from "@/lib/presetTypes";
 import { lockLevelLabel, modeOption } from "@/lib/scheduleOptions";
 import { hasCasino } from "@/lib/serverSettingsTypes";
@@ -36,6 +38,7 @@ import {
   TABS,
   TIME_HOST_TABS,
   applyPreset,
+  changeMap,
   clearPreset,
   deriveSetup,
   formFromSettings,
@@ -300,7 +303,7 @@ export default function GameSetupApp({
   }, [today, timeZone, host.booking_days]);
 
   const mode = modeOption(form.mode);
-  const scenarioId = mode?.scenarioId ?? null;
+  const scenarioId = form.customMap ? customScenario(form.customMap) : (mode?.scenarioId ?? null);
   const derived = useMemo(
     () =>
       deriveSetup(form, {
@@ -335,13 +338,18 @@ export default function GameSetupApp({
 
   // The mode's nations as the bot names them (map names are translated to these).
   const modeDefaults = presetDefaults?.modes[form.mode];
+  // On a host's own map the names are the same everywhere.
   const botNations = useMemo(
-    () => (modeDefaults ? [...modeDefaults.majors, ...modeDefaults.minors] : []),
-    [modeDefaults],
+    () => (modeDefaults && !form.customMap ? [...modeDefaults.majors, ...modeDefaults.minors] : []),
+    [modeDefaults, form.customMap],
   );
-  const notPlayable = useMemo(() => notPlayableNations(form.layout, botNations), [form.layout, botNations]);
+  const notPlayable = useMemo(
+    () => form.customMap?.notPlayable ?? notPlayableNations(form.layout, botNations),
+    [form.customMap, form.layout, botNations],
+  );
   // Map nations outside the preset's playable groups (players see them greyed out).
   const excludedTags = useMemo(() => {
+    if (form.customMap) return nations.filter((nation) => notPlayable.includes(nation.slot_key ?? "")).map((nation) => nation.tag);
     if (!form.layout) return [];
     const playable = new Set(
       form.layout.filter((group) => group.enabled).flatMap((group) => group.tiers.flatMap((tier) => tier.nations)).map(canonicalName),
@@ -349,7 +357,7 @@ export default function GameSetupApp({
     return nations
       .filter((nation) => ![...nationMatchKeys(nation.tag, nation.slot_key ?? "", nation.name)].some((key) => playable.has(key)))
       .map((nation) => nation.tag);
-  }, [form.layout, nations]);
+  }, [form.customMap, form.layout, nations, notPlayable]);
   const toBotName = useCallback(
     (slot: string) => {
       const nation = nations.find((entry) => entry.slot_key === slot);
@@ -401,7 +409,7 @@ export default function GameSetupApp({
   );
 
   const handleModeChange = (next: string) => {
-    const nextScenario = modeOption(next)?.scenarioId ?? null;
+    const nextScenario = form.customMap ? scenarioId : (modeOption(next)?.scenarioId ?? null);
     const changedMap = nextScenario !== scenarioId;
     const hadLocks = form.lockGroups.some((group) => group.nations.length > 0);
     const hadPreset = form.presetName !== null && next !== form.mode;
@@ -423,6 +431,13 @@ export default function GameSetupApp({
       handleHover(null);
       if (hadLocks) setToast("Nation locks cleared — this mode uses a different map.");
     }
+  };
+
+  const handleMapChange = (customMap: PickedMap | null) => {
+    if (form.lockGroups.some((group) => group.nations.length > 0)) setToast("Nation locks cleared — this is a different map.");
+    setForm((current) => changeMap(current, customMap));
+    setNations([]);
+    handleHover(null);
   };
 
   const markers = useMemo<TimelineMarker[]>(() => {
@@ -661,6 +676,7 @@ export default function GameSetupApp({
               today={today}
               locks={board.locks}
               onModeChange={handleModeChange}
+              onMapChange={canPlayCustomMaps(host.guild_id) || form.customMap ? handleMapChange : null}
               onApplyPreset={loadPreset}
               editing={editing}
               hosts={hosts}

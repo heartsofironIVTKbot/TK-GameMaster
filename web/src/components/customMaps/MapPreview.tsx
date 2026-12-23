@@ -35,7 +35,7 @@ const World = memo(function World({ map, onSelect }: { map: CustomMap; onSelect:
   );
 });
 
-export default function LabMap({ map, selected, onSelect }: { map: CustomMap; selected: string | null; onSelect: (tag: string) => void }) {
+export default function MapPreview({ map, selected, onSelect }: { map: CustomMap; selected: string | null; onSelect: (tag: string) => void }) {
   const { width, height } = map.size;
   const highlight = useMemo(() => {
     const feature = map.map.features.find((entry) => entry.properties.tag === selected);

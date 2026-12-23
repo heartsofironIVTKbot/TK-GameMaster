@@ -8,6 +8,7 @@ import {
   type LockLevel,
   type LoggingMode,
 } from "@/lib/scheduleOptions";
+import { pickedMap, type PickedMap } from "@/lib/customMaps/gameMap";
 import type { GamePreset, PresetGroup, ResourceEntry } from "@/lib/presetTypes";
 import { bookingTimeIssue, canBookDay, type BookingDays } from "@/lib/bookingWindow";
 import type {
@@ -100,6 +101,8 @@ export interface SetupForm {
   ironlegion: boolean | null;
   /** A preset's own nation groups; null = the whole map. */
   layout: PresetGroup[] | null;
+  /** The host's own map (Custom maps page); null = the mode's. It replaces `layout`. */
+  customMap: PickedMap | null;
   /** Rules / mods to post; null = the mode's standard list. */
   rules: ResourceEntry[] | null;
   mods: ResourceEntry[] | null;
@@ -200,6 +203,7 @@ export function initialForm(date: string): SetupForm {
     presetName: null,
     ironlegion: null,
     layout: null,
+    customMap: null,
     rules: null,
     mods: null,
     draft: null,
@@ -215,8 +219,9 @@ export function initialForm(date: string): SetupForm {
  */
 export function applyPreset(form: SetupForm, preset: GamePreset): SetupForm {
   const data = preset.data;
+  // Its locks are on the mode's nations, not on a custom map's.
   const lockGroups =
-    data.nation_locks.length > 0
+    form.customMap ? form.lockGroups : data.nation_locks.length > 0
       ? data.nation_locks.map((group, index) => ({
           ...newLockGroup(index, group.label),
           nations: [...group.nations],
@@ -230,7 +235,7 @@ export function applyPreset(form: SetupForm, preset: GamePreset): SetupForm {
     majorLevel: data.major_lock_level,
     minorLevel: data.minor_lock_level,
     lockGroups,
-    activeGroupId: lockGroups[0].id,
+    activeGroupId: lockGroups.some((group) => group.id === form.activeGroupId) ? form.activeGroupId : lockGroups[0].id,
     presetId: preset.own_server ? preset.preset_id : null,
     presetName: preset.name,
     ironlegion: data.require_ironlegion ?? null,
@@ -244,6 +249,15 @@ export function applyPreset(form: SetupForm, preset: GamePreset): SetupForm {
 export function clearPreset(form: SetupForm): SetupForm {
   return { ...form, presetId: null, presetName: null, layout: null, rules: null, mods: null };
 }
+
+/** Play on another map. Its nations are others, so nation locks start over. */
+export function changeMap(form: SetupForm, customMap: PickedMap | null): SetupForm {
+  if (customMap?.id === form.customMap?.id) return form;
+  return { ...form, customMap, lockGroups: form.lockGroups.map((group) => ({ ...group, nations: [] })) };
+}
+
+/** A preset's nation groups, where they apply: a custom map brings its own nations. */
+export const presetGroups = (form: SetupForm) => (form.customMap ? null : form.layout);
 
 /** Hours between an earlier instant and the game, for the 1–72h sliders. */
 function hoursBefore(gameSec: number, unixSec: number): number {
@@ -313,7 +327,8 @@ export function formFromSettings(settings: SlotSettings, timeZone: string): Setu
   form.presetId = settings.preset_id;
   form.presetName = settings.preset_name;
   form.ironlegion = typeof settings.require_ironlegion === "boolean" ? settings.require_ironlegion : null;
-  form.layout = settings.nation_layout;
+  form.customMap = settings.custom_map ? pickedMap(settings.custom_map, settings.not_playable) : null;
+  form.layout = form.customMap ? null : settings.nation_layout;
   form.rules = settings.rules;
   form.mods = settings.mods;
   if (settings.casino_settings) form.casino = sanitizeCasinoConfig(settings.casino_settings);
@@ -430,7 +445,8 @@ export function deriveSetup(form: SetupForm, context: SetupContext): DerivedSetu
     preset_id: form.presetId,
     preset_name: form.presetName,
     require_ironlegion: form.ironlegion,
-    nation_layout: form.layout,
+    nation_layout: presetGroups(form),
+    custom_map_id: form.customMap?.id ?? null,
     rules: form.rules,
     mods: form.mods,
     draft: form.draft

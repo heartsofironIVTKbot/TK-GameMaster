@@ -21,7 +21,7 @@ import {
 import type { RosterNation } from "@/lib/types";
 import { formatDurationMinutes, formatInZone, formatRelative } from "@/lib/timeEngine";
 import { SectionCard, Slider, Toggle } from "../ui";
-import { newLockGroup, type DerivedSetup, type LockGroupForm, type SetupForm } from "./model";
+import { newLockGroup, presetGroups, type DerivedSetup, type LockGroupForm, type SetupForm } from "./model";
 
 /**
  * Host nation locks. Nations live in lock groups; the group being edited
@@ -75,6 +75,7 @@ export default function NationsTab({
     return map;
   }, [form.lockGroups]);
   const totalLocked = groupOf.size;
+  const groups = presetGroups(form);
 
   // One row per slot name (several map tags can share a reservation slot).
   const bySlot = useMemo(() => {
@@ -167,14 +168,14 @@ export default function NationsTab({
 
   return (
     <div className="space-y-3">
-      {form.layout && (
+      {groups && (
         <SectionCard
           icon={Layers}
           title="Nation groups"
           subtitle={`From the preset ${presetName ?? "you loaded"}. Change them on the Presets page.`}
         >
           <div className="flex flex-wrap gap-1">
-            {form.layout.map((group) => (
+            {groups.map((group) => (
               <span
                 key={group.id}
                 className={`gm-cut inline-flex h-[26px] items-center gap-1.5 px-2.5 text-xs font-semibold [--cut:6px] ${

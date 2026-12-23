@@ -582,7 +582,7 @@ export function TicketsStep({ ctx }: { ctx: StepContext }) {
           </Field>
           <Field
             label="Developer roles"
-            hint="See and close bug report and suggestion tickets (for example your bot or mod developers)."
+            hint="Your bot or mod developers. They see and close bug report and suggestion tickets, and can add mods to the custom maps library like hosts can."
             issues={issuesAt(ctx.issues, "access.developer_roles")}
           >
             <RoleMultiPicker

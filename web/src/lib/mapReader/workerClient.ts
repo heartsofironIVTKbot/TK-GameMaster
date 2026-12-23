@@ -1,12 +1,12 @@
 // The page's side of mapWorker.ts: ask for a map, get a map.
-import type { LibraryVersion } from "../modLibrary/libraryTypes.ts";
+import type { ListedVersion } from "../modLibrary/libraryTypes.ts";
 import { openPickedFile, type PickedFolder } from "./browserFolder.ts";
 import type { FolderListing, PackListing, PlannedPack, WorkerReply, WorkerRequest } from "./mapWorker.ts";
 
 type Answer<T extends WorkerReply["type"]> = Extract<WorkerReply, { type: T }>;
 type Unnumbered<T> = T extends unknown ? Omit<T, "id"> : never;
 /** A folder on this PC, or a mod in the library. */
-export type ModSource = PickedFolder | LibraryVersion;
+export type ModSource = PickedFolder | ListedVersion;
 
 interface Waiting {
   resolve: (reply: WorkerReply) => void;

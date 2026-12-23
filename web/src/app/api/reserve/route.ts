@@ -14,8 +14,7 @@ import { lobbySnapshot, lobbyVersion, versionOf } from "@/lib/lobbySnapshot";
 import { canViewSealedMap, sealedGameOf, sealedMapDenied } from "@/lib/sealedMap";
 import { gameGuildOf, isSchedulerDemo } from "@/lib/scheduleStore";
 import { gameClosedRefusal, isCoopSlot, isFillerSlot, nationRefusal, parseGameData } from "@/lib/reserveRules";
-import { botNationName } from "@/lib/botNation";
-import { moderationOptions } from "@/lib/playerIndex";
+import { gameNations } from "@/lib/gameNations";
 import tagToSlotJson from "@/lib/tag_to_slot.json";
 
 /** Owner tag -> playable country slot name (bot's canonical naming). */
@@ -253,8 +252,13 @@ export async function POST(request: NextRequest) {
     const gameData = parseGameData(game.game_data);
     // The map's nation name ("German Reich") → the bot's for the game's mode
     // ("Germany"), so the bot accepts it and one nation can't be taken twice.
-    const options = await moderationOptions(game.guild_id ? String(game.guild_id) : undefined).catch(() => null);
-    resolvedSlotKey = botNationName(options?.mode_nations?.[String(game.mode ?? "")], mapTag, resolvedSlotKey);
+    const nations = await gameNations(game.guild_id ? String(game.guild_id) : undefined, String(game.mode ?? ""), gameData.custom_map);
+    const botSlot = nations.slotOf(mapTag, resolvedSlotKey);
+    if (botSlot === null) {
+      await connection.rollback();
+      return jsonError("That nation isn't playable in this game", 409);
+    }
+    resolvedSlotKey = botSlot;
 
     // Closed games, locks, bans, access levels and IronLegion (lib/reserveRules.ts,
     // shared with the map's 30-second hold).
@@ -266,7 +270,7 @@ export async function POST(request: NextRequest) {
         slot: resolvedSlotKey,
         mapTag,
         userId: session.discord_id,
-        modeMajors: options?.mode_nations?.[String(game.mode ?? "")]?.majors ?? null,
+        modeMajors: nations.lists?.majors ?? null,
       }));
     if (refusal) {
       await connection.rollback();

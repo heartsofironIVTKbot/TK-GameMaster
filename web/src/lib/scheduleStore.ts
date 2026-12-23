@@ -41,6 +41,7 @@ import { applyDemoMemberRoles, applyDemoRoleScan } from "@/lib/memberRolesDemo";
 import { parsePresetData } from "@/lib/presetValidation";
 import { parseBranches } from "@/lib/hostBranches";
 import { currentAddOn } from "@/lib/scheduleOptions";
+import { readGameMap } from "@/lib/customMaps/gameMap";
 import { applyDemoRoster } from "@/lib/liveDemo";
 import { applyDemoCrashReport } from "@/lib/crashReports";
 import { addDays, mondayOf, weekdayName } from "@/lib/timeEngine";
@@ -153,6 +154,8 @@ function settingsFromSlotData(data: Record<string, unknown>, fallbackTs: number)
     preset_id: str(data.preset_id),
     preset_name: str(data.preset_name),
     nation_layout: preset.layout,
+    custom_map: readGameMap(data.custom_map),
+    not_playable: Array.isArray(data.layout_disabled_nations) ? data.layout_disabled_nations.map(String) : [],
     rules: preset.rules,
     mods: preset.mods,
     draft: draftFromSlotData(data),

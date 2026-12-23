@@ -39,8 +39,8 @@ import type { RosterAssignPayload } from "@/lib/scheduleTypes";
 import type { ResourceEntry } from "@/lib/presetTypes";
 import {
   DEFAULT_SCENARIO,
-  SCENARIOS,
-  scenarioIdFromMode,
+  scenarioOf,
+  scenarioIdOf,
   type ScenarioId,
 } from "@/data/scenarioData";
 import type {
@@ -192,7 +192,7 @@ export default function Home() {
           const initial = result.games.find((game) => game.thread_id === wanted) ?? result.games[0];
           setSelectedThread((current) => current || initial.thread_id);
           // A lobby running Road to 56 auto-selects that scenario once.
-          const detected = scenarioIdFromMode(initial.mode);
+          const detected = scenarioIdOf(initial);
           if (detected) setScenarioId(detected);
         }
       })
@@ -255,10 +255,10 @@ export default function Home() {
   // The map follows the selected game's mode (there's no mode picker): switching
   // to a game on another map swaps it (render-time adjust, once per game).
   const [scenarioThread, setScenarioThread] = useState<string | null>(null);
-  const selectedMode = games.find((game) => game.thread_id === selectedThread)?.mode;
-  if (selectedThread && selectedMode !== undefined && scenarioThread !== selectedThread) {
+  const selectedGame = games.find((game) => game.thread_id === selectedThread);
+  if (selectedGame && scenarioThread !== selectedThread) {
     setScenarioThread(selectedThread);
-    const next = scenarioIdFromMode(selectedMode);
+    const next = scenarioIdOf(selectedGame);
     if (next && next !== scenarioId) {
       setScenarioId(next);
       // Nations/slot keys differ between scenarios — drop any stale selection
@@ -908,7 +908,7 @@ export default function Home() {
       {/* The top bar sits over the top of the map (56px; 96px on phones with the game strip). */}
       <TopBar
         lobbyName={lobbyName}
-        scenarioName={SCENARIOS[scenarioId].label}
+        scenarioName={scenarioOf(scenarioId).label}
         sessionTime={sessionTime}
         inProgress={Boolean(activeGame?.game_started)}
         resources={resources}

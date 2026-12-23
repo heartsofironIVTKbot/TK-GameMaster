@@ -1,0 +1,97 @@
+// From the map on a host's screen to one that games can be played on.
+import type { CustomMap } from "../mapReader/customMap.ts";
+import { toSiteMap } from "../mapReader/siteShape.ts";
+import { PART_SIZE } from "../modLibrary/libraryTypes.ts";
+import { uniqueNames } from "./nationNames.ts";
+import { pictureAddress, type MapContents, type SavedMap, type SavedNation } from "./savedMap.ts";
+
+/** The game's own majors, which players look for first. */
+const USUAL_MAJORS = new Set(["ENG", "FRA", "GER", "ITA", "JAP", "SOV", "USA"]);
+/** A usual major has to be among this many strongest to still count as one. */
+const STRONG = 15;
+/** Flags are shown larger than the game draws them. */
+const FLAG_WIDTH = 256;
+/** Pictures asked for at the same time. */
+const AT_ONCE = 24;
+
+/** What the host starts from: every nation on the map is playable. Majors are
+ * the usual ones, and the strongest others in place of those that fell. */
+export function suggestNations(map: CustomMap): SavedNation[] {
+  const drawn = new Set(map.map.features.map((feature) => feature.properties.tag));
+  const nations = Object.values(map.nations).filter((nation) => drawn.has(nation.tag));
+  const names = uniqueNames(nations);
+  const factories = ({ industry }: (typeof nations)[number]) => industry.civilianFactories + industry.militaryFactories + industry.navalDockyards;
+  const strongest = [...nations].sort((a, b) => factories(b) - factories(a) || a.tag.localeCompare(b.tag)).map((nation) => nation.tag);
+  const usual = strongest.slice(0, STRONG).filter((tag) => USUAL_MAJORS.has(tag));
+  const majors = new Set([...new Set([...usual, ...strongest])].slice(0, USUAL_MAJORS.size));
+  return nations
+    .map(({ tag }) => ({ tag, name: names.get(tag) ?? tag, playable: true, major: majors.has(tag) }))
+    .sort((a, b) => Number(b.major) - Number(a.major) || a.name.localeCompare(b.name));
+}
+
+export interface PackedPictures {
+  files: Map<string, Blob>;
+  /** Path in the game files → its place in ours. */
+  places: Map<string, string>;
+}
+
+/** Every picture the map uses, back to back in a few large files. */
+export async function packPictures(
+  map: CustomMap,
+  picture: (path: string, width?: number) => Promise<Blob | null>,
+  progress: (done: number, total: number) => void = () => {},
+): Promise<PackedPictures> {
+  const flags = new Set(Object.values(map.nations).map((nation) => nation.flag));
+  // Neighbors in the library are neighbors by name.
+  const paths = [...new Set(map.pictures)].sort();
+  const found = new Map<string, Blob>();
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: AT_ONCE }, async () => {
+      while (next < paths.length) {
+        const path = paths[next++];
+        const blob = await picture(path, flags.has(path) ? FLAG_WIDTH : undefined).catch(() => null);
+        if (blob) found.set(path, blob);
+        progress(found.size, paths.length);
+      }
+    }),
+  );
+  const files = new Map<string, Blob>();
+  const places = new Map<string, string>();
+  let parts: Blob[] = [];
+  let size = 0;
+  const close = () => {
+    if (size > 0) files.set(`pictures-${files.size}`, new Blob(parts));
+    parts = [];
+    size = 0;
+  };
+  for (const path of paths) {
+    const blob = found.get(path);
+    if (!blob || blob.size > PART_SIZE) continue;
+    if (size + blob.size > PART_SIZE) close();
+    places.set(path, `pictures-${files.size}:${size}:${blob.size}`);
+    parts.push(blob);
+    size += blob.size;
+  }
+  close();
+  return { files, places };
+}
+
+export type AboutMap = Pick<SavedMap, "id" | "name" | "date" | "mods" | "nations" | "pictures">;
+
+/** What is sent: the map as the live page loads it, with the host's names. */
+export function finishMap(map: CustomMap, about: AboutMap, places: ReadonlyMap<string, string>): MapContents {
+  const place = (path: string) => (places.has(path) ? pictureAddress(about.id, places.get(path) as string) : "");
+  const site = toSiteMap(map, place, { flag: () => "", portrait: () => "" });
+  const names = new Map(about.nations.map(({ tag, name }) => [tag, name]));
+  return {
+    map: {
+      type: "FeatureCollection",
+      features: site.map.features.map((feature) => {
+        const name = names.get(feature.properties.tag);
+        return name === undefined ? feature : { ...feature, properties: { ...feature.properties, name, slot_key: name } };
+      }),
+    },
+    scenario: { ...site.scenario, capitals: site.capitals },
+  };
+}

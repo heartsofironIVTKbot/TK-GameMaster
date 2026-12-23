@@ -1,21 +1,34 @@
 // The page's side of the mod library: see what is in it, and add to it.
 import type { PickedFolder } from "../mapReader/browserFolder.ts";
 import { libraryAddress, type MapReader } from "../mapReader/workerClient.ts";
-import type { LibraryMod, LibraryVersion } from "./libraryTypes.ts";
+import type { LibraryMod, ListedVersion } from "./libraryTypes.ts";
 
 const TRIES = 3;
 
-async function readAnswer<T>(answer: Response): Promise<T> {
+/** `status`: the server's answer, e.g. 401 for "log in first". */
+export class LibraryError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function readAnswer<T>(answer: Response): Promise<T> {
   const body = (await answer.json().catch(() => null)) as (T & { error?: string }) | null;
-  if (!answer.ok || !body) throw new Error(body?.error ?? "The mod library could not be reached. Try again.");
+  if (!answer.ok || !body) throw new LibraryError(answer.status, body?.error ?? "The mod library could not be reached. Try again.");
   return body;
 }
+
+/** Refused for good (no access, full, too much today): asking again is no use. */
+const isFinal = (error: unknown) => error instanceof LibraryError && [401, 403, 413, 429, 507].includes(error.status);
 
 export async function fetchLibrary(): Promise<LibraryMod[]> {
   return (await readAnswer<{ mods: LibraryMod[] }>(await fetch("/api/mod-library", { cache: "no-store" }))).mods;
 }
 
-async function sendPart(address: string, part: Blob): Promise<void> {
+export async function sendPart(address: string, part: Blob): Promise<void> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await part.arrayBuffer()));
   const sha256 = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   for (let attempt = 1; ; attempt++) {
@@ -23,14 +36,14 @@ async function sendPart(address: string, part: Blob): Promise<void> {
       await readAnswer(await fetch(address, { method: "PUT", body: part, headers: { "x-sha256": sha256 } }));
       return;
     } catch (error) {
-      if (attempt === TRIES) throw error;
+      if (attempt === TRIES || isFinal(error)) throw error;
       await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
     }
   }
 }
 
 export interface AddedMod {
-  version: LibraryVersion;
+  version: ListedVersion;
   /** The library had exactly this version already. */
   known: boolean;
 }
@@ -43,8 +56,8 @@ export async function addToLibrary(
   progress: (step: string, done: number, total: number) => void,
 ): Promise<AddedMod> {
   const pack = await reader.planPack(folder);
-  const list = async (files: LibraryVersion["files"]) =>
-    (await readAnswer<{ version: LibraryVersion }>(
+  const list = async (files: ListedVersion["files"]) =>
+    (await readAnswer<{ version: ListedVersion }>(
       await fetch("/api/mod-library", { method: "POST", body: JSON.stringify({ ...pack, files }), headers: { "Content-Type": "application/json" } }),
     )).version;
 

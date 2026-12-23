@@ -12,7 +12,7 @@ import {
   MapSetup,
   OCEAN,
   buildRosterNations,
-  capitalsForMap,
+  useCapitals,
   computePixelWorld,
   createPaddedRenderer,
   createWorldCrs,
@@ -22,7 +22,7 @@ import {
   type ViewIntent,
 } from "@/components/MapViewer";
 import type { HighlightState, HoverTarget } from "@/components/nationHighlights";
-import { SCENARIOS, type ScenarioId } from "@/data/scenarioData";
+import { scenarioOf, type ScenarioId } from "@/data/scenarioData";
 import { versionedMapUrl } from "@/lib/mapVersion";
 import type {
   NationFeatureCollection,
@@ -83,7 +83,8 @@ export default function HostLockMap({
   onHoverChange,
   focusRequest = null,
 }: HostLockMapProps) {
-  const url = SCENARIOS[scenarioId].mapUrl;
+  const url = scenarioOf(scenarioId).mapUrl;
+  const capitals = useCapitals(scenarioId);
   const [loaded, setLoaded] = useState<{
     url: string;
     data: NationFeatureCollection;
@@ -260,7 +261,7 @@ export default function HostLockMap({
       style={{ background: OCEAN, cursor: "pointer" }}
     >
       <MapSetup world={world} initialViewRef={viewIntentRef} onViewportChange={handleViewportChange} />
-      <FocusController request={focusRequest} geoJsonRef={geoJsonRef} capitals={capitalsForMap(url)} />
+      <FocusController request={focusRequest} geoJsonRef={geoJsonRef} capitals={capitals} />
       <GeoJSON
         ref={geoJsonRef}
         key={url}

@@ -2,6 +2,7 @@ import type { CasinoConfig } from "@/lib/casinoSettings";
 import type { HostBranch } from "@/lib/hostBranches";
 import type { GameMessageProgress } from "@/lib/messageTypes";
 import type { ModerationOutcome } from "@/lib/moderationTypes";
+import type { GameMap } from "@/lib/customMaps/gameMap";
 import type { PresetGroup, ResourceEntry } from "@/lib/presetTypes";
 import type { RoleScanResult } from "@/lib/roleScanTypes";
 import type { LockLevel, LoggingMode } from "@/lib/scheduleOptions";
@@ -284,6 +285,10 @@ export interface SlotSettings {
   require_ironlegion?: boolean | null;
   /** A preset's own nation groups (playable ones), null = standard. */
   nation_layout: PresetGroup[] | null;
+  /** The host's own map; null = the mode's. */
+  custom_map: GameMap | null;
+  /** Nations on the map nobody can play. */
+  not_playable: string[];
   rules: ResourceEntry[] | null;
   mods: ResourceEntry[] | null;
   draft: DraftSettings | null;
@@ -347,6 +352,8 @@ export interface SchedulePayload {
   require_ironlegion: boolean | null;
   /** Custom nation groups; nations outside the turned-on groups aren't playable. null = standard. */
   nation_layout: PresetGroup[] | null;
+  /** One of the host's saved maps (the site sends the bot the map itself); null = the mode's. */
+  custom_map_id: string | null;
   /** Rules / mods posted at the announcement; null = the mode's standard list. */
   rules: ResourceEntry[] | null;
   mods: ResourceEntry[] | null;

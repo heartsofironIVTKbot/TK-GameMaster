@@ -45,11 +45,8 @@ import { useLiveLobby, useShareSelection } from "./live/useLiveLobby";
 import { useCoopRequests } from "./live/useCoopRequests";
 import LiveSelectionLabels, { type LiveSelectionLabel } from "./live/LiveSelectionLabels";
 import { useTutorialActions } from "./tutorial/TutorialProvider";
-import {
-  DEFAULT_SCENARIO,
-  SCENARIOS,
-  type ScenarioId,
-} from "@/data/scenarioData";
+import { DEFAULT_SCENARIO, scenarioOf, type ScenarioId } from "@/data/scenarioData";
+import { useScenarioNations } from "@/data/scenarioNations";
 import type {
   AuthUser,
   GameLobby,
@@ -114,9 +111,12 @@ function mapNameOf(url: string): string {
   return url.replace(/[?#].*$/, "").replace(/^.*\//, "").replace(/\.geojson$/, "");
 }
 
+const NO_CAPITALS: Record<string, number[]> = {};
+
 /** Capital positions ([x, y] in map pixels) of one map's nations. */
-export function capitalsForMap(url: string): Record<string, number[]> {
-  return MAP_CAPITALS[mapNameOf(url)] ?? {};
+export function useCapitals(scenarioId: ScenarioId): Record<string, number[]> {
+  const own = useScenarioNations(scenarioId)?.capitals;
+  return own ?? MAP_CAPITALS[mapNameOf(scenarioOf(scenarioId).mapUrl)] ?? NO_CAPITALS;
 }
 
 /** What the map needs from the page's host tools. */
@@ -585,7 +585,7 @@ export function FocusController({
 }: {
   request: { tag: string; nonce: number } | null;
   geoJsonRef: RefObject<L.GeoJSON | null>;
-  /** The map's capital positions (capitalsForMap): the camera centres on the capital. */
+  /** The map's capital positions (useCapitals): the camera centres on the capital. */
   capitals?: Record<string, number[]>;
 }) {
   const map = useMap();
@@ -862,7 +862,8 @@ export default function MapViewer({
   hostLockedTags,
   viewerVip = false,
 }: MapViewerProps) {
-  const geoJsonUrl = SCENARIOS[scenarioId]?.mapUrl ?? SCENARIOS[DEFAULT_SCENARIO].mapUrl;
+  const geoJsonUrl = scenarioOf(scenarioId).mapUrl;
+  const capitals = useCapitals(scenarioId);
   const [data, setData] = useState<NationFeatureCollection | null>(null);
   // The URL the loaded data belongs to. react-leaflet's GeoJSON never updates
   // its data after creation, so the map only mounts once the CURRENT url's
@@ -1414,14 +1415,13 @@ export default function MapViewer({
   }, [liveSelections, authUser, selfTags, lockedTags, tagNations]);
   const othersTags = useMemo(() => [...othersByTag.keys()], [othersByTag]);
   const selectionLabels = useMemo<LiveSelectionLabel[]>(() => {
-    const capitals = MAP_CAPITALS[mapNameOf(geoJsonUrl)] ?? {};
     const labels: LiveSelectionLabel[] = [];
     for (const [tag, names] of othersByTag) {
       const point = capitals[tag];
       if (point) labels.push({ tag, x: point[0], y: point[1], names });
     }
     return labels;
-  }, [othersByTag, geoJsonUrl]);
+  }, [othersByTag, capitals]);
 
   // Locked by the host or a preset (the roster's "Locked Nations" and the
   // preset's not-playable ones, greyed on the map), or the whole lobby in
@@ -1517,7 +1517,6 @@ export default function MapViewer({
 
   // Reserved players' avatars on their nations' capitals (co-ops beside them).
   const capitalEntries = useMemo<CapitalAvatarEntry[]>(() => {
-    const capitals = MAP_CAPITALS[mapNameOf(geoJsonUrl)] ?? {};
     const entries: CapitalAvatarEntry[] = [];
     for (const [tag, nation] of tagNations) {
       const reservation = reservationsOf.main(nation);
@@ -1533,7 +1532,7 @@ export default function MapViewer({
       });
     }
     return entries;
-  }, [geoJsonUrl, tagNations, reservationsOf, authUser]);
+  }, [capitals, tagNations, reservationsOf, authUser]);
 
   // Profile card opened from a map avatar (anchored beside it).
   const [avatarProfile, setAvatarProfile] = useState<{
@@ -1642,7 +1641,7 @@ export default function MapViewer({
             initialViewRef={viewIntentRef}
             onViewportChange={handleViewportChange}
           />
-          <FocusController request={focusRequest} geoJsonRef={geoJsonRef} capitals={capitalsForMap(geoJsonUrl)} />
+          <FocusController request={focusRequest} geoJsonRef={geoJsonRef} capitals={capitals} />
           <GeoJSON
             ref={geoJsonRef}
             key={geoJsonUrl}

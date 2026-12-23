@@ -7849,7 +7849,7 @@ async def _commit_reservation(thread_id: str, nation: str, user_id: int):
             if not game:
                 return False, "Game not found.", None, None
 
-            game_mode = game.get("mode", "")
+            game_mode = _nation_mode(game, game.get("mode", ""))
             max_cap = get_game_capacity(game_mode)
             ok, err, updated = await _run_mysql_io(
                 _commit_reservation_mysql, thread_id, nation, user_id, max_cap,
@@ -10158,10 +10158,59 @@ MAP_NATION_LAYOUTS = {
 # --- end of MAP_NATION_LAYOUTS ---
 
 
+class CustomMapMode(str):
+    """A game's mode ("Roleplay"), carrying the nations of the game's own map
+    (docs/custom-maps-plan.md). Equal to the plain mode everywhere; only the
+    nation functions below look at what it carries. Never stored."""
+
+    nations: list
+    majors: list
+    layout: list
+
+
+def _nation_mode(game: dict | None, mode):
+    """What to ask the nation functions with: `mode` itself, unless the game
+    is on a custom map (game["custom_map"], from _web_parse_custom_map)."""
+    custom = game.get("custom_map") if isinstance(game, dict) else None
+    if not isinstance(custom, dict) or not custom.get("nations"):
+        # `mode` can come from another game, one with a map.
+        return str(mode) if isinstance(mode, CustomMapMode) else mode
+    own = CustomMapMode(mode or "")
+    own.nations = [str(nation) for nation in custom["nations"]]
+    own.majors = [str(nation) for nation in custom.get("majors") or []]
+    own.layout = _custom_map_layout(own.nations, own.majors)
+    return own
+
+
+def _custom_map_groups(custom: dict | None) -> list | None:
+    """The same groups as a game's nation_layout, which the lists, the map
+    and the archive already follow."""
+    if not custom:
+        return None
+    return [
+        {"name": name, "tiers": [{"label": label, "nations": members} for label, members in tiers]}
+        for name, tiers in _custom_map_layout(custom["nations"], custom["majors"])
+    ]
+
+
+def _custom_map_layout(nations: list, majors: list) -> list:
+    """A custom map's standard nation groups: [(group, [(None, [nation, ...])]), ...]."""
+    top = set(majors)
+    groups = [("Majors", [n for n in nations if n in top]), ("Minors", [n for n in nations if n not in top])]
+    return [(name, [(None, members)]) for name, members in groups if members]
+
+
+def _custom_map_category(group: str) -> str:
+    """The voice category of a custom map's nation group."""
+    return f"🎮 {group.upper()}"
+
+
 def _map_nation_layout(mode: str) -> list:
     """Every nation on the mode's map (MAP_NATION_LAYOUTS), grouped like the
     website's reservation list: [(group, [(sub-group | None, [nation, ...]), ...]), ...].
     Empty for "Other" (its nations are named at reserve time)."""
+    if isinstance(mode, CustomMapMode):
+        return [(group, [(label, list(nations)) for label, nations in tiers]) for group, tiers in mode.layout]
     if not mode or mode == "Other":
         return []
     key = mode if mode in MAP_NATION_LAYOUTS else get_mapped_mode(mode)
@@ -10172,6 +10221,9 @@ def _map_nation_layout(mode: str) -> list:
 
 
 def get_all_nations_for_mode(mode: str) -> List[str]:
+    if isinstance(mode, CustomMapMode):
+        return sorted(mode.nations)
+
     # Every nation on the mode's map counts: a game with no preset lists the
     # whole map. The curated lists below add nations the map doesn't draw.
     on_map = [nation for _group, tiers in _map_nation_layout(mode) for _sub, nations in tiers for nation in nations]
@@ -10198,6 +10250,9 @@ def get_all_nations_for_mode(mode: str) -> List[str]:
 
 
 def get_major_nations_for_mode(mode: str) -> list:
+    if isinstance(mode, CustomMapMode):
+        return list(mode.majors)
+
     # --- TFR OVERRIDE ---
     if mode == "TFR" and 'TFR_DATA' in globals():
         majors = []
@@ -10231,6 +10286,10 @@ _nations_by_mode_cache: dict[str, tuple[list, set]] = {}
 
 def _get_mode_nation_data(mode: str) -> tuple[list, set]:
     """Cached (all_nations, majors_set) for autocomplete — built once per mode."""
+    # Not cached: it equals the plain mode, so it would get (or become) that one's list.
+    if isinstance(mode, CustomMapMode):
+        return get_all_nations_for_mode(mode), set(mode.majors)
+
     cached = _nations_by_mode_cache.get(mode)
     if cached is not None:
         return cached
@@ -10248,6 +10307,9 @@ def _build_locked_nation_set(mode: str, locked_list: list) -> frozenset:
     """Expand region locks into a nation set once (O(regions), not O(nations×regions))."""
     if not locked_list:
         return frozenset()
+    # Custom maps have no regions: nations are locked one by one.
+    if isinstance(mode, CustomMapMode):
+        return frozenset(locked_list)
 
     locked_set = set(locked_list)
     locked_region_names = set(locked_list)
@@ -10412,11 +10474,11 @@ def _is_on_major_cooldown(games_data: dict, user_id, mode: str, exclude_thread_i
   alone (or cancelled games) do not advance the streak."""
     if "Roleplay" not in (mode or ""):
         return False
-    last = _last_participated_nation_in_mode(games_data, user_id, mode, exclude_thread_id)
+    last, played = _last_participated_game_in_mode(games_data, user_id, mode, exclude_thread_id)
     if not last:
         return False
     try:
-        return is_major(last, mode)
+        return is_major(last, _nation_mode(played, mode))
     except Exception:
         return False
 
@@ -10601,9 +10663,25 @@ async def _build_game_voice_channels(guild, game_mode, reservations, game_id, ma
     fillers_list = FILLER_NATIONS_BY_MODE.get(cat_key, [])
 
     # ==========================================
+    # PHASE 2C: THE GAME'S OWN MAP
+    # ==========================================
+    if isinstance(game_mode, CustomMapMode):
+        for group, tiers in game_mode.layout:
+            names = sorted(n for _label, members in tiers for n in members if n in active_res)
+            # Discord allows 50 channels in a category.
+            for start in range(0, len(names), 50):
+                new_cat = await guild.create_category(
+                    name=_custom_map_category(group), overwrites=base_overwrites, position=target_pos,
+                )
+                gen_cat_ids.append(new_cat.id)
+                created_categories.append(new_cat)
+                target_pos += 1
+                await _create_vcs_batched(new_cat, names[start:start + 50], gen_chan_ids, placed_nations)
+
+    # ==========================================
     # PHASE 2D: TFR
     # ==========================================
-    if game_mode == "TFR" and 'TFR_DATA' in globals():
+    elif game_mode == "TFR" and 'TFR_DATA' in globals():
         tfr_f = TFR_DATA["Factions"]
         for fac_key, header in TFR_FACTION_HEADERS.items():
             nation_pool = [*tfr_f[fac_key].get("Majors", []), *tfr_f[fac_key].get("Minors", [])]
@@ -10820,6 +10898,8 @@ def is_locked_for_mode(nation: str, mode: str, locked_list: list) -> bool:
 
     if nation in locked_list:
         return True
+    if isinstance(mode, CustomMapMode):
+        return False
 
     cat_key = get_mapped_mode(mode)
     config = NATION_CATEGORIES.get(cat_key, {})
@@ -11019,7 +11099,7 @@ def _build_late_join_nation_choices(thread_id: str, current: str) -> List[app_co
     try:
         games_data = get_cached_games_data()
         if thread_id in games_data:
-            mode = games_data[thread_id].get("mode", "Historical")
+            mode = _nation_mode(games_data[thread_id], games_data[thread_id].get("mode", "Historical"))
             options = _get_mode_nation_data(mode)[0]
     except Exception:
         pass
@@ -12171,11 +12251,16 @@ async def backfill_portfolio_data(progress=None) -> dict:
 
 
 def _last_participated_nation_in_mode(games_data: dict, user_id, mode: str, exclude_thread_id=None) -> str:
+    """The nation alone (_last_participated_game_in_mode)."""
+    return _last_participated_game_in_mode(games_data, user_id, mode, exclude_thread_id)[0]
+
+
+def _last_participated_game_in_mode(games_data: dict, user_id, mode: str, exclude_thread_id=None) -> tuple:
     """Base nation the user most recently PLAYED (was marked present) in this exact mode.
 
     Derived from persisted game data (MySQL games tables), so it survives bot restarts and
-    cache refreshes — unlike the transient `last_major_nation` field. Returns '' if the
-    player has no completed game in this mode. Mode-specific: a game in 'Roleplay' does
+    cache refreshes — unlike the transient `last_major_nation` field. Returns
+    (nation, game), or ('', None) if the player has no completed game in this mode. Mode-specific: a game in 'Roleplay' does
     not affect 'Kaiserreich (FFA)' (or any other mode).
 
     A game only counts if it actually reached /game_start AND the player is in
@@ -12185,9 +12270,9 @@ def _last_participated_nation_in_mode(games_data: dict, user_id, mode: str, excl
     """
     uid = str(user_id)
     if not isinstance(games_data, dict) or not mode:
-        return ""
+        return "", None
     best_ts = -1
-    best_nation = ""
+    best_nation, best_game = "", None
     for gid, game in games_data.items():
         if exclude_thread_id is not None and str(gid) == str(exclude_thread_id):
             continue
@@ -12226,8 +12311,8 @@ def _last_participated_nation_in_mode(games_data: dict, user_id, mode: str, excl
         ts = _game_unix_ts(game, gid)
         if ts > best_ts:
             best_ts = ts
-            best_nation = base
-    return best_nation
+            best_nation, best_game = base, game
+    return best_nation, best_game
 
 
 def _is_minor_repeat(games_data: dict, user_id, mode: str, base_nation: str, exclude_thread_id=None) -> bool:
@@ -12917,7 +13002,7 @@ def _build_layout_list(reservations: dict, game: dict) -> List[str]:
     Majors show their flag (or a heart when there's no flag emoji), other
     nations the usual status circles. Whole groups are packed into each
     message so a split never lands in the middle of a group."""
-    mode = game.get("mode", "Game")
+    mode = _nation_mode(game, game.get("mode", "Game"))
     locked_regions = game.get("locked_regions") or []
     game_started = bool(game.get("game_started"))
     late_joins = game.get("late_join_nations") or []
@@ -13038,7 +13123,7 @@ async def _perform_reservation(interaction: discord.Interaction, nation: str, ga
     player_stats_data = _get_player_stats_data_sync()
     if not player_stats_data:
         player_stats_data = await _ensure_player_stats_cache()
-    game_mode = game.get("mode")
+    game_mode = _nation_mode(game, game.get("mode"))
     reservations = game.get("reservations", {})
 
     max_cap = get_game_capacity(game_mode)
@@ -15913,7 +15998,7 @@ def _attendance_meta(game: dict, guild) -> None:
     penalties = {}
     for slot in (game.get("reservations") or {}):
         try:
-            penalties[str(slot)] = _attendance_no_show_penalty(slot, mode, logging_mode)
+            penalties[str(slot)] = _attendance_no_show_penalty(slot, _nation_mode(game, mode), logging_mode)
         except Exception:
             pass
     game["attendance_penalties"] = penalties
@@ -16348,7 +16433,7 @@ async def _finalize_attendance_results_locked(thread_key: str, guild, delay, sam
                 continue
 
             is_coop = "_coop" in nation
-            penalty = _attendance_no_show_penalty(nation, mode, logging_mode)
+            penalty = _attendance_no_show_penalty(nation, _nation_mode(game, mode), logging_mode)
             if penalty == 0:
                 continue
 
@@ -17710,7 +17795,7 @@ async def handle_participation_response(interaction: discord.Interaction, thread
     mode = game.get("mode", "")
     logging_mode = game.get("logging_mode", "Strict")
     try:
-        major_nations = set(get_major_nations_for_mode(mode))
+        major_nations = set(get_major_nations_for_mode(_nation_mode(game, mode)))
     except Exception:
         major_nations = set()
     base_nation = nation_key.replace("_FILL_", "").split("_coop", 1)[0]
@@ -18033,7 +18118,7 @@ async def _execute_late_join(guild: discord.Guild, thread_id: str, user: discord
         print(f"[HotJoin] Role assignment failed: {e}")
 
     # 3. Locate / create the region category + a pass-only voice channel.
-    target_category_name = get_category_name_for_nation(nation, game_mode)
+    target_category_name = get_category_name_for_nation(nation, _nation_mode(target_game, game_mode))
     target_category = discord.utils.get(guild.categories, name=target_category_name)
     created_category = False
     new_vc = None
@@ -19090,7 +19175,7 @@ async def _game_start_core(guild, actor, thread_id_str: str, *, game_id: str, pa
     await progress("⏳ **Creating voice channels and Gamer Pass role…**")
 
     try:
-        cat_ids, vc_ids, role_id = await create_game_voice_channels(guild, game_mode, game.get("reservations", {}), game_id)
+        cat_ids, vc_ids, role_id = await create_game_voice_channels(guild, _nation_mode(game, game_mode), game.get("reservations", {}), game_id)
     except discord.Forbidden as e:
         raise GameLifecycleError(
             "❌ Discord refused to create the game's voice channels: GameMaster is missing a permission "
@@ -22377,7 +22462,7 @@ async def _game_cancel_core(guild, actor, thread_id_str: str, *, reason: str, pr
                     user_nation = next((n for n, u in reservations.items() if u == uid), None)
                     if not user_penalty and user_nation:
                         user_penalty = _attendance_no_show_penalty(
-                            user_nation, mode, game.get("logging_mode", "Strict")
+                            user_nation, _nation_mode(game, mode), game.get("logging_mode", "Strict")
                         )
 
                     if stats.get(warn_key, 0) > 0:
@@ -22422,13 +22507,13 @@ async def _game_cancel_core(guild, actor, thread_id_str: str, *, reason: str, pr
             if "Roleplay" in (mode or ""):
                 stats.setdefault("minor_streaks", {})
                 stats.setdefault("last_major_nation", {})
-                previous_nation = _last_participated_nation_in_mode(
+                previous_nation, previous_game = _last_participated_game_in_mode(
                     games_data, uid, mode, exclude_thread_id=thread_id_str
                 )
                 if not previous_nation:
                     stats["minor_streaks"].pop(mode, None)
                     stats["last_major_nation"].pop(mode, None)
-                elif is_major(previous_nation, mode):
+                elif is_major(previous_nation, _nation_mode(previous_game, mode)):
                     stats["minor_streaks"][mode] = 0
                     stats["last_major_nation"][mode] = previous_nation
                 else:
@@ -22968,7 +23053,7 @@ async def _process_web_game_access(req: dict):
         if op == "nation_lock":
             vip_exempt = payload.get("vip_exempt") is True
             if mode != "Other":
-                valid = _get_mode_nation_data(mode)[0]
+                valid = _get_mode_nation_data(_nation_mode(game, mode))[0]
                 match = next((n for n in valid if n.lower() == nation.lower()), None)
                 if match is None:
                     return False, None, f"❌ '{nation}' isn't a nation in {mode}."
@@ -23074,7 +23159,7 @@ async def _send_game_reminder(guild, actor, key: str, game: dict, kind: str) -> 
                 failed += 1
                 continue
             penalty = max(
-                (_attendance_no_show_penalty(s, mode, game.get("logging_mode", "Strict")) for s in slots),
+                (_attendance_no_show_penalty(s, _nation_mode(game, mode), game.get("logging_mode", "Strict")) for s in slots),
                 default=0,
             )
             penalty_text = (
@@ -24002,7 +24087,7 @@ async def _apply_finalized_attendance_change(guild, game: dict, uid: int, before
         if not vip:
             for slot, holder in (game.get("reservations") or {}).items():
                 if str(holder) == str(uid):
-                    penalty += _attendance_no_show_penalty(slot, game.get("mode"), game.get("logging_mode", "Strict"))
+                    penalty += _attendance_no_show_penalty(slot, _nation_mode(game, game.get("mode")), game.get("logging_mode", "Strict"))
         if vip:
             notes.append("VIP — no no-show warning.")
         elif penalty:
@@ -26239,6 +26324,9 @@ def get_category_name_for_nation(nation: str, game_mode: str):
     if nation.startswith("Filler") or nation.startswith("_FILL_"):
         return "📦 FILLER NATIONS"
 
+    if isinstance(game_mode, CustomMapMode):
+        return _custom_map_category("Majors" if nation in game_mode.majors else "Minors")
+
     cat_key = globals().get('get_mapped_mode', lambda x: x)(game_mode)
     mode_data = globals().get("NATION_CATEGORIES", {}).get(cat_key, {})
 
@@ -27214,6 +27302,8 @@ async def _check_scheduled_announcements_for_guild():
                 "wanted": bool(item.get("wanted")),
                 "nation_layout": nation_layout,
                 "layout_disabled_nations": not_playable,
+                # The game's own map with its nations, as they were when it was scheduled.
+                "custom_map": item.get("custom_map"),
                 "managed_mods": mod_entries,
                 "managed_rulesets": rule_entries,
                 "late_join_nations": [],
@@ -29651,6 +29741,7 @@ def _web_parse_nation_locks(raw, game_timestamp: int):
 
 
 WEB_PRESET_MAX_GROUPS = 24
+CUSTOM_MAP_MAX_NATIONS = 250
 WEB_PRESET_MAX_TIERS = 4
 
 
@@ -29720,6 +29811,43 @@ def _web_parse_nation_layout(raw, mode: str):
     if not playable:
         return None, [], "❌ Turn on at least one nation group that has nations in it."
     return layout, [n for n in all_nations if n not in playable], None
+
+
+def _web_parse_custom_map(raw):
+    """The map a game is played on, when it isn't its mode's own: the website
+    fills this in from the saved map (web/src/lib/customMaps/gameMap.ts).
+    Returns ({id, name, nations, tags, majors} | None, nations on it that
+    can't be played, error)."""
+    if raw in (None, ""):
+        return None, [], None
+    if cur_gid() != CUSTOM_MAPS_GUILD_ID:
+        return None, [], "❌ Custom maps aren't available on this server yet."
+    if not isinstance(raw, dict):
+        return None, [], "❌ Invalid custom map."
+    map_id = str(raw.get("id") or "").strip().lower()
+    name = str(raw.get("name") or "").strip()[:60]
+    nations, tags, majors, hidden = (raw.get(key) or [] for key in ("nations", "tags", "majors", "not_playable"))
+    if (
+        not re.fullmatch(r"[0-9a-f]{32}", map_id) or not name
+        or not all(isinstance(entries, list) for entries in (nations, tags, majors, hidden))
+        or not nations or len(nations) + len(hidden) > CUSTOM_MAP_MAX_NATIONS
+        # The nations' tags on the map, in the same order: the website finds a clicked nation by them.
+        or len(tags) != len(nations) or len(set(map(str, tags))) != len(tags)
+        or not all(re.fullmatch(r"[A-Z0-9]{2,4}", str(tag)) for tag in tags)
+    ):
+        return None, [], "❌ Invalid custom map."
+    nations = [str(nation or "").strip() for nation in nations]
+    hidden = [str(nation or "").strip() for nation in hidden]
+    # A nation's name is its reservation: co-ops and fillers are told apart by these marks.
+    if any(not n or len(n) > 60 or "_coop" in n or n.startswith(("_FILL_", "Filler")) for n in nations + hidden):
+        return None, [], "❌ This custom map has a nation with a name that can't be used."
+    if len({nation.lower() for nation in nations + hidden}) != len(nations) + len(hidden):
+        return None, [], "❌ This custom map has two nations with the same name."
+    known = set(nations)
+    majors = [str(nation or "").strip() for nation in majors]
+    if any(nation not in known for nation in majors) or len(set(majors)) != len(majors):
+        return None, [], "❌ This custom map's majors aren't all on it."
+    return {"id": map_id, "name": name, "nations": nations, "tags": [str(tag) for tag in tags], "majors": majors}, hidden, None
 
 
 def _web_parse_draft(raw, mode: str, add_on, nation_layout):
@@ -29804,6 +29932,8 @@ async def _dm_web_schedule_confirmation(member, slot: dict) -> None:
         )
     if slot.get("preset_name"):
         embed.add_field(name="Preset", value=str(slot["preset_name"]), inline=True)
+    if slot.get("custom_map"):
+        embed.add_field(name="Map", value=str(slot["custom_map"]["name"]), inline=True)
     await _dm_user_safe(member, embed=embed, label="web schedule confirmation")
 
 
@@ -30045,10 +30175,35 @@ async def _build_web_schedule_fields(payload: dict, keep_day: tuple | None = Non
     if lock_err:
         return None, lock_err
 
+    # The game's own map (Custom maps page): its nations replace the mode's.
+    custom_map, map_not_playable, err = _web_parse_custom_map(payload.get("custom_map"))
+    if err:
+        return None, err
+    if custom_map:
+        blocked = (
+            "the Casino" if add_on in HOME_ONLY_ADDONS
+            else "a draft" if payload.get("draft")
+            else "Wanted" if payload.get("wanted") is True
+            else 'the "Other" mode' if mode == "Other"
+            else None
+        )
+        if blocked:
+            return None, f"❌ A custom map can't be used with {blocked} yet."
+
     # Game mode preset (Presets page): its own nation groups, rules and mods.
-    nation_layout, not_playable, layout_err = _web_parse_nation_layout(payload.get("nation_layout"), mode)
+    # A custom map brings its own groups.
+    nation_layout, not_playable, layout_err = _web_parse_nation_layout(
+        None if custom_map else payload.get("nation_layout"), mode
+    )
     if layout_err:
         return None, layout_err
+    if custom_map:
+        nation_layout = _custom_map_groups(custom_map)
+        not_playable = map_not_playable
+        known = set(custom_map["nations"])
+        nation_locks = [{**group, "nations": [n for n in group["nations"] if n in known]} for group in nation_locks]
+        nation_locks = [group for group in nation_locks if group["nations"]]
+        locked_regions = [n for n in locked_regions if n in known]
     if not_playable:
         # Not-playable nations stay locked for good — keep them out of the
         # timed lock groups so a release can't open them.
@@ -30106,6 +30261,7 @@ async def _build_web_schedule_fields(payload: dict, keep_day: tuple | None = Non
         "require_ironlegion": require_ironlegion,
         "nation_layout": nation_layout,
         "layout_disabled_nations": not_playable,
+        "custom_map": custom_map,
         "rules": rules,
         "mods": mods,
         **draft_fields,
@@ -31596,7 +31752,7 @@ async def _process_web_hotjoin(req: dict):
         return True, {"hotjoin": "withdrawn"}, None
 
     mode = game.get("mode", "")
-    nation = _resolve_hotjoin_nation(mode, str(payload.get("nation") or ""))
+    nation = _resolve_hotjoin_nation(_nation_mode(game, mode), str(payload.get("nation") or ""))
     if not nation:
         return False, None, f"❌ That nation isn't on the {mode} list."
     hidden = {str(name) for name in game.get("layout_disabled_nations") or []}
@@ -31773,7 +31929,7 @@ def _coop_problem(game: dict, nation: str, uid: str, member) -> str | None:
             return "❌ Emergency Unreserve was used in this game, so only a host can bring this player back."
         if str(uid) in {str(x) for x in game.get("casino_host_removed") or []}:
             return "❌ A host removed this player from this game, so only a host can bring them back."
-    mode = game.get("mode", "")
+    mode = _nation_mode(game, game.get("mode", ""))
     if mode == "Other" or nation not in get_major_nations_for_mode(mode):
         return "❌ Co-op is only for major nations."
     if is_locked_for_mode(nation, mode, game.get("locked_regions", [])) or nation in {
@@ -31844,7 +32000,7 @@ async def _process_web_coop(req: dict):
 
     mode = game.get("mode", "")
     raw = str(payload.get("nation") or "").strip()
-    nation = next((n for n in get_major_nations_for_mode(mode) if n.lower() == raw.lower()), raw)
+    nation = next((n for n in get_major_nations_for_mode(_nation_mode(game, mode)) if n.lower() == raw.lower()), raw)
     problem = _coop_problem(game, nation, uid, actor)
     if problem:
         return False, None, problem.replace("Already has", "You already have")
@@ -32493,6 +32649,152 @@ async def audit_trail_retention_loop():
             )
     except Exception as e:
         print(f"⚠️ audit trail retention failed: {e}")
+
+
+# ————— Custom maps: mods that got an update on Steam —————
+# The website keeps trimmed copies of mods (docs/custom-maps-plan.md) and
+# writes their list to `mod_library`. Once a day this asks Steam for the
+# mods' dates and tells staff which copies are old. Steam's answer is free and
+# needs no key; only the mods' public Workshop numbers are sent.
+#
+# Custom maps are on trial: only this server hears about them (TommyKay's
+# test server). Once they're open to all, make it GUILD_ID.
+CUSTOM_MAPS_GUILD_ID = 1434977277115891725
+CUSTOM_MAPS_URL = f"{WEB_SITE_URL}/custom-maps"
+STEAM_DETAILS_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"
+STEAM_DETAILS_AT_ONCE = 100
+# Keep identical to the website's (web/src/lib/modLibrary/libraryTable.ts).
+_MOD_LIBRARY_DDL = """CREATE TABLE IF NOT EXISTS mod_library (
+    fingerprint CHAR(64) NOT NULL PRIMARY KEY,
+    mod_key VARCHAR(220) NOT NULL,
+    name VARCHAR(200) NOT NULL,
+    workshop_id VARCHAR(12) NULL,
+    files_date BIGINT NOT NULL,
+    size BIGINT NOT NULL,
+    added_at BIGINT NOT NULL,
+    added_by VARCHAR(32) NULL,
+    added_by_name VARCHAR(64) NULL,
+    guild_id VARCHAR(32) NULL,
+    INDEX idx_mod_library_workshop (workshop_id)
+)"""
+# Which update staff were told about last, so each is announced once.
+_MOD_UPDATE_NOTICES_DDL = """CREATE TABLE IF NOT EXISTS mod_update_notices (
+    workshop_id VARCHAR(12) NOT NULL PRIMARY KEY,
+    steam_date BIGINT NOT NULL,
+    notified_at BIGINT NOT NULL
+)"""
+
+
+def _read_mod_library_mysql() -> tuple[list, dict]:
+    """→ ([(workshop id, name, date of the newest copy in ms)], {workshop id: last announced Steam date})."""
+    conn = _db_get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(_MOD_LIBRARY_DDL)
+        cur.execute(_MOD_UPDATE_NOTICES_DDL)
+        cur.execute("SELECT workshop_id, name, files_date FROM mod_library WHERE workshop_id IS NOT NULL ORDER BY files_date")
+        newest = {str(wid): (str(name), int(date)) for wid, name, date in cur.fetchall()}
+        cur.execute("SELECT workshop_id, steam_date FROM mod_update_notices")
+        told = {str(wid): int(date) for wid, date in cur.fetchall()}
+        conn.commit()
+        cur.close()
+        return [(wid, name, date) for wid, (name, date) in newest.items()], told
+    finally:
+        conn.close()
+
+
+def _save_mod_notices_mysql(updates: list) -> None:
+    conn = _db_get_connection()
+    try:
+        cur = conn.cursor()
+        cur.executemany(
+            "INSERT INTO mod_update_notices (workshop_id, steam_date, notified_at) VALUES (%s, %s, %s) "
+            "ON DUPLICATE KEY UPDATE steam_date = VALUES(steam_date), notified_at = VALUES(notified_at)",
+            [(wid, steam, int(time.time())) for wid, _name, _have, steam in updates],
+        )
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
+
+
+async def _steam_mod_dates(workshop_ids: list) -> dict:
+    """Workshop number → when Steam last got an update, in ms. Mods hidden on Steam are left out."""
+    dates = {}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+        for start in range(0, len(workshop_ids), STEAM_DETAILS_AT_ONCE):
+            some = workshop_ids[start:start + STEAM_DETAILS_AT_ONCE]
+            form = {"itemcount": str(len(some)), **{f"publishedfileids[{i}]": wid for i, wid in enumerate(some)}}
+            async with session.post(STEAM_DETAILS_URL, data=form) as answer:
+                if answer.status != 200:
+                    raise RuntimeError(f"Steam answered {answer.status}")
+                details = ((await answer.json(content_type=None)) or {}).get("response") or {}
+            for mod in details.get("publishedfiledetails") or []:
+                if mod.get("result") == 1 and mod.get("time_updated"):
+                    dates[str(mod.get("publishedfileid"))] = int(mod["time_updated"]) * 1000
+    return dates
+
+
+def _mods_to_announce(library: list, steam: dict, told: dict) -> list:
+    """→ [(workshop id, name, library date, Steam date)]: copies older than Steam's, each update once."""
+    return [
+        (wid, name, have, steam[wid])
+        for wid, name, have in library
+        if steam.get(wid, 0) > have and steam[wid] != told.get(wid)
+    ]
+
+
+def _mod_updates_embed(updates: list) -> discord.Embed:
+    lines = [
+        f"**{discord.utils.escape_markdown(name[:100])}**: updated <t:{steam // 1000}:D>, our copy is from <t:{have // 1000}:D>"
+        for _wid, name, have, steam in sorted(updates, key=lambda mod: mod[1].lower())
+    ]
+    shown = lines[:15]
+    if len(lines) > len(shown):
+        shown.append(f"…and {len(lines) - len(shown)} more")
+    embed = discord.Embed(
+        title="Mods updated on Steam",
+        description="\n".join(shown),
+        color=0x4ADE80,
+    )
+    embed.add_field(
+        name="To update a copy",
+        value="Start the game's launcher once so Steam downloads the update, then drop the mod's folder on the Custom maps page. "
+              "Any host or mod developer can do it. Maps already made stay as they are.",
+        inline=False,
+    )
+    return embed
+
+
+async def _check_mod_updates() -> int:
+    """→ how many updates were announced."""
+    library, told = await _run_mysql_io(_read_mod_library_mysql, label="mod library read")
+    if not library:
+        return 0
+    updates = _mods_to_announce(library, await _steam_mod_dates([wid for wid, _name, _have in library]), told)
+    if not updates or not _guild_active(CUSTOM_MAPS_GUILD_ID):
+        return 0
+    with guild_scope(CUSTOM_MAPS_GUILD_ID):
+        channel = _staff_notice_channel()
+        if channel is None:
+            return 0
+        view = discord.ui.View(timeout=None)
+        view.add_item(discord.ui.Button(label="Open Custom maps", style=discord.ButtonStyle.link, url=CUSTOM_MAPS_URL))
+        await channel.send(embed=_mod_updates_embed(updates), view=view)
+    # Only once it was sent: a failed message is tried again the next day.
+    await _run_mysql_io(_save_mod_notices_mysql, updates, label="mod update notices")
+    return len(updates)
+
+
+@tasks.loop(hours=24)
+async def mod_library_update_loop():
+    await bot.wait_until_ready()
+    try:
+        announced = await _check_mod_updates()
+        if announced:
+            print(f"🗺️ Mod library: told staff about {announced} update(s) on Steam")
+    except Exception as e:
+        print(f"⚠️ mod library check failed: {type(e).__name__}: {e}")
 
 
 # Web requests that write their own audit rows (roster handlers, game
@@ -33839,7 +34141,7 @@ async def _process_web_roster_assign(req: dict, _casino_checked: bool = False):
     target = await _web_fetch_member(user_id)
     if target is None:
         return False, None, "❌ That player is no longer in the server."
-    mode = game.get("mode", "")
+    mode = _nation_mode(game, game.get("mode", ""))
     if not await is_user_authenticated(target, int(thread_id)):
         return False, None, ironlegion_unverified_message(cur_gid(), target.display_name)
 
@@ -37306,6 +37608,8 @@ async def on_ready():
             loops_started += 1
         if not audit_trail_retention_loop.is_running():
             audit_trail_retention_loop.start()
+        if not mod_library_update_loop.is_running():
+            mod_library_update_loop.start()
             loops_started += 1
         if not web_schedule_request_loop.is_running():
             web_schedule_request_loop.start()

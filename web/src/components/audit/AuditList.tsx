@@ -17,6 +17,7 @@ import {
   Star,
   Tag,
   Target,
+  Map as MapIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -42,6 +43,7 @@ export const CATEGORY_ICON: Record<AuditCategory, { icon: LucideIcon; tone: stri
   settings: { icon: Settings, tone: "text-yellow-300" },
   casino: { icon: Dices, tone: "text-amber-300" },
   wanted: { icon: Crosshair, tone: "text-orange-300" },
+  maps: { icon: MapIcon, tone: "text-teal-300" },
   system: { icon: Bot, tone: "text-ink-300" },
 };
 export const FALLBACK_ICON = { icon: Dot, tone: "text-ink-500" };

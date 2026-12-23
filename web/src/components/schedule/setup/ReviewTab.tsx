@@ -170,7 +170,9 @@ export default function ReviewTab({
           <dd className="text-ink-200">{form.presetName ?? "None"}</dd>
           <dt className="text-ink-500">Nation groups</dt>
           <dd className="text-ink-200">
-            {form.layout
+            {form.customMap
+              ? "The map's majors and minors"
+              : form.layout
               ? `${form.layout.filter((group) => group.enabled).map((group) => group.name).join(", ") || "none"}${
                   form.layout.some((group) => !group.enabled)
                     ? `; off: ${form.layout.filter((group) => !group.enabled).map((group) => group.name).join(", ")}`
@@ -178,6 +180,12 @@ export default function ReviewTab({
                 }`
               : "Whole map"}
           </dd>
+          {form.customMap && (
+            <>
+              <dt className="text-ink-500">Map</dt>
+              <dd className="text-ink-200">{form.customMap.name}</dd>
+            </>
+          )}
           <dt className="text-ink-500">Rules</dt>
           <dd className="text-ink-200">
             {form.rules ? form.rules.map((entry) => entry.name || "(unnamed)").join(", ") || "None" : "Standard"}

@@ -10,9 +10,10 @@ import { buildCustomMap, openMapSource } from "../src/lib/mapReader/customMap.ts
 import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
 import { readSave } from "../src/lib/mapReader/saveData.ts";
 import { Bucket, readBucketSettings, signRequest } from "../src/lib/modLibrary/bucket.ts";
-import { acceptFile, acceptVersion, readRange } from "../src/lib/modLibrary/libraryRequests.ts";
+import { libraryAccess } from "../src/lib/modLibrary/libraryAccess.ts";
+import { acceptFile, acceptVersion, readRange, tidyLibrary, UploadMeter } from "../src/lib/modLibrary/libraryRequests.ts";
 import { BucketLibraryStore, getLibraryStore, LocalLibraryStore } from "../src/lib/modLibrary/libraryStore.ts";
-import { groupVersions, matchSaveMods, PART_SIZE } from "../src/lib/modLibrary/libraryTypes.ts";
+import { groupVersions, LIBRARY_LIMIT, matchSaveMods, PART_SIZE, PERSON_LIMIT } from "../src/lib/modLibrary/libraryTypes.ts";
 import { compareMaps, describeChanges } from "../src/lib/modLibrary/mapChanges.ts";
 import { DamagedPackError, makePack, openPack, planPack } from "../src/lib/modLibrary/modPack.ts";
 import { fetchSteamDates } from "../src/lib/modLibrary/steamUpdates.ts";
@@ -199,19 +200,24 @@ function fakeBackblaze(trouble = () => null) {
       files.set(key, new Uint8Array(body));
       return new Response();
     }
+    if (method === "DELETE") {
+      assert.equal(url.searchParams.get("versionId"), `v-${key}`, "without a version, B2 only hides the file");
+      files.delete(key);
+      return new Response(null, { status: 204 });
+    }
     if (key === "") {
       const all = [...files.keys()].filter((name) => name.startsWith(url.searchParams.get("prefix"))).sort();
       const start = Number(url.searchParams.get("continuation-token") ?? 0);
       const some = all.slice(start, start + 2);
       const more = start + 2 < all.length;
       return new Response(`<ListBucketResult><IsTruncated>${more}</IsTruncated>${more ? `<NextContinuationToken>${start + 2}</NextContinuationToken>` : ""}${some
-        .map((name) => `<Contents><Key>${name}</Key><Size>${files.get(name).length}</Size><ETag>&quot;${Buffer.from(files.get(name)).toString("base64").replaceAll("=", "")}&quot;</ETag></Contents>`)
+        .map((name) => `<Contents><Key>${name}</Key><Size>${files.get(name).length}</Size><ETag>&quot;${Buffer.from(files.get(name)).toString("base64").replaceAll("=", "")}&quot;</ETag><LastModified>2026-12-23T10:00:00.000Z</LastModified></Contents>`)
         .join("")}</ListBucketResult>`);
     }
     const bytes = files.get(key);
     if (!bytes) return new Response(null, { status: 404 });
     const range = /^bytes=(\d+)-(\d+)$/.exec(headers.range ?? "");
-    if (method === "HEAD") return new Response(null, { headers: { "content-length": String(bytes.length) } });
+    if (method === "HEAD") return new Response(null, { headers: { "content-length": String(bytes.length), "x-amz-version-id": `v-${key}` } });
     return new Response(range ? bytes.slice(Number(range[1]), Number(range[2]) + 1) : bytes, { status: range ? 206 : 200 });
   };
   return { files, asked, bucket: new Bucket(settings, request, async () => {}) };
@@ -274,30 +280,34 @@ for (const kind of ["folder", "bucket"]) test(`the server only stores whole, hon
   const sha = Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
   const body = { fingerprint: print, name: " Mod ", workshopId: "1234567", isGame: false, files: [{ name: "texts-0", size: 3 }], filesDate: 100 };
   const refused = (status, work) => assert.rejects(work, (error) => error.status === status);
+  const niko = { id: "42", name: "Niko", guildId: "1" };
+  const meter = new UploadMeter();
 
   assert.deepEqual(await store.versions(), []);
-  await refused(409, acceptVersion(store, body, 1000));
-  await refused(400, acceptFile(store, print, "texts-0", bytes, "0".repeat(64)));
-  await refused(400, acceptFile(store, print, "texts-0", bytes, null));
-  await refused(413, acceptFile(store, print, "texts-0", new Uint8Array(PART_SIZE + 1), sha));
+  await refused(409, acceptVersion(store, niko, body, 1000));
+  await refused(400, acceptFile(store, niko, meter, print, "texts-0", bytes, "0".repeat(64)));
+  await refused(400, acceptFile(store, niko, meter, print, "texts-0", bytes, null));
+  await refused(413, acceptFile(store, niko, meter, print, "texts-0", new Uint8Array(PART_SIZE + 1), sha));
   for (const [where, name] of [[print, "../versions.json"], [print, "texts-0/../x"], ["../" + print.slice(3), "texts-0"], [print, "notes"]]) {
-    await refused(404, acceptFile(store, where, name, bytes, sha));
+    await refused(404, acceptFile(store, niko, meter, where, name, bytes, sha));
   }
-  await acceptFile(store, print, "texts-0", bytes, sha);
-  await refused(409, acceptVersion(store, { ...body, files: [{ name: "texts-0", size: 4 }] }, 1000));
+  await acceptFile(store, niko, meter, print, "texts-0", bytes, sha);
+  await refused(409, acceptVersion(store, niko, { ...body, files: [{ name: "texts-0", size: 4 }] }, 1000));
   for (const wrong of [
     null, { ...body, fingerprint: "x" }, { ...body, name: " " }, { ...body, name: "x".repeat(201) }, { ...body, workshopId: "1; drop" }, { ...body, isGame: "yes" },
     { ...body, filesDate: "today" }, { ...body, files: [] }, { ...body, files: [{ name: "pictures-0", size: 3 }] }, { ...body, files: [body.files[0], body.files[0]] },
     { ...body, files: [{ name: "../x", size: 3 }] }, { ...body, files: [null] },
-  ]) await refused(400, acceptVersion(store, wrong, 1000));
+  ]) await refused(400, acceptVersion(store, niko, wrong, 1000));
   assert.deepEqual(await store.versions(), []);
 
-  const added = await acceptVersion(store, { ...body, filesDate: 5000 }, 1000);
-  assert.deepEqual(added, { ...body, name: "Mod", filesDate: 1000, addedAt: 1000 }, "a clock running ahead is corrected");
-  await refused(409, acceptFile(store, print, "texts-0", bytes, sha));
-  assert.equal((await acceptVersion(store, { ...body, name: "Renamed", filesDate: 1500 }, 2000)).filesDate, 1500);
+  const { version: added, added: isNew } = await acceptVersion(store, niko, { ...body, filesDate: 5000 }, 1000);
+  assert.deepEqual(added, { ...body, name: "Mod", filesDate: 1000, addedAt: 1000, addedBy: niko }, "a clock running ahead is corrected");
+  await refused(409, acceptFile(store, niko, meter, print, "texts-0", bytes, sha));
+  assert.equal(isNew, true);
+  const again = await acceptVersion(store, { ...niko, name: "Someone else" }, { ...body, name: "Renamed", filesDate: 1500 }, 2000);
+  assert.deepEqual([again.version.filesDate, again.added], [1500, false]);
   assert.deepEqual(await store.versions(), [{ ...added, filesDate: 1500 }], "only the date of a known version moves");
-  assert.equal((await acceptVersion(store, { ...body, filesDate: 5 }, 2000)).filesDate, 1500);
+  assert.equal((await acceptVersion(store, niko, { ...body, filesDate: 5 }, 2000)).version.filesDate, 1500);
   assert.deepEqual([...(await store.readFile(print, "texts-0", 1, 2))], [2, 3]);
 
   const more = ["b", "c", "d", "e"].map((letter) => version({ fingerprint: letter.repeat(64) }));
@@ -305,13 +315,85 @@ for (const kind of ["folder", "bucket"]) test(`the server only stores whole, hon
   assert.equal((await store.versions()).length, 5, "several hosts adding at once lose nothing");
 });
 
-test("pieces of a file, and nothing at all on the live site", () => {
+test("hosts and mod developers of any server get in, nobody else", () => {
+  const server = (id, more = {}) => ({ id, isHost: false, roleIds: new Set(["10"]), developerRoles: ["77"], ...more });
+  const developer = { roleIds: new Set(["10", "77"]) };
+  assert.equal(libraryAccess([], "1"), null);
+  assert.equal(libraryAccess([server("1"), server("2", { developerRoles: [] })], "1"), null, "a member without either role");
+  assert.deepEqual(libraryAccess([server("1", { isHost: true })], "1"), { guildId: "1", as: "host" });
+  assert.deepEqual(libraryAccess([server("1", developer)], "1"), { guildId: "1", as: "developer" });
+  assert.equal(libraryAccess([server("1", { roleIds: new Set(["77"]), developerRoles: [] })], "1"), null, "another server's role number means nothing here");
+  assert.deepEqual(libraryAccess([server("1", { isHost: true, ...developer })], "1"), { guildId: "1", as: "host" });
+  // The log goes to the server picked in the header, if they count there.
+  assert.deepEqual(libraryAccess([server("1", { isHost: true }), server("2", developer)], "2"), { guildId: "2", as: "developer" });
+  assert.deepEqual(libraryAccess([server("1"), server("2", developer)], "1"), { guildId: "2", as: "developer" });
+});
+
+test("the library stays inside the free storage", async () => {
+  const { bucket, files } = fakeBackblaze();
+  const store = new BucketLibraryStore(bucket);
+  const niko = { id: "42", name: "Niko", guildId: "1" };
+  const bytes = new Uint8Array([1, 2, 3]);
+  const sha = Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
+  const send = (meter, print = "a") => acceptFile(store, niko, meter, print.repeat(64), "texts-0", bytes, sha);
+
+  const meter = new UploadMeter();
+  assert.ok(meter.add("42", PERSON_LIMIT - 2, 0));
+  assert.equal(meter.add("42", 3, 1000), false, "too much for one day");
+  assert.ok(meter.add("43", 3, 1000), "others are not affected");
+  assert.ok(meter.add("42", 3, 25 * 3600_000), "a day later it is fine again");
+  meter.add("42", PERSON_LIMIT - 1);
+  await assert.rejects(send(meter), (error) => error.status === 429);
+
+  // Pretend sizes: the list says how big a file is.
+  const parts = store.parts.bind(store);
+  const big = new Map([["mods/f/x", LIBRARY_LIMIT - 2]]);
+  store.parts = async () => [...(await parts()), ...[...big.values()].map((size) => ({ fingerprint: "f".repeat(64), name: "texts-0", size, putAt: Date.now() }))];
+  await assert.rejects(send(new UploadMeter()), (error) => error.status === 507);
+  assert.equal(files.size, 0, "nothing was stored");
+  big.clear();
+  await send(new UploadMeter());
+  assert.equal(files.size, 1);
+});
+
+for (const kind of ["folder", "bucket"]) test(`tidying removes what is left over, and old copies only when space runs low (${kind})`, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "mod-library-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const { bucket, files } = fakeBackblaze();
+  const store = kind === "folder" ? new LocalLibraryStore(root) : new BucketLibraryStore(bucket);
+  const put = async (letter, more) => {
+    await store.putFile(letter.repeat(64), "texts-0", new Uint8Array([1, 2, 3]));
+    if (more) await store.saveVersion(version({ fingerprint: letter.repeat(64), files: [{ name: "texts-0", size: 3 }], ...more }));
+  };
+  // Four copies of one mod, the only copy of another, and one never listed.
+  for (const [index, letter] of ["a", "b", "c", "d"].entries()) await put(letter, { workshopId: "1234567", filesDate: index + 1 });
+  await put("e", { workshopId: "7654321", filesDate: 0 });
+  await put("f");
+  const left = async () => [...new Set((await store.parts()).map((part) => part.fingerprint[0]))].sort().join("");
+  const putAt = (await store.parts())[0].putAt;
+
+  assert.deepEqual(await tidyLibrary(store, putAt + 1000), []);
+  assert.equal(await left(), "abcdef", "someone may still be sending f");
+  assert.deepEqual(await tidyLibrary(store, putAt + 2 * 86400_000), []);
+  assert.equal(await left(), "abcde");
+
+  const real = store.parts.bind(store);
+  store.parts = async () => (await real()).map((part) => ({ ...part, size: part.fingerprint[0] === "e" ? LIBRARY_LIMIT : part.size }));
+  const removed = await tidyLibrary(store, putAt + 2 * 86400_000);
+  assert.deepEqual(removed.map((entry) => entry.fingerprint[0]), ["a", "b"], "the two newest of a mod always stay");
+  assert.equal(await left(), "cde");
+  assert.deepEqual((await store.versions()).map((entry) => entry.fingerprint[0]).sort(), ["c", "d", "e"]);
+  if (kind === "bucket") assert.equal(files.size, 6, "three copies and their three list entries");
+});
+
+test("pieces of a file, and a switched-off library without storage on the live site", () => {
   assert.deepEqual(readRange("bytes=0-9", 100), { start: 0, end: 9 });
   assert.deepEqual(readRange("bytes=90-", 100), { start: 90, end: 99 });
   assert.deepEqual(readRange("bytes=90-500", 100), { start: 90, end: 99 });
   for (const wrong of ["bytes=100-120", "bytes=9-3", "bytes=-5", "bytes=0-1,5-6", "items=0-1", ""]) assert.equal(readRange(wrong, 100), null, wrong);
   const before = process.env.NODE_ENV;
   process.env.NODE_ENV = "production";
+  for (const name of Object.keys(process.env).filter((key) => key.startsWith("B2_LIBRARY_"))) delete process.env[name];
   assert.equal(getLibraryStore(), null);
   if (before === undefined) delete process.env.NODE_ENV;
   else process.env.NODE_ENV = before;

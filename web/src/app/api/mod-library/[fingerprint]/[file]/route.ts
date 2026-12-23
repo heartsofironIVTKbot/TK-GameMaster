@@ -1,5 +1,5 @@
-import { acceptFile, checkFileName, LibraryRequestError, readRange } from "@/lib/modLibrary/libraryRequests";
-import { getLibraryStore, type LibraryStore } from "@/lib/modLibrary/libraryStore";
+import { acceptFile, checkFileName, LibraryRequestError, readRange, UploadMeter } from "@/lib/modLibrary/libraryRequests";
+import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
 import { PART_SIZE } from "@/lib/modLibrary/libraryTypes";
 
 /**
@@ -10,20 +10,11 @@ import { PART_SIZE } from "@/lib/modLibrary/libraryTypes";
  */
 type Context = { params: Promise<{ fingerprint: string; file: string }> };
 
-async function answer(work: (store: LibraryStore) => Promise<Response>): Promise<Response> {
-  const store = getLibraryStore();
-  if (!store) return Response.json({ error: "Not found" }, { status: 404 });
-  try {
-    return await work(store);
-  } catch (error) {
-    if (error instanceof LibraryRequestError) return Response.json({ error: error.message }, { status: error.status });
-    throw error;
-  }
-}
+const meter = new UploadMeter();
 
 export async function GET(request: Request, { params }: Context) {
   const { fingerprint, file } = await params;
-  return answer(async (store) => {
+  return libraryRoute(async (store) => {
     checkFileName(fingerprint, file);
     const size = await store.fileSize(fingerprint, file);
     if (size === null) return Response.json({ error: "No such file" }, { status: 404 });
@@ -45,11 +36,11 @@ export async function GET(request: Request, { params }: Context) {
 
 export async function PUT(request: Request, { params }: Context) {
   const { fingerprint, file } = await params;
-  return answer(async (store) => {
+  return libraryRoute(async (store, user) => {
     // Refused by its stated size, before any of it is read.
     const size = Number(request.headers.get("content-length") ?? NaN);
     if (!(size <= PART_SIZE)) throw new LibraryRequestError(413, "This part is too big");
-    await acceptFile(store, fingerprint, file, new Uint8Array(await request.arrayBuffer()), request.headers.get("x-sha256"));
+    await acceptFile(store, { id: user.id, name: user.name, guildId: user.guildId }, meter, fingerprint, file, new Uint8Array(await request.arrayBuffer()), request.headers.get("x-sha256"));
     return Response.json({ ok: true });
   });
 }

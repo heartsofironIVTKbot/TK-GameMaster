@@ -1,8 +1,8 @@
 # Custom maps: hosts make their own live map
 
-*Plan, 23 Dec 2026. Stage 1 (the reader) is built and tried out by Niko. The
-first half of stage 2 (the mod library) works on Niko's PC. Nothing live uses
-either yet.*
+*Plan, 23 Dec 2026. Stage 1 (the reader) is built and tried out by Niko. Stage 2
+(the mod library, saved maps, games on them) is built and tested on Niko's PC.
+Games can only use custom maps on the test server until Niko says otherwise.*
 
 **Goal:** a host gives GameMaster their mod, checks a preview, and gets a live
 map with the right owners, colors, leaders, factories and flags. Nobody has to
@@ -12,7 +12,7 @@ ask Niko or write code.
 
 ## Stage 1 results (23 Dec 2026)
 
-The reader is in `web/src/lib/mapReader/`. To try it: `localhost:3000/lab/custom-map`
+The reader is in `web/src/lib/mapReader/`. To try it: `localhost:3000/custom-maps`
 (only exists on Niko's PC, not on the live site).
 
 | Check | Result |
@@ -55,7 +55,7 @@ and lists laws as spirits. Rebuilding it with the new reader fixes both.
 Code: `web/src/lib/modLibrary/`, `/api/mod-library`. On the live site these
 addresses answer "not found". On Niko's PC the library is the folder
 `web/.mod-library` (never committed), or the Backblaze bucket when its settings
-are in `web/.env.local`. Same test page: `localhost:3000/lab/custom-map`.
+are in `web/.env.local`. Same test page: `localhost:3000/custom-maps`.
 
 **How it works:** drop the game and each mod once. After that a save is enough:
 the page ticks the mods it was played with and names the ones that are missing.
@@ -78,15 +78,48 @@ the page ticks the mods it was played with and names the ones that are missing.
 - Adding a version the library already has sends nothing.
 - The newest copy counts, judged by when Steam wrote its files.
 
+**Who may use it:** hosts, and members with a server's Developer role (Server
+setup → Tickets). Every mod and map notes who added it, and the audit log too.
+The page is `/custom-maps`. It has no menu link yet.
+
+**Daily Steam check:** the bot compares the library with Steam once a day and
+tells Host Management which mods have a newer version, once per update. Test
+server only for now (`CUSTOM_MAPS_GUILD_ID`).
+
+### Games on a custom map
+
+1. **Save this map** (step 4 on the page): a name, who is playable, who is a
+   major. Suggested: everyone playable, the usual seven majors, and the strongest
+   others in place of those that fell.
+2. **Schedule:** pick it under Map in the game setup. The nations, majors and
+   locks follow the map. A preset still brings its rules, mods and access.
+3. Reserving, co-op, hot join, the Host Tool and voice channels use the map's nations.
+
+- A saved map never changes, and a game keeps its own copy of the nation list
+  from the day it is scheduled. Removing a map only takes it off the list; its
+  files stay 60 days for the games that have it.
+- Names that could be mistaken for each other get their tag: "China (CHI)".
+- Not possible yet on a custom map: the Casino, drafts, Wanted.
+- A saved map is about 0.3 MB plus 1-2 MB of pictures. Room: 7.5 GB for mods and
+  1.5 GB for maps, inside the free 10 GB. Reads go through a memory cache, so
+  players opening a map don't use up the free daily allowance.
+- Code: `web/src/lib/customMaps/`, `/api/custom-maps`; in the bot `_nation_mode`
+  and `_web_parse_custom_map`. The games table itself is unchanged: the map is one
+  more field in a game's data. New tables: `mod_library`, `mod_update_notices`.
+
+| Check | Result |
+| --- | --- |
+| Bot answers for games without a custom map, old bot against new | 14,747 compared, all the same |
+| Saved and read back on real saves and mods | Same map. At most 2 nations renamed |
+| In a browser: save, schedule, edit, open the live map, remove | Works. A map loads in 0.02 s once in memory |
+
 **Still to do in stage 2**
 
-1. Who may add: check that the sender is a host, and note who added what. Then
-   the library can be switched on for the live site (same four `B2_LIBRARY_*`
-   settings in Render).
-2. Daily Steam check with a message to Host Management.
-3. Live maps from the library: site first, then bot. The risky part: only for
-   the test server until Niko says otherwise, new tables only, and a backup
-   right before the first test (main bot and database, decided 23 Dec).
+1. Put the four `B2_LIBRARY_*` settings in Render, which switches the library on.
+2. An extra backup, then a first real game on the test server. The new tables
+   and database questions could not be tried on Niko's PC (no database there).
+3. After that, Niko decides when TommyKay's server gets it: both `OPEN_ON`
+   (`gameMap.ts`) and `CUSTOM_MAPS_GUILD_ID` (bot).
 
 **Online storage is connected (23 Dec):** a private Backblaze bucket with a key
 that reaches nothing else. The five mods above are in it, every file compared

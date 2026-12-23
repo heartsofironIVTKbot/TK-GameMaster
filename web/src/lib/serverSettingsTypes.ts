@@ -155,7 +155,7 @@ export interface ServerSettings {
     staff_can_edit_settings: boolean;
     /** Ticket Support: handle HOI4 verification tickets only. */
     ticket_support_roles: string[];
-    /** Developers: see bug report and suggestion tickets. */
+    /** Developers: see bug report and suggestion tickets, and use the mod library (modLibrary/libraryAccess.ts). */
     developer_roles: string[];
   };
   branches: Record<

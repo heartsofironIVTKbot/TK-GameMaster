@@ -11,11 +11,10 @@
  * so no per-nation table is needed for the ~230-nation modern maps.
  */
 
-import type { ScenarioId } from "@/data/scenarioData";
+import { isCustomScenario, scenarioOf, type ScenarioId } from "@/data/scenarioData";
 import type { RegionId } from "@/lib/types";
-import tagToSlotJson from "@/lib/tag_to_slot.json";
 
-const tagToSlot = tagToSlotJson as Record<string, string>;
+export { canonicalName, nationMatchKeys } from "@/data/nationMatching";
 
 export interface FactionTier {
   label: "Majors" | "Important Minors" | "Minors";
@@ -194,82 +193,6 @@ export const FACTION_CATEGORIES: Partial<Record<ScenarioId, FactionGroup[]>> = {
 
 /** Historical roster display order (the user's convention: Axis first). */
 export const FACTION_ORDER = ["Axis", "Allies", "Comintern", "GEACPS"];
-
-// --- Name matching ---------------------------------------------------------
-
-/** Loose canonical form of a country name for roster matching. */
-export function canonicalName(name: string): string {
-  const ascii = name
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-  const bare = ascii.replace(/[^a-z0-9]/g, "");
-  return NAME_ALIASES[bare] ?? bare;
-}
-
-/** Bot slot names vs in-game country display names that differ. */
-const NAME_ALIASES: Record<string, string> = {
-  germanreich: "germany",
-  germanempire: "germany",
-  japaneseempire: "japan",
-  empireofjapan: "japan",
-  secondbrazilianrepublic: "brazil",
-  unitedstatesofbrazil: "brazil",
-  brazilianempire: "brazil",
-  usa: "unitedstates",
-  unitedstatesofamerica: "unitedstates",
-  uk: "unitedkingdom",
-  greatbritain: "unitedkingdom",
-  ussr: "sovietunion",
-  unionofsovietsocialistrepublics: "sovietunion",
-  britishraj: "raj",
-  britishindia: "raj",
-  saf: "southafrica",
-  repspain: "spanishrepublic",
-  republicanspain: "spanishrepublic",
-  manchuria: "manchukuo",
-  manchoukuo: "manchukuo",
-  chinesesoviet: "chinesesovietrepublic",
-  mongol: "mongolia",
-  mongolianpeoplesrepublic: "mongolia",
-  siam: "thailand",
-  kingdomofitaly: "italy",
-  thirdfrenchrepublic: "france",
-  frenchrepublic: "france",
-  kingdomofhungary: "hungary",
-  tsardomofbulgaria: "bulgaria",
-  kingdomofbulgaria: "bulgaria",
-  kingdomofromania: "romania",
-  republicoffinland: "finland",
-  kingdomofyugoslavia: "yugoslavia",
-  kingdomofnorway: "norway",
-  secondpolishrepublic: "poland",
-  holland: "netherlands",
-  slovakrepublic: "slovakia",
-  independentstateofcroatia: "croatia",
-  nationalistspain: "spain",
-  spanishstate: "spain",
-  republicofchina: "china",
-  nationalistchina: "china",
-  // The modern map's names for the bot's Czechia, the two Koreas and TFR's China, and KR's Australasia.
-  czechrepublic: "czechia",
-  peoplesrepublicofchina: "china",
-  korea: "southkorea",
-  koreadpr: "northkorea",
-  commonwealthofaustralasia: "australasia",
-};
-
-/** All canonical keys a map nation answers to: its tag's bot slot name, its
- * map slot key and its display name. */
-export function nationMatchKeys(tag: string, slotKey: string, name: string): Set<string> {
-  const keys = new Set<string>([
-    canonicalName(slotKey || name),
-    canonicalName(name),
-  ]);
-  const slot = tagToSlot[tag];
-  if (slot) keys.add(canonicalName(slot));
-  return keys;
-}
 
 // --- Geographic regions (map pixel space) ----------------------------------
 
@@ -560,7 +483,9 @@ export function shortName(name: string): string {
 }
 
 /** The seven majors for the "Majors" section (plus KR's Russia). */
-export function majorTagsFor(scenarioId: ScenarioId): Set<string> {
+export function majorTagsFor(scenarioId: ScenarioId): ReadonlySet<string> {
+  const picked = scenarioOf(scenarioId).majorTags;
+  if (picked) return picked;
   if (scenarioId === "kaiserreich") {
     // KR majors: the Central Powers bloc — German Empire, Commune of France,
     // Union of Britain, USA, Japan, Russian Republic, Austrian Empire and
@@ -597,6 +522,8 @@ export function boardDisplayName(
   tag: string,
   name: string,
 ): string {
+  // A host's own map: its names are exact, and "Kingdom of Italy" may be next to "Italy".
+  if (isCustomScenario(scenarioId)) return name;
   const scenarioOverride = BOARD_NAME_OVERRIDES[scenarioId]?.[tag];
   if (scenarioOverride) return scenarioOverride;
   const tagOverride = BOARD_TAG_OVERRIDES[tag];

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { HOME_GUILD_ID, currentGuildId, hostServersOf } from "@/lib/currentGuild";
+import { drawnMap, readGameMap } from "@/lib/customMaps/gameMap";
 import { getPool, DatabaseConfigError } from "@/lib/db";
 import { demoLobbies } from "@/lib/liveDemo";
 import { gameGuildOf, isSchedulerDemo } from "@/lib/scheduleStore";
@@ -42,6 +43,7 @@ interface GameRow extends RowDataPacket {
   co_hosts?: string | null;
   /** Wanted game (docs/wanted-system.md). */
   wanted?: number | null;
+  custom_map?: string | null;
 }
 
 /**
@@ -94,7 +96,8 @@ export async function GET(request: NextRequest) {
       `SELECT thread_id, mode, status, thread_name, game_started, CAST(host_id AS CHAR) AS host_id, start_timestamp,
               ${CASINO_SWITCHES_SQL} AS casino,
               CAST(JSON_EXTRACT(game_data, '$.co_hosts') AS CHAR) AS co_hosts,
-              JSON_UNQUOTE(JSON_EXTRACT(game_data, '$.wanted')) = 'true' AS wanted
+              JSON_UNQUOTE(JSON_EXTRACT(game_data, '$.wanted')) = 'true' AS wanted,
+              CAST(JSON_EXTRACT(game_data, '$.custom_map') AS CHAR) AS custom_map
        FROM games
        WHERE guild_id = ? AND (status IS NULL OR status NOT IN ('ended', 'cancelled'))
          AND (
@@ -108,8 +111,9 @@ export async function GET(request: NextRequest) {
     // House of Secrets: a sealed game stays listed, but its map is closed to
     // everyone but its host, co-hosts and Host Management (lib/sealedMap.ts).
     const games = await Promise.all(
-      rows.map(async ({ casino, co_hosts: coHosts, wanted, ...rest }) => {
-        const game = { ...rest, wanted: Boolean(wanted) };
+      rows.map(async ({ casino, co_hosts: coHosts, wanted, custom_map: customMap, ...rest }) => {
+        const own = readGameMap(customMap);
+        const game = { ...rest, wanted: Boolean(wanted), custom_map: own && drawnMap(own) };
         if (!sealedNow({ game_started: game.game_started, status: game.status, casino })) return game;
         const hostId = game.host_id === null ? null : String(game.host_id);
         const open = await canViewSealedMap({ host_id: hostId, co_hosts: coHostsOf(coHosts), guild_id: guildId }, access.userId);

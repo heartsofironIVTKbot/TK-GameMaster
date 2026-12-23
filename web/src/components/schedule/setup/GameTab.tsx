@@ -29,9 +29,11 @@ import {
   weekdayIndex,
   zoneCity,
 } from "@/lib/timeEngine";
+import type { PickedMap } from "@/lib/customMaps/gameMap";
 import type { GamePreset } from "@/lib/presetTypes";
 import { CopyButton, SectionCard, Slider } from "../ui";
 import { clearPreset, type DerivedSetup, type EditTarget, type SetupForm } from "./model";
+import MapPicker from "./MapPicker";
 import PresetPicker from "./PresetPicker";
 
 /** Zones shown in "what players see" (deduped against the host's zone). */
@@ -56,6 +58,7 @@ export default function GameTab({
   today,
   locks,
   onModeChange,
+  onMapChange,
   onApplyPreset,
   editing,
   hosts,
@@ -71,6 +74,8 @@ export default function GameTab({
   today: string;
   locks: CalendarDayLock[];
   onModeChange: (mode: string) => void;
+  /** Null: games here are always on their mode's map. */
+  onMapChange: ((map: PickedMap | null) => void) | null;
   onApplyPreset: (preset: GamePreset) => void;
   editing: EditTarget | null;
   hosts: HostOption[];
@@ -129,6 +134,7 @@ export default function GameTab({
       ) : (
         <>
           <ModePicker value={form.mode} onChange={onModeChange} branches={branches} hidden={disabledModes} />
+          {onMapChange && form.mode && <MapPicker value={form.customMap} onChange={onMapChange} />}
           <PresetPicker
             mode={form.mode}
             presetId={form.presetId}

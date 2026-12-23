@@ -30,6 +30,8 @@ export interface GameDataDocument {
   /** Locked nations VIPs may still reserve (lib/vipStatus.ts). */
   vip_open_regions?: unknown;
   layout_disabled_nations?: unknown;
+  /** The host's own map (lib/customMaps/gameMap.ts). */
+  custom_map?: unknown;
   is_draft?: unknown;
   /** Players the Host Tool placed: user id → until (epoch s; 0 = until a host changes them). */
   host_locks?: unknown;

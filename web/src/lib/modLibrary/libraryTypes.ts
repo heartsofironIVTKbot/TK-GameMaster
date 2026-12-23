@@ -13,7 +13,21 @@ export interface LibraryVersion {
    * tells which of two copies is newer. */
   filesDate: number;
   addedAt: number;
+  /** Not there for the first few, which came straight from Niko's PC. */
+  addedBy?: LibraryPerson;
 }
+
+export interface LibraryPerson {
+  id: string;
+  name: string;
+  /** The server they are a host or developer of. */
+  guildId: string;
+}
+
+/** A version as browsers see it: who added it by name only. */
+export type ListedVersion = Omit<LibraryVersion, "addedBy"> & { addedBy: string | null };
+
+export const listed = ({ addedBy, ...version }: LibraryVersion): ListedVersion => ({ ...version, addedBy: addedBy?.name ?? null });
 
 export interface LibraryMod {
   /** Steam Workshop number, "game", or the name for mods not on Steam. */
@@ -22,7 +36,7 @@ export interface LibraryMod {
   workshopId: string | null;
   isGame: boolean;
   /** Newest first. */
-  versions: LibraryVersion[];
+  versions: ListedVersion[];
   /** When Steam last got an update. Null: not on Steam, or hidden there. */
   steamDate: number | null;
   /** Steam has something newer than the library. */
@@ -31,17 +45,24 @@ export interface LibraryMod {
 
 /** Mods are sent and stored in pieces of at most this many bytes. */
 export const PART_SIZE = 8 * 1024 * 1024;
+/** Backblaze gives 10 GB for free. Nothing is taken past this and MAPS_LIMIT
+ * (finished maps), so the library can never cost anything. */
+export const LIBRARY_LIMIT = 7.5e9;
+/** What one person may add in a day: the game and every big mod fit. */
+export const PERSON_LIMIT = 1.5e9;
 export const FINGERPRINT = /^[0-9a-f]{64}$/;
 export const PART_NAME = /^(texts|pictures)-\d{1,2}$/;
 export const WORKSHOP_ID = /^\d{5,12}$/;
+
+export const sizeOf = ({ files }: Pick<LibraryVersion, "files">) => files.reduce((sum, file) => sum + file.size, 0);
 
 export const modKey = ({ isGame, workshopId, name }: Pick<LibraryVersion, "isGame" | "workshopId" | "name">) =>
   isGame ? "game" : workshopId ?? `name:${name.trim().toLowerCase()}`;
 
 /** Versions → one entry per mod: the game first, then by name. */
 export function groupVersions(versions: readonly LibraryVersion[], steamDates: ReadonlyMap<string, number> = new Map()): LibraryMod[] {
-  const byKey = new Map<string, LibraryVersion[]>();
-  for (const version of versions) byKey.set(modKey(version), [...(byKey.get(modKey(version)) ?? []), version]);
+  const byKey = new Map<string, ListedVersion[]>();
+  for (const version of versions) byKey.set(modKey(version), [...(byKey.get(modKey(version)) ?? []), listed(version)]);
   const mods = [...byKey].map(([key, list]): LibraryMod => {
     const sorted = [...list].sort((a, b) => b.filesDate - a.filesDate || b.addedAt - a.addedAt);
     const [{ name, workshopId, isGame, filesDate }] = sorted;

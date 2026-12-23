@@ -1,0 +1,232 @@
+// A finished map as it is stored: what hosts pick from, and the checks on
+// everything a browser sends. Players' browsers draw these, so each field is
+// rebuilt here and nothing unknown is passed on.
+import type { CountryScenarioData, IdeologyInfo, NationalSpirit, NationalSpiritEffect, NationalSpiritTrait } from "../../data/scenarioData.ts";
+import type { MapCollection, MapFeature } from "../mapReader/customMap.ts";
+import type { LibraryPerson } from "../modLibrary/libraryTypes.ts";
+import { nameClashes } from "./nationNames.ts";
+import { MAP_ID, type GameMap } from "./gameMap.ts";
+
+export interface SavedNation {
+  tag: string;
+  name: string;
+  playable: boolean;
+  major: boolean;
+}
+
+export interface SavedMap {
+  id: string;
+  name: string;
+  /** The in-game date it shows. */
+  date: string | null;
+  mods: string[];
+  nations: SavedNation[];
+  /** Names and sizes of its picture files. */
+  pictures: { name: string; size: number }[];
+  addedAt: number;
+  addedBy: LibraryPerson;
+  /** Taken off the list: no new games, but those that have it keep it. */
+  removedAt?: number;
+}
+
+/** A saved map as hosts see it. */
+export type ListedMap = Pick<SavedMap, "id" | "name" | "date" | "mods" | "nations" | "addedAt"> & { addedBy: string; removable: boolean };
+
+export interface SavedScenario {
+  nations: Record<string, CountryScenarioData>;
+  ideologies: Record<string, IdeologyInfo>;
+  /** Where each capital is: the players' pictures sit there. */
+  capitals: Record<string, [number, number]>;
+}
+
+/** What the live map page loads. */
+export interface MapContents {
+  map: MapCollection;
+  scenario: SavedScenario;
+}
+
+export class SavedMapError extends Error {}
+
+export const PICTURES_NAME = /^pictures-[0-3]$/;
+/** pictures-0:1024:2048 → which file, from where, how many bytes. */
+export const PICTURE_PLACE = /^(pictures-[0-3]):(\d{1,8}):(\d{1,7})$/;
+export const MAX_NATIONS = 250;
+export const MAX_NAME = 60;
+const TAG = /^[A-Z0-9]{2,4}$/;
+
+export const mapAddress = (id: string) => `/api/custom-maps/${id}`;
+export const pictureAddress = (id: string, place: string) => `${mapAddress(id)}/picture/${place}`;
+
+const refuse = (message: string): never => {
+  throw new SavedMapError(message);
+};
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const record = (value: unknown) => (isRecord(value) ? value : refuse("This map's file is damaged."));
+const list = (value: unknown, most: number): unknown[] => (Array.isArray(value) && value.length <= most ? value : refuse("This map's file is damaged."));
+const text = (value: unknown, most: number) => (typeof value === "string" ? value.slice(0, most) : "");
+const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+const numbers = (value: unknown, most: number) =>
+  Object.fromEntries(Object.entries(record(value)).slice(0, most).map(([key, entry]) => [key.slice(0, 80), number(entry)]));
+
+function readNations(value: unknown): SavedNation[] {
+  const nations = list(value, MAX_NATIONS).map((entry): SavedNation => {
+    const { tag, name, playable, major } = record(entry);
+    if (typeof tag !== "string" || !TAG.test(tag)) return refuse("A nation on this map has a tag that can't be used.");
+    if (typeof name !== "string" || name !== name.trim() || !name || name.length > MAX_NAME) return refuse(`${tag} needs a name of at most ${MAX_NAME} letters.`);
+    if (/_coop|^_FILL_|^Filler/.test(name)) return refuse(`${name} is a name GameMaster keeps for itself.`);
+    return { tag, name, playable: playable === true, major: playable === true && major === true };
+  });
+  if (new Set(nations.map((nation) => nation.tag)).size !== nations.length) refuse("Two nations on this map have the same tag.");
+  const clash = nameClashes(nations)[0];
+  if (clash) refuse(`${clash.name} is too close to another nation's name.`);
+  if (!nations.some((nation) => nation.playable)) refuse("Tick at least one playable nation.");
+  return nations;
+}
+
+/** The map's own facts, without its drawing. */
+export function readSavedMap(value: unknown, person: LibraryPerson, now: number): SavedMap {
+  const { id, name, date, mods, nations, pictures } = record(value);
+  if (typeof id !== "string" || !MAP_ID.test(id)) return refuse("Not a valid map.");
+  if (typeof name !== "string" || !name.trim() || name.trim().length > MAX_NAME) return refuse(`Give the map a name of at most ${MAX_NAME} letters.`);
+  const files = list(pictures, 4).map((entry) => {
+    const { name: file, size } = record(entry);
+    return typeof file === "string" && PICTURES_NAME.test(file) && number(size) > 0 ? { name: file, size: number(size) } : refuse("Not a valid picture list.");
+  });
+  return {
+    id, name: name.trim(), date: typeof date === "string" ? date.slice(0, 40) : null,
+    mods: list(mods, 100).map((mod) => text(mod, 200)), nations: readNations(nations), pictures: files, addedAt: now, addedBy: person,
+  };
+}
+
+/** Pictures come from the map's own files. Empty: the page draws a stand-in. */
+function readPicture(value: unknown, saved: SavedMap): string {
+  if (value === "" || value === undefined || value === null) return "";
+  const start = pictureAddress(saved.id, "");
+  if (typeof value !== "string" || !value.startsWith(start) || !findPicture(saved, value.slice(start.length))) return refuse("A picture on this map isn't one of its own.");
+  return value;
+}
+
+/** Null: this map has no such picture. */
+export function findPicture(saved: SavedMap, place: string): { name: string; start: number; size: number } | null {
+  const match = PICTURE_PLACE.exec(place);
+  if (!match) return null;
+  const [start, size] = [Number(match[2]), Number(match[3])];
+  const file = saved.pictures.find((entry) => entry.name === match[1]);
+  return file && size > 0 && start + size <= file.size ? { name: file.name, start, size } : null;
+}
+
+function readEffects(value: unknown): NationalSpiritEffect[] {
+  return list(value ?? [], 200).map((entry) => {
+    const { key, label, value: amount, percent, kind, yellow, decimals } = record(entry);
+    const effect: NationalSpiritEffect = { key: text(key, 120), label: text(label, 200), value: typeof amount === "string" ? amount.slice(0, 80) : number(amount) };
+    if (percent === true || percent === "direct") effect.percent = percent;
+    if (kind === "good" || kind === "bad" || kind === "neutral") effect.kind = kind;
+    if (yellow === true) effect.yellow = true;
+    if (typeof decimals === "number" && decimals >= 0 && decimals <= 6) effect.decimals = Math.floor(decimals);
+    return effect;
+  });
+}
+
+function readSpirit(value: unknown, saved: SavedMap): NationalSpirit {
+  const { id, name, description, iconUrl, effects, traits } = record(value);
+  const spirit: NationalSpirit = { id: text(id, 120), name: text(name, 200), description: text(description, 4000) };
+  const icon = readPicture(iconUrl, saved);
+  if (icon) spirit.iconUrl = icon;
+  if (effects) spirit.effects = readEffects(effects);
+  if (traits) {
+    spirit.traits = list(traits, 40).map((entry): NationalSpiritTrait => {
+      const trait = record(entry);
+      return { id: text(trait.id, 120), name: text(trait.name, 200), effects: readEffects(trait.effects) };
+    });
+  }
+  return spirit;
+}
+
+function readScenario(value: unknown, saved: SavedMap): SavedScenario {
+  const { nations, ideologies, capitals } = record(value);
+  const places = record(capitals);
+  const known = record(nations);
+  return {
+    nations: Object.fromEntries(
+      saved.nations.map(({ tag, name }): [string, CountryScenarioData] => {
+        const nation = record(known[tag]);
+        const [leader, ideology, industry, resources, forces] = [nation.leader, nation.ideology, nation.industry, nation.resources, nation.armedForces].map(record);
+        return [tag, {
+          name, tag, flagUrl: readPicture(nation.flagUrl, saved),
+          leader: { name: text(leader.name, 200), portraitUrl: readPicture(leader.portraitUrl, saved) },
+          ideology: { name: text(ideology.name, 120), rulingPartyShare: number(ideology.rulingPartyShare), breakdown: numbers(ideology.breakdown, 40) },
+          stability: number(nation.stability), warSupport: number(nation.warSupport),
+          nationalSpirits: list(nation.nationalSpirits, 200).map((spirit) => readSpirit(spirit, saved)),
+          industry: {
+            civilianFactories: number(industry.civilianFactories), militaryFactories: number(industry.militaryFactories), navalDockyards: number(industry.navalDockyards),
+          },
+          resources: {
+            oil: number(resources.oil), aluminum: number(resources.aluminum), rubber: number(resources.rubber), tungsten: number(resources.tungsten),
+            steel: number(resources.steel), chromium: number(resources.chromium), coal: number(resources.coal),
+          },
+          armedForces: {
+            divisions: number(forces.divisions), fieldManpower: number(forces.fieldManpower),
+            totalWarships: number(forces.totalWarships), totalAircraft: number(forces.totalAircraft),
+          },
+        }];
+      }),
+    ),
+    ideologies: Object.fromEntries(
+      Object.entries(record(ideologies)).slice(0, 40).map(([key, entry]): [string, IdeologyInfo] => {
+        const { name, color, family } = record(entry);
+        return [key.slice(0, 80), {
+          name: text(name, 120), color: readColor(color),
+          family: family === "democratic" || family === "fascism" || family === "communism" ? family : "nonAligned",
+        }];
+      }),
+    ),
+    capitals: Object.fromEntries(saved.nations.filter(({ tag }) => places[tag]).map(({ tag }) => [tag, readPoint(places[tag])])),
+  };
+}
+
+const readColor = (value: unknown) => (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : refuse("A color on this map can't be used."));
+
+function readPoint(value: unknown): [number, number] {
+  const [x, y] = list(value, 2);
+  return typeof x === "number" && typeof y === "number" && Math.abs(x) < 1e5 && Math.abs(y) < 1e5 ? [x, y] : refuse("This map's drawing is damaged.");
+}
+
+function readMap(value: unknown, saved: SavedMap): MapCollection {
+  const names = new Map(saved.nations.map(({ tag, name }) => [tag, name]));
+  const features = list(record(value).features, MAX_NATIONS + 1).map((entry): MapFeature => {
+    const { properties, geometry } = record(entry);
+    const { tag, slot_key: slot, color } = record(properties);
+    if (typeof tag !== "string") return refuse("This map's drawing is damaged.");
+    // Empty land has no reservation. Everything else is one of the nations.
+    const name = slot === null ? "Void" : (names.get(tag) ?? refuse(`${tag} is drawn, but it isn't on the list.`));
+    return {
+      type: "Feature",
+      properties: { tag: tag.slice(0, 8), name, slot_key: slot === null ? null : name, color: readColor(color) },
+      geometry: {
+        type: "MultiPolygon",
+        coordinates: list(record(geometry).coordinates, 20_000).map((polygon) => list(polygon, 5_000).map((ring) => list(ring, 200_000).map(readPoint))),
+      },
+    };
+  });
+  const drawn = new Set(features.map((feature) => feature.properties.tag));
+  const missing = saved.nations.find((nation) => !drawn.has(nation.tag));
+  if (missing) refuse(`${missing.name} isn't drawn on this map.`);
+  return { type: "FeatureCollection", features };
+}
+
+export function readContents(value: unknown, saved: SavedMap): MapContents {
+  const { map, scenario } = record(value);
+  return { map: readMap(map, saved), scenario: readScenario(scenario, saved) };
+}
+
+/** What a game scheduled on this map carries, and the nations nobody plays. */
+export function forGame({ id, name, nations }: Pick<SavedMap, "id" | "name" | "nations">): { map: GameMap; notPlayable: string[] } {
+  const playable = nations.filter((nation) => nation.playable);
+  return {
+    map: {
+      id, name, nations: playable.map((nation) => nation.name), tags: playable.map((nation) => nation.tag),
+      majors: playable.filter((nation) => nation.major).map((nation) => nation.name),
+    },
+    notPlayable: nations.filter((nation) => !nation.playable).map((nation) => nation.name),
+  };
+}
