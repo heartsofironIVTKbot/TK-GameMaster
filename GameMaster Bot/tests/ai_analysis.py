@@ -4,7 +4,8 @@ Loads bot.py.py without starting the bot or touching any database; Claude is
 faked. Checks: out-of-character one-liners aren't counted, several log files
 are read as one game, the instructions the AI gets, the request to Claude
 (model, exact answer shape, effort) and the reasons shown to hosts when it
-fails, and a full grading run with the game summary.
+fails, a full grading run with the game summary, and that every nation of
+every map (custom maps too) finds its player.
 
 Run from the repo root with the bot's packages installed:
   python "GameMaster Bot/tests/ai_analysis.py"
@@ -285,6 +286,82 @@ if isinstance(analysis, dict):
 fake_client(api_error(anthropic.AuthenticationError, 401, "invalid x-api-key"))
 failed_run = asyncio.run(gm.run_ai_log_analysis(LOG, {"Soviet Union": "111"}, None, merit_enabled=True, context={"mode": "Vanilla", "files": 1}))
 check("A failed run tells the host why", isinstance(failed_run, str) and "ANTHROPIC_API_KEY" in failed_run)
+
+# ---- Every nation finds its player, on any map -------------------------------
+for mode, tags in gm.MAP_NATION_TAGS.items():
+    on_map = [n for _g, tiers in gm._map_nation_layout(mode) for _l, ns in tiers for n in ns]
+    lost = [n for n in on_map if gm._hoi4_tag_for_nation(n, gm._game_nation_tags({"mode": mode})) != tags.get(n)]
+    check(f"{mode}: all {len(on_map)} nations have their own tag", on_map and not lost and len(set(tags.values())) == len(tags), lost)
+check("Other modes and no game: the base game's names", gm._game_nation_tags({"mode": "Other"}) == {} == gm._game_nation_tags(None)
+      and gm._hoi4_tag_for_nation("Germany", {}) == "GER")
+check("Austria is AUS, as in the game", gm._hoi4_tag_for_nation("Austria") == "AUS" and "AUT" not in gm.HOI4_TAGS)
+
+
+def graded(log, reservations, game):
+    return [(s["tag"], s["nation"], s["user_id"], s["role"]) for s in gm._ai_player_slots(log, reservations, None, gm._game_nation_tags(game))]
+
+
+RP_LOG = "\n".join([
+    "AUSFranz: The Danube will not bow to anyone, and Vienna will stand.",
+    "LUXHenri: Our small country opens its gates to every refugee.",
+    "MEN of Europe: rise and defend your homes!",
+    "AND so: the war begins.",
+])
+got = graded(RP_LOG, {"Austria": "1", "Grand Duchy of Luxembourg": "2", "Kingdom of Nepal": "3"}, {"mode": "Roleplay"})
+check("Roleplay: Austria, Luxembourg and Nepal are graded, words in capitals aren't nations",
+      got == [("AUS", "Austria", "1", "MAIN"), ("LUX", "Grand Duchy of Luxembourg", "2", "MAIN"), ("NEP", "Kingdom of Nepal", "3", "MAIN")], got)
+got = graded(RP_LOG, {}, {"mode": "Roleplay"})
+check("Without a reservation they show up under the map's name",
+      got == [("AUS", "Austria", None, "UNRESERVED"), ("LUX", "Grand Duchy of Luxembourg", None, "UNRESERVED")], got)
+got = graded("GERWilhelm: The Kaiser speaks.", {"German Empire": "1", "German Empire_coop": "2", "Russian Republic": "3"}, {"mode": "Kaiserreich (FFA)"})
+check("Kaiserreich: the German Empire with its co-op, and Russia",
+      [(t, r) for t, _n, _u, r in got] == [("GER", "MAIN"), ("GER", "COOP"), (gm.MAP_NATION_TAGS["Kaiserreich (FFA)"]["Russian Republic"], "MAIN")], got)
+
+CUSTOM = {
+    "mode": "Roleplay", "reservations": {"Union of Britain": "1", "Jingleheim": "2", "_FILL_1": "3", "Free State": "4"},
+    "custom_map": {"id": "a" * 32, "name": "Germany \"won\"", "nations": ["Union of Britain", "Jingleheim", "Free State", "Koror"],
+                   "tags": ["ENG", "D08", "B2X", "PLU"], "majors": ["Union of Britain"]},
+}
+CUSTOM_LOG = "\n".join([
+    "ENGArthur: Workers of Britain, the crown is gone and the unions rule.",
+    "(D08Jin): Jingleheim greets the world with open arms today.",
+    "PLUOno: The chiefs of Koror gather under the great tree.",
+    "B2XSam joined",
+])
+got = graded(CUSTOM_LOG, CUSTOM["reservations"], CUSTOM)
+check("Custom map: its own names and tags, also ones with digits, and who didn't reserve",
+      got == [("ENG", "Union of Britain", "1", "MAIN"), ("D08", "Jingleheim", "2", "MAIN"), ("B2X", "Free State", "4", "MAIN"),
+              ("PLU", "Koror", None, "UNRESERVED")], got)
+check("Tags with digits: their lines are found in both forms",
+      gm._authoritative_nation_rp_stats(CUSTOM_LOG, "D08")["rp_words"] == 8
+      and gm._authoritative_nation_rp_stats("D08Jin: We greet you", "D08")["rp_words"] == 3)
+hints = gm._nations_missing_attendance_but_in_log({**CUSTOM, "present_ids": [1]}, CUSTOM_LOG)
+check("Attendance: the log's hint that an absent player joined works on custom maps too",
+      [(h["nation"], h["tag"], h["user_id"]) for h in hints] == [("Free State", "B2X", 4)], hints)
+
+asked = []
+real_ai_json = gm._ai_json
+
+
+async def listening_ai(prompt, *_args, **_kwargs):
+    asked.append(prompt)
+    return json.dumps({"game_summary": "Britain rose.", "players": [
+        {"tag": "ENG", "user_id": "1", "in_character_share": 1, "share_of_tag": 1, "creativity": 7, "toxicity": 0,
+         "low_effort": False, "left_early": False, "summary": "Speeches.", "snippets": []}]})
+
+
+gm._ai_json = listening_ai
+custom_run = asyncio.run(gm.run_ai_log_analysis(CUSTOM_LOG, CUSTOM["reservations"], None, merit_enabled=True,
+                                                context={"mode": "Roleplay", "files": 1}, game=CUSTOM))
+plain_run = asyncio.run(gm.run_ai_log_analysis(LOG, {"Soviet Union": "111"}, None, merit_enabled=True,
+                                               context={"mode": "Roleplay", "files": 1}, game={"mode": "Roleplay"}))
+gm._ai_json = real_ai_json
+check("Custom map: a whole run grades its players", isinstance(custom_run, dict)
+      and {p["nation"]: p["creativity"] for p in custom_run["players"]}.get("Union of Britain") == 7, custom_run)
+check("Custom map: the AI is told its name and what its tags mean",
+      '"Germany \\"won\\""' in asked[0] and "- ENG: Union of Britain" in asked[0] and "- ENG: United Kingdom" not in asked[0] and "- D08: Jingleheim" in asked[0])
+check("Normal games: the mode's nations, and no word of an own map",
+      "- SOV: Soviet Union" in asked[1] and "- NEP: Kingdom of Nepal" in asked[1] and "its own map" not in asked[1])
 
 failed = [name for name, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")

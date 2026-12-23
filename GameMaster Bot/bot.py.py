@@ -10155,6 +10155,327 @@ MAP_NATION_LAYOUTS = {
         ]),
     ],
 }
+
+# The same nations' tags on that map, which start their players' lines in the chat log.
+MAP_NATION_TAGS = {
+    "Roleplay": {
+        "Afghanistan": "AFG", "Argentina": "ARG", "Australia": "AST", "Austria": "AUS",
+        "Belgian Congo": "COG", "Belgium": "BEL", "Brazil": "BRA", "British Malaya": "MAL",
+        "British Raj": "RAJ", "Bulgaria": "BUL", "Canada": "CAN", "Chile": "CHL",
+        "China": "CHI", "Chinese Soviet Republic": "PRC", "Colombia": "COL", "Cuba": "CUB",
+        "Czechoslovakia": "CZE", "Denmark": "DEN", "Dominican Republic": "DOM", "Dutch East Indies": "INS",
+        "Egypt": "EGY", "Estonia": "EST", "Ethiopian Empire": "ETH", "Finland": "FIN",
+        "France": "FRA", "Free City of Danzig": "DNZ", "French Indochina": "FRI", "Germany": "GER",
+        "Grand Duchy of Luxembourg": "LUX", "Greece": "GRE", "Guangxi Clique": "GXC", "Hebei-Chahar Political Council": "HBC",
+        "Hexi Ma Clique": "GSM", "Honduras": "HON", "Hungary": "HUN", "Iran": "PER",
+        "Iraq": "IRQ", "Ireland": "IRE", "Italy": "ITA", "Japan": "JAP",
+        "Khotan Ma Clique": "KHM", "Kingdom of Albania": "ALB", "Kingdom of Bhutan": "BHU", "Kingdom of Iceland": "ICE",
+        "Kingdom of Nepal": "NEP", "Latvia": "LAT", "Lithuania": "LIT", "Manchuria": "MAN",
+        "Mexico": "MEX", "Mongolian People's Republic": "MON", "Mutawakkilite Kingdom of Yemen": "YEM", "Netherlands": "HOL",
+        "Ningxia Ma Clique": "NXM", "Northwest Bandit Suppression Headquarters": "XIC", "Norway": "NOR", "Oriental Republic of Uruguay": "URG",
+        "Palestine": "MPL", "Peru": "PRU", "Philippines": "PHI", "Poland": "POL",
+        "Portugal": "POR", "Principality of Andorra": "ADR", "Principality of Monaco": "MNC", "Qinghai Ma Clique": "XSM",
+        "Republic of Bolivia": "BOL", "Republic of Costa Rica": "COS", "Republic of Ecuador": "ECU", "Republic of El Salvador": "ELS",
+        "Republic of Guatemala": "GUA", "Republic of Haiti": "HAI", "Republic of Liberia": "LIB", "Republic of Liechtenstein": "LIE",
+        "Republic of New Zealand": "NZL", "Republic of Nicaragua": "NIC", "Republic of Panama": "PAN", "Republic of Paraguay": "PAR",
+        "Republic of San Marino": "SAN", "Romania": "ROM", "Saudi Arabia": "SAU", "Shandong Clique": "SND",
+        "Shanxi Clique": "SHX", "Siam": "SIA", "Sichuan Clique": "SIC", "South Africa": "SAF",
+        "Soviet Union": "SOV", "Spain": "SPR", "State of Inner Mongolia": "MEN", "Sultanate of Aussa": "AFA",
+        "Sultanate of Muscat and Oman": "OMA", "Sweden": "SWE", "Switzerland": "SWI", "Tibet": "TIB",
+        "Turkey": "TUR", "Tuvan People's Republic": "TAN", "U.S.A": "USA", "United Kingdom": "ENG",
+        "Venezuela": "VEN", "Xinjiang Clique": "SIK", "Yugoslavia": "YUG", "Yunnan Clique": "YUN",
+    },
+    "Roleplay (Millennium Dawn)": {
+        "Abkhazia": "ABK", "Aceh": "ACE", "Afghanistan": "AFG", "Al-Itihaad": "AIA",
+        "Albania": "ALB", "Algeria": "ALG", "Allied Somali Forces": "JUB", "Andorra": "ADO",
+        "Angola": "AGL", "Antigua and Barbuda": "ANT", "Argentina": "ARG", "Armed Forces Revolutionary Council": "AFR",
+        "Armenia": "ARM", "Artsakh": "NKR", "Australia": "AST", "Austria": "AUS",
+        "Azerbaijan": "AZE", "Bahamas": "BAH", "Bahrain": "BHR", "Bangladesh": "BAN",
+        "Barbados": "BAR", "Belarus": "BLR", "Belgium": "BEL", "Belize": "BLZ",
+        "Benin": "BEN", "Bhutan": "BHU", "Bolivia": "BOL", "Bosnia": "BOS",
+        "Botswana": "BOT", "Brazil": "BRA", "Brunei": "BRU", "Bulgaria": "BUL",
+        "Burkina Faso": "BFA", "Burundi": "BUR", "Cabo Verde": "VER", "Cambodia": "CBD",
+        "Cameroon": "CAM", "Canada": "CAN", "Central African Republic": "CAR", "Chad": "CHA",
+        "Chechnya": "CHE", "Chile": "CHL", "China": "CHI", "Colombia": "COL",
+        "Comoros": "COM", "Congo": "CNG", "Congo DR": "DRC", "Costa Rica": "COS",
+        "Croatia": "CRO", "Cuba": "CUB", "Cyprus": "CYP", "Czechia": "CZE",
+        "Côte d'Ivoire": "CDI", "Denmark": "DEN", "Djibouti": "DJI", "Dominica": "DMI",
+        "Dominican Republic": "DOM", "Ecuador": "ECU", "Egypt": "EGY", "El Salvador": "ELS",
+        "Equatorial Guinea": "EGU", "Eritrea": "ERI", "Estonia": "EST", "Ethiopia": "ETH",
+        "Faroe Islands": "FAO", "Fiji": "FIJ", "Finland": "FIN", "France": "FRA",
+        "Gabon": "GAB", "Gambia": "GAM", "Gaza Strip": "HAM", "Georgia": "GEO",
+        "Germany": "GER", "Ghana": "GAH", "Greece": "GRE", "Greenland": "GRN",
+        "Grenada": "GRA", "Guatemala": "GUA", "Guinea": "GUI", "Guinea-Bissau": "GUB",
+        "Guyana": "GUY", "Haiti": "HAI", "Hezbollah": "HEZ", "Honduras": "HON",
+        "Hong Kong S.A.R.": "HKG", "Hungary": "HUN", "Iceland": "ICE", "India": "RAJ",
+        "Indonesia": "IND", "Iran": "PER", "Iraq": "IRQ", "Ireland": "IRE",
+        "Islamic Emirate of Afghanistan": "TAL", "Islamic Emirate of Kurdistan": "IEK", "Israel": "ISR", "Italy": "ITA",
+        "Jamaica": "JAM", "Japan": "JAP", "Jordan": "JOR", "Kachin State": "KAC",
+        "Karen State": "KAR", "Kazakhstan": "KAZ", "Kenya": "KEN", "Kiribati": "KIR",
+        "Kosovo": "KOS", "Kurdistan Democratic Party": "KUR", "Kuwait": "KUW", "Kyrgyzstan": "KYR",
+        "Laos": "LAO", "Latvia": "LAT", "Lebanon": "LEB", "Lesotho": "LES",
+        "Liberia": "LIB", "Liberians United for Reconciliation and Democracy": "LUR", "Libya": "LBA", "Liechtenstein": "LIC",
+        "Lithuania": "LIT", "Luxembourg": "LUX", "Macau S.A.R.": "MAC", "Macedonia": "FYR",
+        "Madagascar": "MAD", "Malawi": "MLW", "Malaysia": "MAY", "Maldives": "MLD",
+        "Mali": "MAL", "Malta": "MLT", "Maoist Nepal": "NPM", "Marshall Islands": "MAR",
+        "Mauritania": "MAU", "Mauritius": "MRT", "Mexico": "MEX", "Micronesia": "MIC",
+        "Moldova": "MLV", "Monaco": "MNC", "Mongolia": "MON", "Montenegro": "MNT",
+        "Morocco": "MOR", "Movement for the Liberation of Congo": "MLC", "Mozambique": "MOZ", "Myanmar": "BRM",
+        "Namibia": "NAM", "Nauru": "NAU", "Nepal": "NEP", "Netherlands": "HOL",
+        "New Zealand": "NZL", "Nicaragua": "NIC", "Niger": "NGR", "Nigeria": "NIG",
+        "North Korea": "NKO", "Northern Cyprus": "NCY", "Norway": "NRY", "Oman": "OMA",
+        "Pakistan": "PAK", "Palau": "PAU", "Palestine": "PAL", "Panama": "PAN",
+        "Papua New Guinea": "PAP", "Paraguay": "PAR", "Patriotic Union of Kurdistan": "PUK", "Peru": "PRU",
+        "Philippines": "PHI", "Poland": "POL", "Portugal": "POR", "Puntland": "PUN",
+        "Qatar": "QAT", "Rally for Congolese Democracy": "RCD", "Republic of China": "TAI", "Romania": "ROM",
+        "Russia": "SOV", "Rwanda": "RWA", "Sahrawi": "SHA", "Saint Kitts and Nevis": "STK",
+        "Saint Lucia": "STL", "Saint Vincent and the Grenadines": "STV", "Samoa": "SAM", "San Marino": "SMA",
+        "Saudi Arabia": "SAU", "Senegal": "SEN", "Seychelles": "SEY", "Sierra Leone": "SIE",
+        "Singapore": "SIN", "Slovakia": "SLO", "Slovenia": "SLV", "Solomon Islands": "SOL",
+        "Somali National Alliance": "SNA", "Somalia": "SOM", "Somaliland": "SML", "South Africa": "SAF",
+        "South Korea": "KOR", "South Ossetia": "SOO", "South Shan State": "SHN", "Southwestern State of Somalia": "SWS",
+        "Spain": "SPR", "Sri Lanka": "SRI", "Sudan": "SUD", "Sudan People's Liberation Army": "SSU",
+        "Suriname": "SUR", "Swaziland": "SWA", "Sweden": "SWE", "Switzerland": "SWI",
+        "Syria": "SYR", "São Tomé and Príncipe": "SAO", "Tajikistan": "TAJ", "Tamil Eelam": "TML",
+        "Tanzania": "TNZ", "Thailand": "SIA", "Togo": "TOG", "Tonga": "TON",
+        "Transnistria": "PMR", "Trinidad and Tobago": "TRI", "Tunisia": "TUN", "Turkey": "TUR",
+        "Turkmenistan": "TRK", "Tuvalu": "TUL", "UNITA": "UNI", "Uganda": "UGA",
+        "Ukraine": "UKR", "United Arab Emirates": "UAE", "United Kingdom": "ENG", "United States": "USA",
+        "Uruguay": "URG", "Uzbekistan": "UZB", "Vanuatu": "VAN", "Vatican City": "HLS",
+        "Venezuela": "VEN", "Vietnam": "VIE", "Wa State": "WAA", "Yemen": "YEM",
+        "Yugoslavia": "SER", "Zambia": "ZAM", "Zimbabwe": "ZIM",
+    },
+    "Roleplay (Novum Vexillum)": {
+        "Abkhazia": "ABK", "Aceh": "ACE", "Afghanistan": "AFG", "Al-Itihaad": "AIA",
+        "Albania": "ALB", "Algeria": "ALG", "Allied Somali Forces": "JUB", "Andorra": "ADO",
+        "Angola": "AGL", "Antigua and Barbuda": "ANT", "Argentina": "ARG", "Armed Forces Revolutionary Council": "AFR",
+        "Armenia": "ARM", "Artsakh": "NKR", "Australia": "AST", "Austria": "AUS",
+        "Azerbaijan": "AZE", "Bahamas": "BAH", "Bahrain": "BHR", "Bangladesh": "BAN",
+        "Barbados": "BAR", "Belarus": "BLR", "Belgium": "BEL", "Belize": "BLZ",
+        "Benin": "BEN", "Bhutan": "BHU", "Bolivia": "BOL", "Bosnia": "BOS",
+        "Botswana": "BOT", "Brazil": "BRA", "Brunei": "BRU", "Bulgaria": "BUL",
+        "Burkina Faso": "BFA", "Burundi": "BUR", "Cabo Verde": "VER", "Cambodia": "CBD",
+        "Cameroon": "CAM", "Canada": "CAN", "Central African Republic": "CAR", "Chad": "CHA",
+        "Chechnya": "CHE", "Chile": "CHL", "China": "CHI", "Colombia": "COL",
+        "Comoros": "COM", "Congo": "CNG", "Congo DR": "DRC", "Costa Rica": "COS",
+        "Croatia": "CRO", "Cuba": "CUB", "Cyprus": "CYP", "Czechia": "CZE",
+        "Côte d'Ivoire": "CDI", "Denmark": "DEN", "Djibouti": "DJI", "Dominica": "DMI",
+        "Dominican Republic": "DOM", "Ecuador": "ECU", "Egypt": "EGY", "El Salvador": "ELS",
+        "Equatorial Guinea": "EGU", "Eritrea": "ERI", "Estonia": "EST", "Ethiopia": "ETH",
+        "Faroe Islands": "FAO", "Fiji": "FIJ", "Finland": "FIN", "France": "FRA",
+        "Gabon": "GAB", "Gambia": "GAM", "Gaza Strip": "HAM", "Georgia": "GEO",
+        "Germany": "GER", "Ghana": "GAH", "Greece": "GRE", "Greenland": "GRN",
+        "Grenada": "GRA", "Guatemala": "GUA", "Guinea": "GUI", "Guinea-Bissau": "GUB",
+        "Guyana": "GUY", "Haiti": "HAI", "Hezbollah": "HEZ", "Honduras": "HON",
+        "Hong Kong S.A.R.": "HKG", "Hungary": "HUN", "Iceland": "ICE", "India": "RAJ",
+        "Indonesia": "IND", "Iran": "PER", "Iraq": "IRQ", "Ireland": "IRE",
+        "Islamic Emirate of Afghanistan": "TAL", "Islamic Emirate of Kurdistan": "IEK", "Israel": "ISR", "Italy": "ITA",
+        "Jamaica": "JAM", "Japan": "JAP", "Jordan": "JOR", "Kachin State": "KAC",
+        "Karen State": "KAR", "Kazakhstan": "KAZ", "Kenya": "KEN", "Kiribati": "KIR",
+        "Kosovo": "KOS", "Kurdistan Democratic Party": "KUR", "Kuwait": "KUW", "Kyrgyzstan": "KYR",
+        "Laos": "LAO", "Latvia": "LAT", "Lebanon": "LEB", "Lesotho": "LES",
+        "Liberia": "LIB", "Liberians United for Reconciliation and Democracy": "LUR", "Libya": "LBA", "Liechtenstein": "LIC",
+        "Lithuania": "LIT", "Luxembourg": "LUX", "Macau S.A.R.": "MAC", "Macedonia": "FYR",
+        "Madagascar": "MAD", "Malawi": "MLW", "Malaysia": "MAY", "Maldives": "MLD",
+        "Mali": "MAL", "Malta": "MLT", "Maoist Nepal": "NPM", "Marshall Islands": "MAR",
+        "Mauritania": "MAU", "Mauritius": "MRT", "Mexico": "MEX", "Micronesia": "MIC",
+        "Moldova": "MLV", "Monaco": "MNC", "Mongolia": "MON", "Montenegro": "MNT",
+        "Morocco": "MOR", "Movement for the Liberation of Congo": "MLC", "Mozambique": "MOZ", "Myanmar": "BRM",
+        "Namibia": "NAM", "Nauru": "NAU", "Nepal": "NEP", "Netherlands": "HOL",
+        "New Zealand": "NZL", "Nicaragua": "NIC", "Niger": "NGR", "Nigeria": "NIG",
+        "North Korea": "NKO", "Northern Cyprus": "NCY", "Norway": "NRY", "Oman": "OMA",
+        "Pakistan": "PAK", "Palau": "PAU", "Palestine": "PAL", "Panama": "PAN",
+        "Papua New Guinea": "PAP", "Paraguay": "PAR", "Patriotic Union of Kurdistan": "PUK", "Peru": "PRU",
+        "Philippines": "PHI", "Poland": "POL", "Portugal": "POR", "Puntland": "PUN",
+        "Qatar": "QAT", "Rally for Congolese Democracy": "RCD", "Republic of China": "TAI", "Romania": "ROM",
+        "Russia": "SOV", "Rwanda": "RWA", "Sahrawi": "SHA", "Saint Kitts and Nevis": "STK",
+        "Saint Lucia": "STL", "Saint Vincent and the Grenadines": "STV", "Samoa": "SAM", "San Marino": "SMA",
+        "Saudi Arabia": "SAU", "Senegal": "SEN", "Seychelles": "SEY", "Sierra Leone": "SIE",
+        "Singapore": "SIN", "Slovakia": "SLO", "Slovenia": "SLV", "Solomon Islands": "SOL",
+        "Somali National Alliance": "SNA", "Somalia": "SOM", "Somaliland": "SML", "South Africa": "SAF",
+        "South Korea": "KOR", "South Ossetia": "SOO", "South Shan State": "SHN", "Southwestern State of Somalia": "SWS",
+        "Spain": "SPR", "Sri Lanka": "SRI", "Sudan": "SUD", "Sudan People's Liberation Army": "SSU",
+        "Suriname": "SUR", "Swaziland": "SWA", "Sweden": "SWE", "Switzerland": "SWI",
+        "Syria": "SYR", "São Tomé and Príncipe": "SAO", "Tajikistan": "TAJ", "Tamil Eelam": "TML",
+        "Tanzania": "TNZ", "Thailand": "SIA", "Togo": "TOG", "Tonga": "TON",
+        "Transnistria": "PMR", "Trinidad and Tobago": "TRI", "Tunisia": "TUN", "Turkey": "TUR",
+        "Turkmenistan": "TRK", "Tuvalu": "TUL", "UNITA": "UNI", "Uganda": "UGA",
+        "Ukraine": "UKR", "United Arab Emirates": "UAE", "United Kingdom": "ENG", "United States": "USA",
+        "Uruguay": "URG", "Uzbekistan": "UZB", "Vanuatu": "VAN", "Vatican City": "HLS",
+        "Venezuela": "VEN", "Vietnam": "VIE", "Wa State": "WAA", "Yemen": "YEM",
+        "Yugoslavia": "SER", "Zambia": "ZAM", "Zimbabwe": "ZIM",
+    },
+    "Kaiserreich (FFA)": {
+        "Albania": "ALB", "Argentina": "ARG", "Australasia": "AST", "Austrian Empire": "AUS",
+        "Austrian Italy": "ITA", "Azerbaijan Democratic Republic": "AZR", "Bharatiya People's Republic": "HND", "Bhutan": "BHU",
+        "Bohemia": "CZE", "Bolivia": "BOL", "Brazil": "BRA", "Bulgaria": "BUL",
+        "Chile": "CHL", "Colombia": "COL", "Commune of France": "FRA", "Costa Rica": "COS",
+        "Cuba": "CUB", "Cyrenaican North Africa": "LBA", "Denmark": "DEN", "Dominican Republic": "DOM",
+        "Dominion of Canada": "IMP", "Dominion of India": "RAJ", "Dutch East Indies": "DEI", "Ecuador": "ECU",
+        "El Salvador": "ELS", "Emirate of Bukhara": "BUK", "Empire of Japan": "JAP", "Ethiopia": "ETH",
+        "Fengtian Government": "FNG", "Flanders-Wallonia": "BEL", "French Republic": "NFA", "Galicia and Lodomeria": "GAL",
+        "German East Asia": "GEA", "German Empire": "GER", "Greece": "GRE", "Guatemala": "GUA",
+        "Haiti": "HAI", "Honduras": "HON", "Hunan Clique": "HNN", "Iceland": "ICE",
+        "Illyria": "CRO", "Ireland": "IRE", "Jabal Shammar": "JBS", "Kingdom of Afghanistan": "AFG",
+        "Kingdom of Egypt": "EGY", "Kingdom of Finland": "FIN", "Kingdom of Hungary": "HUN", "Kingdom of Spain": "SPA",
+        "Kumul Khanate": "KUM", "League of Eight Provinces": "LEP", "Legation Cities": "LEC", "Liangguang": "GXC",
+        "Liberia": "LIB", "Lithuania": "LIT", "Ma Clique": "XSM", "Mexico": "MEX",
+        "MinGan Insurgency": "CHI", "Mittelafrika": "MAF", "Mongolia": "MON", "Muscat and Oman": "OMA",
+        "Mutasarrifate of Jerusalem": "PAL", "Najd and Hasa": "SAU", "Nepal": "NEP", "Netherlands": "HOL",
+        "New Khivan Khanate": "KHI", "Nicaragua": "NIC", "Norway": "NOR", "Ottoman Empire": "TUR",
+        "Panama": "PAN", "Papal States": "PAP", "Paraguay": "PAR", "Patagonian Workers' Front": "FOP",
+        "Persia": "PER", "Peru": "PRU", "Philippines": "PHI", "Poland": "POL",
+        "Portugal": "POR", "Princely Federation": "PRF", "Qing Government": "QIE", "Republic of Burma": "BRM",
+        "Republic of Georgia": "GEO", "Romania": "ROM", "Russian Republic": "RUS", "Sardinia": "SRD",
+        "Serbia": "SER", "Shandong Clique": "SHD", "Shanxi Clique": "SHX", "Siam": "SIA",
+        "Sichuan": "SZC", "Socialist Republic of Italy": "SRI", "Somalia": "SOM", "Sultanate of Morocco": "MOR",
+        "Sweden": "SWE", "Switzerland": "SWI", "Tibet": "TIB", "Turkestan Republic": "TRK",
+        "Two Sicilies": "SIC", "Ukrainian State": "UKR", "Union of Britain": "ENG", "Union of South Africa": "SAF",
+        "United Baltic Duchy": "BAT", "United States of America": "USA", "Uruguay": "URG", "Venezuela": "VEN",
+        "West Indies Federation": "WIF", "White Ruthenia": "BLR", "Xinjiang Clique": "SIK", "Yemen": "YEM",
+        "Yunnan": "YUN",
+    },
+    "TFR": {
+        "Abkhazia": "ABK", "Aceh": "ACE", "Afghanistan": "AFG", "Al-Itihaad": "AIA",
+        "Albania": "ALB", "Algeria": "ALG", "Allied Somali Forces": "JUB", "Andorra": "ADO",
+        "Angola": "AGL", "Antigua and Barbuda": "ANT", "Argentina": "ARG", "Armed Forces Revolutionary Council": "AFR",
+        "Armenia": "ARM", "Artsakh": "NKR", "Australia": "AST", "Austria": "AUS",
+        "Azerbaijan": "AZE", "Bahamas": "BAH", "Bahrain": "BHR", "Bangladesh": "BAN",
+        "Barbados": "BAR", "Belarus": "BLR", "Belgium": "BEL", "Belize": "BLZ",
+        "Benin": "BEN", "Bhutan": "BHU", "Bolivia": "BOL", "Bosnia": "BOS",
+        "Botswana": "BOT", "Brazil": "BRA", "Brunei": "BRU", "Bulgaria": "BUL",
+        "Burkina Faso": "BFA", "Burundi": "BUR", "Cabo Verde": "VER", "Cambodia": "CBD",
+        "Cameroon": "CAM", "Canada": "CAN", "Central African Republic": "CAR", "Chad": "CHA",
+        "Chechnya": "CHE", "Chile": "CHL", "Colombia": "COL", "Comoros": "COM",
+        "Congo": "CNG", "Congo DR": "DRC", "Costa Rica": "COS", "Croatia": "CRO",
+        "Cuba": "CUB", "Cyprus": "CYP", "Czech Republic": "CZE", "Côte d'Ivoire": "CDI",
+        "Denmark": "DEN", "Djibouti": "DJI", "Dominica": "DMI", "Dominican Republic": "DOM",
+        "Ecuador": "ECU", "Egypt": "EGY", "El Salvador": "ELS", "Equatorial Guinea": "EGU",
+        "Eritrea": "ERI", "Estonia": "EST", "Ethiopia": "ETH", "Faroe Islands": "FAO",
+        "Fiji": "FIJ", "Finland": "FIN", "France": "FRA", "Gabon": "GAB",
+        "Gambia": "GAM", "Gaza Strip": "HAM", "Georgia": "GEO", "Germany": "GER",
+        "Ghana": "GAH", "Greece": "GRE", "Greenland": "GRN", "Grenada": "GRA",
+        "Guatemala": "GUA", "Guinea": "GUI", "Guinea-Bissau": "GUB", "Guyana": "GUY",
+        "Haiti": "HAI", "Hezbollah": "HEZ", "Honduras": "HON", "Hong Kong S.A.R.": "HKG",
+        "Hungary": "HUN", "Iceland": "ICE", "India": "RAJ", "Indonesia": "IND",
+        "Iran": "PER", "Iraq": "IRQ", "Ireland": "IRE", "Islamic Emirate of Afghanistan": "TAL",
+        "Islamic Emirate of Kurdistan": "IEK", "Israel": "ISR", "Italy": "ITA", "Jamaica": "JAM",
+        "Japan": "JAP", "Jordan": "JOR", "Kachin State": "KAC", "Karen State": "KAR",
+        "Kazakhstan": "KAZ", "Kenya": "KEN", "Kiribati": "KIR", "Kosovo": "KOS",
+        "Kurdistan Democratic Party": "KUR", "Kuwait": "KUW", "Kyrgyzstan": "KYR", "Laos": "LAO",
+        "Latvia": "LAT", "Lebanon": "LEB", "Lesotho": "LES", "Liberia": "LIB",
+        "Liberians United for Reconciliation and Democracy": "LUR", "Libya": "LBA", "Liechtenstein": "LIC", "Lithuania": "LIT",
+        "Luxembourg": "LUX", "Macau S.A.R.": "MAC", "Macedonia": "FYR", "Madagascar": "MAD",
+        "Malawi": "MLW", "Malaysia": "MAY", "Maldives": "MLD", "Mali": "MAL",
+        "Malta": "MLT", "Maoist Nepal": "NPM", "Marshall Islands": "MAR", "Mauritania": "MAU",
+        "Mauritius": "MRT", "Mexico": "MEX", "Micronesia": "MIC", "Moldova": "MLV",
+        "Monaco": "MNC", "Mongolia": "MON", "Montenegro": "MNT", "Morocco": "MOR",
+        "Movement for the Liberation of Congo": "MLC", "Mozambique": "MOZ", "Myanmar": "BRM", "Namibia": "NAM",
+        "Nauru": "NAU", "Nepal": "NEP", "Netherlands": "HOL", "New Zealand": "NZL",
+        "Nicaragua": "NIC", "Niger": "NGR", "Nigeria": "NIG", "North Korea": "NKO",
+        "Northern Cyprus": "NCY", "Norway": "NRY", "Oman": "OMA", "Pakistan": "PAK",
+        "Palau": "PAU", "Palestine": "PAL", "Panama": "PAN", "Papua New Guinea": "PAP",
+        "Paraguay": "PAR", "Patriotic Union of Kurdistan": "PUK", "People's Republic of China": "CHI", "Peru": "PRU",
+        "Philippines": "PHI", "Poland": "POL", "Portugal": "POR", "Puntland": "PUN",
+        "Qatar": "QAT", "Rally for Congolese Democracy": "RCD", "Republic of China": "TAI", "Romania": "ROM",
+        "Russia": "SOV", "Rwanda": "RWA", "Sahrawi": "SHA", "Saint Kitts and Nevis": "STK",
+        "Saint Lucia": "STL", "Saint Vincent and the Grenadines": "STV", "Samoa": "SAM", "San Marino": "SMA",
+        "Saudi Arabia": "SAU", "Senegal": "SEN", "Serbia": "SER", "Seychelles": "SEY",
+        "Sierra Leone": "SIE", "Singapore": "SIN", "Slovakia": "SLO", "Slovenia": "SLV",
+        "Solomon Islands": "SOL", "Somali National Alliance": "SNA", "Somalia": "SOM", "Somaliland": "SML",
+        "South Africa": "SAF", "South Korea": "KOR", "South Ossetia": "SOO", "South Shan State": "SHN",
+        "Southwestern State of Somalia": "SWS", "Spain": "SPR", "Sri Lanka": "SRI", "Sudan": "SUD",
+        "Sudan People's Liberation Army": "SSU", "Suriname": "SUR", "Swaziland": "SWA", "Sweden": "SWE",
+        "Switzerland": "SWI", "Syria": "SYR", "São Tomé and Príncipe": "SAO", "Tajikistan": "TAJ",
+        "Tamil Eelam": "TML", "Tanzania": "TNZ", "Thailand": "SIA", "Togo": "TOG",
+        "Tonga": "TON", "Transnistria": "PMR", "Trinidad and Tobago": "TRI", "Tunisia": "TUN",
+        "Turkey": "TUR", "Turkmenistan": "TRK", "Tuvalu": "TUL", "UNITA": "UNI",
+        "Uganda": "UGA", "Ukraine": "UKR", "United Arab Emirates": "UAE", "United Kingdom": "ENG",
+        "United States": "USA", "Uruguay": "URG", "Uzbekistan": "UZB", "Vanuatu": "VAN",
+        "Vatican City": "HLS", "Venezuela": "VEN", "Vietnam": "VIE", "Wa State": "WAA",
+        "Yemen": "YEM", "Zambia": "ZAM", "Zimbabwe": "ZIM",
+    },
+    "Historical (Vanilla)": {
+        "Albanian Kingdom": "ALB", "Argentina": "ARG", "Australia": "AST", "Austria": "AUS",
+        "Belgium": "BEL", "Bhutan": "BHU", "Bolivia": "BOL", "Brazil": "BRA",
+        "British Burma": "BRM", "British Malaya": "MAL", "British Raj": "RAJ", "Bulgaria": "BUL",
+        "Canada": "CAN", "Chile": "CHL", "China": "CHI", "Chinese Soviet Republic": "PRC",
+        "Colombia": "COL", "Commonwealth of the Philippines": "PHI", "Costa Rica": "COS", "Cuba": "CUB",
+        "Czechoslovak Republic": "CZE", "Denmark": "DEN", "Dominican Republic": "DOM", "Dutch East Indies": "INS",
+        "Ecuador": "ECU", "El Salvador": "ELS", "Estonia": "EST", "Ethiopia": "ETH",
+        "Finland": "FIN", "France": "FRA", "Free Mandate of Palestine": "PAL", "Gansu Ma": "GSM",
+        "Germany": "GER", "Guangdong Clique": "GDC", "Guangxi Clique": "GXC", "Guatemala": "GUA",
+        "Haiti": "HAI", "Hebei-Chahar": "HBC", "Honduras": "HON", "Hungary": "HUN",
+        "Iceland": "ICE", "Iran": "PER", "Ireland": "IRE", "Italy": "ITA",
+        "Japan": "JAP", "Khotan Ma": "KHM", "Kingdom of Afghanistan": "AFG", "Kingdom of Greece": "GRE",
+        "Kingdom of Iraq": "IRQ", "Kingdom of Jordan": "JOR", "Kingdom of Kuwait": "KUW", "Latvia": "LAT",
+        "Liberia": "LIB", "Lithuania": "LIT", "Luxembourg": "LUX", "Manchukuo": "MAN",
+        "Mengjiang": "MEN", "Mexico": "MEX", "Mongolian People's Republic": "MON", "Nepal": "NEP",
+        "Netherlands": "HOL", "New Zealand": "NZL", "Nicaragua": "NIC", "Ningxia Ma": "NXM",
+        "Northeastern Army": "XIC", "Norway": "NOR", "Oriental Republic of Uruguay": "URG", "Panama": "PAN",
+        "Peru": "PRU", "Poland": "POL", "Portugal": "POR", "Qinghai Ma": "XSM",
+        "Republic of Paraguay": "PAR", "Romania": "ROM", "Saudi Arabia": "SAU", "Shandong Clique": "SND",
+        "Shanxi": "SHX", "Siam": "SIA", "Sichuan Clique": "SIC", "Sinkiang": "SIK",
+        "South Africa": "SAF", "Soviet Union": "SOV", "Spain": "SPR", "Sultanate of Aussa": "AFA",
+        "Sultanate of Muscat and Oman": "OMA", "Sweden": "SWE", "Switzerland": "SWI", "Tannu Tuva": "TAN",
+        "Tibet": "TIB", "Turkey": "TUR", "USA": "USA", "United Kingdom": "ENG",
+        "Venezuela": "VEN", "Yemen": "YEM", "Yugoslavia": "YUG", "Yunnan": "YUN",
+    },
+    "Historical (TFB)": {
+        "Albanian Kingdom": "ALB", "Australia": "AST", "Austria": "AUS", "Belgian Congo": "COG",
+        "Belgium": "BEL", "Brazil": "BRA", "British Ireland": "IRE", "British Malaya": "MAL",
+        "British Raj": "RAJ", "Bulgaria": "BUL", "Canada": "CAN", "Commonwealth of the Philippines": "PHI",
+        "Czechoslovak Republic": "CZE", "Denmark": "DEN", "Dutch East Indies": "INS", "Estonia": "EST",
+        "Ethiopia": "ETH", "Finland": "FIN", "France": "FRA", "Germany": "GER",
+        "Hungary": "HUN", "Iceland": "ICE", "Iran": "PER", "Italy": "ITA",
+        "Japan": "JAP", "Kingdom of Greece": "GRE", "Kingdom of Iraq": "IRQ", "Latvia": "LAT",
+        "Lithuania": "LIT", "Luxembourg": "LUX", "Manchukuo": "MAN", "Mexico": "MEX",
+        "Mongolia": "MON", "Netherlands": "HOL", "New Zealand": "NZL", "Norway": "NOR",
+        "Poland": "POL", "Portugal": "POR", "Republic of China": "CHI", "Romania": "ROM",
+        "Siam": "SIA", "South Africa": "SAF", "Soviet Union": "SOV", "Spain": "SPR",
+        "Sweden": "SWE", "Switzerland": "SWI", "Turkey": "TUR", "USA": "USA",
+        "United Kingdom": "ENG", "Venezuela": "VEN", "Yugoslavia": "YUG",
+    },
+    "Historical (Oak)": {
+        "Albania": "ALB", "Australia": "AST", "Austria": "AUS", "Baltic States": "LAT",
+        "Belgium": "BEL", "Brazil": "BRA", "British Raj": "RAJ", "Bulgaria": "BUL",
+        "Canada": "CAN", "China": "CHI", "Communist China": "PRC", "Denmark": "DEN",
+        "Dutch East Indies": "INS", "Ethiopia": "ETH", "Finland": "FIN", "France": "FRA",
+        "Free City of Danzig": "DNZ", "Germany": "GER", "Greece": "GRE", "Hungary": "HUN",
+        "Indochina": "IND", "Iran": "PER", "Iraq": "IRQ", "Irish Free State": "IRE",
+        "Italy": "ITA", "Japan": "JAP", "Luxembourg": "LUX", "Manchuria": "MAN",
+        "Mexico": "MEX", "Mongolia": "MON", "Netherlands": "HOL", "New Zealand": "NZL",
+        "Norway": "NOR", "Paraguay": "PAR", "Poland": "POL", "Portugal": "POR",
+        "Rep Spain": "SPN", "Romania": "ROM", "Siam": "SIA", "Slovakia": "SLO",
+        "South Africa": "SAF", "Soviet Union": "SOV", "Spain": "SPR", "Sweden": "SWE",
+        "Switzerland": "SWI", "Tannu Tuva": "TAN", "Turkey": "TUR", "USA": "USA",
+        "United Kingdom": "ENG", "Venezuela": "VEN", "Yugoslavia": "YUG",
+    },
+    "Historical (Horst)": {
+        "Australia": "AST", "Belgium": "BEL", "Brazil": "BRA", "British Raj": "RAJ",
+        "Bulgaria": "BUL", "Canada": "CAN", "China": "CHI", "Czechoslovak Republic": "CZE",
+        "Denmark": "DEN", "Finland": "FIN", "France": "FRA", "Germany": "GER",
+        "Hungary": "HUN", "Iran": "PER", "Italy": "ITA", "Japan": "JAP",
+        "Manchukuo": "MAN", "Mongolia": "MON", "Netherlands": "HOL", "Norway": "NOR",
+        "Poland": "POL", "Republican Spain": "DDR", "Romania": "ROM", "South Africa": "SAF",
+        "Soviet Union": "SOV", "Spain": "SPR", "USA": "USA", "United Kingdom": "ENG",
+        "Vichy France": "EFR", "Yugoslavia": "YUG",
+    },
+    "Historical (BFFU)": {
+        "Albanian Kingdom": "ALB", "Australia": "AST", "Austria": "AUS", "Baltic States": "LAT",
+        "Belgium": "BEL", "Brazil": "BRA", "British Ireland": "IRE", "British Malaya": "MAL",
+        "British Raj": "RAJ", "Bulgaria": "BUL", "Canada": "CAN", "Czechoslovakia": "CZE",
+        "Denmark": "DEN", "Dutch East Indies": "INS", "Ethiopia": "ETH", "Finland": "FIN",
+        "France": "FRA", "Germany": "GER", "Hungary": "HUN", "Iran": "PER",
+        "Italy": "ITA", "Japan": "JAP", "Kingdom of Greece": "GRE", "Manchukuo": "MAN",
+        "Mexico": "MEX", "Mongolia": "MON", "Netherlands": "HOL", "New Zealand": "NZL",
+        "Norway": "NOR", "Poland": "POL", "Portugal": "POR", "Republic of China": "CHI",
+        "Romania": "ROM", "Siam": "SIA", "South Africa": "SAF", "Soviet Union": "SOV",
+        "Spain": "SPR", "Sweden": "SWE", "Switzerland": "SWI", "Turkey": "TUR",
+        "USA": "USA", "United Kingdom": "ENG", "Venezuela": "VEN", "Vichy France": "VIC",
+        "Yugoslavia": "YUG",
+    },
+}
 # --- end of MAP_NATION_LAYOUTS ---
 
 
@@ -13314,7 +13635,7 @@ HOI4_TAGS = {
     # Europe
     "BEL": "Belgium", "HOL": "Netherlands", "SWI": "Switzerland", "SPR": "Spain",
     "POR": "Portugal", "YUG": "Yugoslavia", "HUN": "Hungary", "ROM": "Romania",
-    "CZE": "Czechoslovakia", "AUT": "Austria", "POL": "Poland", "LIT": "Lithuania",
+    "CZE": "Czechoslovakia", "AUS": "Austria", "POL": "Poland", "LIT": "Lithuania",
     "LAT": "Latvia", "EST": "Estonia", "DEN": "Denmark", "NOR": "Norway",
     "SWE": "Sweden", "FIN": "Finland", "ICE": "Iceland", "GRE": "Greece", "BUL": "Bulgaria",
     "ALB": "Albania", "LUX": "Luxembourg",
@@ -13388,11 +13709,28 @@ HOI4_NATION_ALIASES = {
 _HOI4_NAME_TO_TAG = {name.lower(): tag for tag, name in HOI4_TAGS.items()}
 
 
-def _hoi4_tag_for_nation(nation: str) -> str | None:
-    """Resolves a reserved nation's name to its HOI4 country tag, if known."""
+def _game_nation_tags(game: dict | None) -> dict[str, str]:
+    """{nation, as reservations name it: its tag} on the game's map: its own
+    (custom_map), else its mode's. Empty when there is no map to go by."""
+    game = game if isinstance(game, dict) else {}
+    custom = game.get("custom_map")
+    if isinstance(custom, dict) and custom.get("nations"):
+        return {str(nation): str(tag).upper() for nation, tag in zip(custom["nations"], custom.get("tags") or [])}
+    mode = str(game.get("mode") or "")
+    if not mode or mode == "Other":
+        return {}
+    return MAP_NATION_TAGS.get(mode if mode in MAP_NATION_TAGS else get_mapped_mode(mode), {})
+
+
+def _hoi4_tag_for_nation(nation: str, tags: dict[str, str] | None = None) -> str | None:
+    """Resolves a reserved nation's name to its HOI4 country tag, if known.
+    `tags` (_game_nation_tags): the game's map knows best. Without it, or for a
+    nation the map doesn't draw, the base game's names."""
     if not nation:
         return None
     base = nation.replace("_coop", "").replace("_FILL_", "").strip()
+    if tags and base in tags:
+        return tags[base]
     key = base.lower()
     if key in HOI4_NATION_ALIASES:
         key = HOI4_NATION_ALIASES[key].lower()
@@ -19465,7 +19803,7 @@ def _extract_nation_log_lines(chat_log_text: str, target_tag: str) -> list[str]:
             continue
         if "):" in upper_line and "(" in upper_line:
             name_section = upper_line.split("):")[0].split("(")[-1]
-            clean_name = "".join(c for c in name_section if c.isalpha())
+            clean_name = "".join(c for c in name_section if c.isalnum())
             if clean_name.startswith(tag):
                 extracted.append(line)
     return extracted
@@ -19715,28 +20053,36 @@ def _ai_reward(meaningful_words: int, creativity: int, toxicity: int, low_effort
     return nothing(f"Creativity {creativity}/10 — a commend needs {lowest_creativity}/10 (Merit is off on this server).")
 
 
-def _ai_log_tags(log_text: str) -> set[str]:
-    """Country tags that wrote something in the log."""
-    tags = set(_extract_tags_from_chat_log(log_text))
+def _ai_log_tags(log_text: str, known=()) -> set[str]:
+    """Country tags that wrote something in the log: the base game's, and the
+    `known` ones of the game's map, those only at the start of a player's line
+    ("MENPlayer:") because some are also words ("MEN of Germany: rise!")."""
+    tags, own = set(_extract_tags_from_chat_log(log_text)), set()
     for raw_line in log_text.splitlines():
         stripped = raw_line.strip()
         match = re.match(r"^([A-Z]{3}|D\d{2})[A-Za-z0-9_-]*(?::|\s)", stripped) or \
             re.search(r"\(([A-Z]{3}|D\d{2})[A-Za-z0-9_-]*\):", stripped)
         if match:
             tags.add(match.group(1).upper())
-    return {tag for tag in tags if tag in HOI4_TAGS or re.fullmatch(r"D\d{2}", tag)}
+        match = re.match(r"^([A-Z][A-Z0-9]{2})[A-Za-z0-9_-]+:", stripped) or \
+            re.search(r"\(([A-Z][A-Z0-9]{2})[A-Za-z0-9_-]+\):", stripped)
+        if match and match.group(1) in known:
+            own.add(match.group(1))
+    return own | {tag for tag in tags if tag in HOI4_TAGS or re.fullmatch(r"D\d{2}", tag)}
 
 
-def _ai_player_slots(log_text: str, reservations: dict | None, guild=None) -> list[dict]:
+def _ai_player_slots(log_text: str, reservations: dict | None, guild=None, tags: dict | None = None) -> list[dict]:
     """Who to grade: every reserved player (fillers aside), plus nations that
-    roleplayed in the log without a reservation."""
+    roleplayed in the log without a reservation. tags: _game_nation_tags."""
     slots, reserved_tags = [], set()
+    names_by_tag = {tag: nation for nation, tag in (tags or {}).items()}
     for nation, uid in (reservations or {}).items():
         if str(nation).startswith("_FILL_"):
             continue
         base = str(nation).split("_coop", 1)[0].strip()
-        tag = _hoi4_tag_for_nation(base)
+        tag = _hoi4_tag_for_nation(base, tags)
         if not tag:
+            print(f"[WARN] AI grading: no country tag for {base!r}, so its player isn't graded")
             continue
         member = None
         try:
@@ -19757,9 +20103,9 @@ def _ai_player_slots(log_text: str, reservations: dict | None, guild=None) -> li
             "names": names,
         })
         reserved_tags.add(tag)
-    for tag in sorted(_ai_log_tags(log_text) - reserved_tags):
+    for tag in sorted(_ai_log_tags(log_text, names_by_tag) - reserved_tags):
         if _authoritative_nation_rp_stats(log_text, tag)["rp_lines"] > 0:
-            slots.append({"tag": tag, "nation": HOI4_TAGS.get(tag, tag), "user_id": None, "role": "UNRESERVED",
+            slots.append({"tag": tag, "nation": names_by_tag.get(tag) or HOI4_TAGS.get(tag, tag), "user_id": None, "role": "UNRESERVED",
                           "name": None, "names": []})
     return slots
 
@@ -19945,7 +20291,19 @@ def _ai_roster_line(index: int, slot: dict, stats: dict, coop: dict) -> str:
 
 def _ai_grading_prompt(log_text: str, slots: list[dict], stats: dict, context: dict | None = None,
                        coop: dict | None = None) -> str:
+    """context: run_ai_log_analysis."""
     context = context or {}
+    tag_list, tags_note, map_note = TAGS_PROMPT_STRING, "are the base game's", ""
+    if context.get("tags"):
+        # The game's own map over the base game's names: "ENG" can be the Union of Britain.
+        names = {**HOI4_TAGS, **{tag: nation for nation, tag in context["tags"].items()}}
+        tag_list = "\n".join(f"- {tag}: {nation}" for tag, nation in names.items())
+        tags_note = "are this game's map, then the base game's"
+    if context.get("map"):
+        map_note = (
+            f"- This game has its own map, called {json.dumps(str(context['map']), ensure_ascii=False)}: its world is not "
+            "the mod's usual start. Go by the nations' names below.\n"
+        )
     coop = coop if coop is not None else _ai_coop_speakers(log_text, slots)
     mode = str(context.get("mode") or "Hearts of Iron IV")
     files = int(context.get("files") or 1)
@@ -19962,13 +20320,13 @@ Be strict: rewards are for standout roleplay, not for taking part.
 
 THE GAME
 - Game mode: {mode}. {_ai_mode_note(mode)}
-{_ai_history_note(mode)}
+{map_note}{_ai_history_note(mode)}
 - When a player roleplays something you don't know (an unfamiliar focus path, a mod's lore or leader, a country
   tag), judge it from what the log itself shows; never mark roleplay down because you don't recognise it.
 {files_note}
 HOW THE LOG LOOKS
 - Lines start with the country tag fused to the in-game name (e.g. `SOVNikoloza:`). The tag is the nation.
-- Country tags below are the base game's. Mods can use a tag for a different country: the roster's nation names
+- Country tags below {tags_note}. Mods can use a tag for a different country: the roster's nation names
   (from the game's own board) are what each tag means in this game.
 
 WHAT COUNTS AS ROLEPLAY
@@ -20004,7 +20362,7 @@ Rules:
 - Do NOT count words or recommend rewards: the bot does that from your scores and its own counts.
 - Read the whole log, to the END marker.
 
-Country tags: {TAGS_PROMPT_STRING}
+Country tags: {tag_list}
 
 --- ROSTER (counts computed by the bot) ---
 {roster}
@@ -20164,15 +20522,20 @@ def _ai_assemble(slots: list[dict], stats: dict, ai_players: list, merit_enabled
 
 async def run_ai_log_analysis(log_text: str, reservations: dict | None, guild=None, *,
                               merit_enabled: bool | None = None, slots: list | None = None,
-                              context: dict | None = None):
+                              context: dict | None = None, game: dict | None = None):
     """Grade a chat log. Returns the analysis dict, or an error message (str).
-    context: {"mode": the game mode, "files": how many log files were joined}."""
+    context: {"mode": the game mode, "files": how many log files were joined}.
+    game: tells which nations are on its map ("tags", and "map" when it has its
+    own, are added to the context)."""
     if not client:
         return "❌ AI is not configured. Missing ANTHROPIC_API_KEY."
     if not (log_text or "").strip():
         return "❌ The chat log is empty."
     merit = _merit_enabled() if merit_enabled is None else bool(merit_enabled)
-    slots = slots if slots is not None else _ai_player_slots(log_text, reservations, guild)
+    tags = _game_nation_tags(game)
+    own_map = game.get("custom_map") if isinstance(game, dict) else None
+    context = {**(context or {}), "tags": tags, "map": own_map.get("name") if isinstance(own_map, dict) else None}
+    slots = slots if slots is not None else _ai_player_slots(log_text, reservations, guild, tags)
     if not slots:
         return "❌ Couldn't find any players in the log or the reservations."
     stats = {tag: _authoritative_nation_rp_stats(log_text, tag) for tag in {slot["tag"] for slot in slots}}
@@ -20352,7 +20715,7 @@ class CommendModal(discord.ui.Modal, title="Check Commendation Eligibility"):
                     if str(uid) == str(interaction.user.id):
                         target_uids.append(uid)
                         lookup_terms.add(base.lower())
-                        t = _hoi4_tag_for_nation(base)
+                        t = _hoi4_tag_for_nation(base, _game_nation_tags(game))
                         if t:
                             lookup_terms.add(t.lower())
 
@@ -20460,21 +20823,22 @@ class CommendCheckerView(discord.ui.View):
 # AI LOG SCANNER FUNCTION (UPDATED WITH ANCHOR EMOJIS)
 
 _HOI4_LOG_TAG_JOIN = re.compile(
-    r'(?:^|[\s\[])([A-Z]{3})[A-Za-z0-9_\-]*\]?\s+(?:has\s+)?(?:joined|connected|reconnected)\b',
+    r'(?:^|[\s\[])([A-Z][A-Z0-9]{2})[A-Za-z0-9_\-]*\]?\s+(?:has\s+)?(?:joined|connected|reconnected)\b',
     re.MULTILINE | re.IGNORECASE,
 )
 _HOI4_LOG_TAG_ACTIVITY = re.compile(
-    r'(?:^|[\s\[])([A-Z]{3})[A-Za-z0-9_\-]*\]?\s+(?:has\s+)?(?:left|disconnected|quit)\b',
+    r'(?:^|[\s\[])([A-Z][A-Z0-9]{2})[A-Za-z0-9_\-]*\]?\s+(?:has\s+)?(?:left|disconnected|quit)\b',
     re.MULTILINE | re.IGNORECASE,
 )
 
 
-def _extract_tags_from_chat_log(log_text: str) -> set[str]:
-    """Detect HOI4 country tags from join/leave lines (e.g. MEXNoah joined)."""
+def _extract_tags_from_chat_log(log_text: str, known=()) -> set[str]:
+    """Detect HOI4 country tags from join/leave lines (e.g. MEXNoah joined):
+    the base game's and the `known` ones."""
     found: set[str] = set()
     if not log_text:
         return found
-    valid = set(HOI4_TAGS.keys())
+    valid = set(HOI4_TAGS.keys()) | set(known)
     for pattern in (_HOI4_LOG_TAG_JOIN, _HOI4_LOG_TAG_ACTIVITY):
         for match in pattern.finditer(log_text):
             tag = match.group(1).upper()
@@ -20489,7 +20853,8 @@ def _nations_missing_attendance_but_in_log(game: dict, log_text: str) -> list[di
     dropped = _normalize_uid_set(game.get("dropped_out", []))
     hit_counts = game.get("presence_hit_counts", {}) or {}
     reservations = game.get("reservations", {}) or {}
-    log_tags = _extract_tags_from_chat_log(log_text)
+    tags = _game_nation_tags(game)
+    log_tags = _extract_tags_from_chat_log(log_text, tags.values())
     flagged = []
     for nation, uid in reservations.items():
         if nation.startswith("_FILL_"):
@@ -20501,7 +20866,7 @@ def _nations_missing_attendance_but_in_log(game: dict, log_text: str) -> list[di
         if uid_int in dropped or uid_int in present:
             continue
         base = nation.replace("_FILL_", "").split("_coop", 1)[0]
-        tag = _hoi4_tag_for_nation(base)
+        tag = _hoi4_tag_for_nation(base, tags)
         if not tag or tag not in log_tags:
             continue
         hits = int(hit_counts.get(str(uid_int), 0))
@@ -20835,7 +21200,7 @@ class MasterHostPanel(discord.ui.View):
                 game = game or {}
             reservations = game.get("reservations", {})
 
-            analysis = await run_ai_log_analysis(chat_log_text, reservations, interaction.guild)
+            analysis = await run_ai_log_analysis(chat_log_text, reservations, interaction.guild, game=game)
             ai_reply = analysis if isinstance(analysis, str) else _render_ai_analysis_text(analysis)
 
             # Persist full analysis so public "Request Commend" can look it up
@@ -23803,7 +24168,7 @@ async def _run_web_game_log_analysis(request_id: str, actor, key: str, game: dic
         signature = str(log.get("signature") or uploaded_at)
         analysis = await run_ai_log_analysis(
             text, game.get("reservations") or {}, bot.get_guild(cur_gid()),
-            context={"mode": game.get("mode"), "files": len(files) or 1},
+            context={"mode": game.get("mode"), "files": len(files) or 1}, game=game,
         )
         if isinstance(analysis, str):
             error = analysis

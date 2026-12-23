@@ -130,10 +130,12 @@ calendar's "Game controls" button opened the wrong game.
    normally (rating poll, archive).
 2. ~~Save a map from a real save on the live site.~~ Done 23 Dec with one of
    Niko's repainted saves (28 Mar 1941, 64 nations): it matches the game.
-3. **Before opening it to real games:** the AI roleplay grading finds a player's
-   nation by its standard name (`_hoi4_tag_for_nation`), so on a custom map it
-   skips nearly everyone (62 of 64 nations on the map from step 2). It has to
-   use the tags in the game's `custom_map`.
+3. ~~The AI roleplay grading skipped nearly everyone on a custom map~~ (62 of 64
+   nations on the map from step 2), because it only knew the base game's names.
+   Fixed 23 Dec, for the mods' own maps too: it uses the tags of the game's map
+   (`_game_nation_tags`; `MAP_NATION_TAGS` comes from
+   `scripts/export_map_nations.py`). Needs a bot restart. Not tried yet with a
+   real chat log from a custom map.
 4. After that, Niko decides when TommyKay's server gets it: both `OPEN_ON`
    (`gameMap.ts`) and `CUSTOM_MAPS_GUILD_ID` (bot).
 

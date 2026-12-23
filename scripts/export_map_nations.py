@@ -8,11 +8,12 @@ can use any nation the map shows.
 
 For each mode it reads the website's map (web/public/maps/*.geojson), names
 each nation the way the bot does when the bot's list has it (matched the
-same way the website matches names, web/src/data/nationCategories.ts), and
+same way the website matches names, web/src/data/nationMatching.ts), and
 otherwise keeps the map's own name (the name a website reservation stores).
 Nations are grouped the way the map's reservation list groups a game with
 no preset: factions for the historical mods (plus "Unaligned"), otherwise
-Majors and then regions.
+Majors and then regions. Each nation's tag goes along (MAP_NATION_TAGS): the
+game's chat log names players by it.
 
 The result replaces the block between the MAP_NATION_LAYOUTS markers in
 GameMaster Bot/bot.py.py. It also writes GameMaster's own presets (the
@@ -38,6 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BOT = ROOT / "GameMaster Bot" / "bot.py.py"
 WEB = ROOT / "web"
 CATEGORIES_TS = WEB / "src" / "data" / "nationCategories.ts"
+MATCHING_TS = WEB / "src" / "data" / "nationMatching.ts"
 TAG_TO_SLOT = WEB / "src" / "lib" / "tag_to_slot.json"
 OFFICIAL_JSON = WEB / "src" / "data" / "officialPresets.json"
 DEMO_JSON = WEB / "src" / "data" / "demoModeDefaults.json"
@@ -84,11 +86,11 @@ MAJOR_TAGS = {"USA", "ENG", "SOV", "FRA", "GER", "ITA", "JAP"}
 KR_MAJOR_TAGS = {"GER", "FRA", "ENG", "USA", "JAP", "RUS", "AUS", "TUR"}
 
 
-def ts_table(source: str, name: str) -> dict[str, str]:
+def ts_table(path: Path, name: str) -> dict[str, str]:
     """A flat `const NAME: Record<string, X> = { key: "value", ... };` table from TypeScript."""
-    match = re.search(rf"const {name}[^=]*=\s*\{{(.*?)\n\}};", source, re.S)
+    match = re.search(rf"const {name}[^=]*=\s*\{{(.*?)\n\}};", path.read_text(encoding="utf-8"), re.S)
     if not match:
-        raise SystemExit(f"Couldn't find {name} in {CATEGORIES_TS}")
+        raise SystemExit(f"Couldn't find {name} in {path}")
     body = re.sub(r"//[^\n]*", "", match.group(1))
     return {key: value for key, value in re.findall(r"([A-Za-z0-9_]+)\s*:\s*\"([^\"]*)\"", body)}
 
@@ -129,10 +131,9 @@ def bot_names(lists: dict) -> list[str]:
 
 def main() -> int:
     check = "--check" in sys.argv[1:]
-    source = CATEGORIES_TS.read_text(encoding="utf-8")
-    aliases = ts_table(source, "NAME_ALIASES")
-    regions = ts_table(source, "REGION_BY_TAG")
-    modern_regions = ts_table(source, "MODERN_REGION_BY_TAG")
+    aliases = ts_table(MATCHING_TS, "NAME_ALIASES")
+    regions = ts_table(CATEGORIES_TS, "REGION_BY_TAG")
+    modern_regions = ts_table(CATEGORIES_TS, "MODERN_REGION_BY_TAG")
     tag_to_slot = json.loads(TAG_TO_SLOT.read_text(encoding="utf-8"))
 
     def bare(name: str) -> str:
@@ -143,11 +144,11 @@ def main() -> int:
         return re.sub(r"[^a-z0-9]", "", ascii_name)
 
     def canonical(name: str) -> str:
-        """web/src/data/nationCategories.ts canonicalName()."""
+        """web/src/data/nationMatching.ts canonicalName()."""
         return aliases.get(bare(name), bare(name))
 
     def match_keys(tag: str, slot: str, name: str) -> list[str]:
-        """web/src/data/nationCategories.ts nationMatchKeys()."""
+        """web/src/data/nationMatching.ts nationMatchKeys()."""
         keys = [canonical(slot or name), canonical(name)]
         if tag in tag_to_slot:
             keys.append(canonical(tag_to_slot[tag]))
@@ -155,6 +156,7 @@ def main() -> int:
 
     categories = bot_lists()
     layouts: dict[str, list] = {}
+    tags: dict[str, dict[str, str]] = {}
     report = []
     for mode, (map_name, list_key, grouping) in MODES.items():
         geo = json.loads((WEB / "public" / "maps" / f"{map_name}.geojson").read_text(encoding="utf-8"))
@@ -231,6 +233,7 @@ def main() -> int:
                 if members:
                     groups.append((region, [(None, sorted(members))]))
         layouts[mode] = groups
+        tags[mode] = {bot: tag for tag, bot in sorted(named.items(), key=lambda item: item[1])}
         missing = [bot for bot in bot_names(lists) if bot not in named.values()]
         report.append(f"{mode}: {len(named)} on the map, {matched} named as the bot does, "
                       f"{len(missing)} bot nations not on the map"
@@ -252,6 +255,12 @@ def main() -> int:
                 lines.append("            ]),")
             lines.append("        ]),")
         lines.append("    ],")
+    lines += ["}", "", "# The same nations' tags on that map, which start their players' lines in the chat log.", "MAP_NATION_TAGS = {"]
+    for mode, by_name in tags.items():
+        lines.append(f"    {json.dumps(mode)}: {{")
+        entries = [f"{json.dumps(name, ensure_ascii=False)}: {json.dumps(tag)}," for name, tag in by_name.items()]
+        lines += ["        " + " ".join(entries[start:start + 4]) for start in range(0, len(entries), 4)]
+        lines.append("    },")
     lines += ["}", END]
     block = "\n".join(lines)
 
