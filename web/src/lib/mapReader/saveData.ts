@@ -79,11 +79,17 @@ export interface SaveCountry {
   variables: Record<string, number>;
   /** Country flags set by the mod's events. */
   flags: Set<string>;
+  /** The focus tree it has; null when only the mod's own rule tells. */
+  focusTree: string | null;
+  /** National focuses it has finished. */
   focuses: Set<string>;
+  /** The one it is working on, and for how many days. */
+  currentFocus: { id: string; days: number } | null;
   advisors: SaveAdvisor[];
 }
 
 export interface SaveFaction {
+  /** What the players call it, or the template it was made from. */
   name: string;
   members: string[];
 }
@@ -111,6 +117,11 @@ export interface SaveData {
   landmarks: SaveLandmark[];
   /** Game rule → chosen option. */
   gameRules: Record<string, string>;
+  /** Flags the mod's events set for the whole world. */
+  globalFlags: Set<string>;
+  /** The mod's world-wide lists of countries. Saves write those as numbers
+   * that can't be read back, so there it is null. */
+  arrays: Map<string, Set<string>> | null;
   /** World tension from 0 to 1. */
   tension: number;
 }
@@ -131,6 +142,7 @@ const WANT: Want = {
   checksum: true,
   mods: true,
   game_rules: true,
+  flags: true,
   threat: { "*": { threat: true } },
   provinces: { "*": { controller: true, buildings: { "*": { level: true } } } },
   states: {
@@ -144,7 +156,7 @@ const WANT: Want = {
   },
   character_manager: { historical: { character: CHARACTER }, dynamic: { character: CHARACTER } },
   strategic_air: { "*": { air_wing_pool: { air_wings: { tag: true, count: true } } } },
-  faction: { name: true, members: true },
+  faction: { name: true, template: true, members: true },
   countries: {
     "*": {
       politics: {
@@ -167,7 +179,8 @@ const WANT: Want = {
       original_tag: true,
       capital: true,
       flags: true,
-      focus: { completed: true },
+      focus_tree: true,
+      focus: { completed: true, current: true, progress: true },
       pride_of_the_fleet: true,
       resources: { produced: true },
       variables: true,
@@ -312,6 +325,11 @@ function readForces(units: Block | undefined) {
   return { divisions, manpower: Math.round(manpower), warships };
 }
 
+/** One finished together with other countries is written `{ GRE RFT_EC_charter }`. */
+function completedFocuses(focus: Block | undefined): string[] {
+  return (focus?.all("completed") ?? []).map((entry) => asText(entry instanceof Block ? entry.items().at(-1) : entry) ?? "").filter(Boolean);
+}
+
 function readCountry(
   key: string,
   country: Block,
@@ -319,6 +337,8 @@ function readCountry(
 ): SaveCountry {
   const politics = country.block("politics");
   const ideas = (politics?.block("ideas")?.items() ?? []).map((idea) => asText(idea) ?? "").filter(Boolean);
+  const focus = country.block("focus");
+  const current = text(focus?.get("current"));
   const dynamicModifiers: SaveDynamicModifier[] = [];
   for (const entry of country.block("dynamic_modifier")?.blocks("modifier") ?? []) {
     const name = text(entry.get("modifier"));
@@ -350,7 +370,9 @@ function readCountry(
     resources: sumNumbers(country.block("resources")?.block("produced")),
     variables: sumNumbers(country.block("variables")),
     flags: new Set(country.block("flags")?.keys.filter((flag) => flag !== null)),
-    focuses: new Set((country.block("focus")?.all("completed") ?? []).map((focus) => asText(focus) ?? "")),
+    focusTree: text(country.get("focus_tree")),
+    focuses: new Set(completedFocuses(focus)),
+    currentFocus: current ? { id: current, days: focus?.number("progress") ?? 0 } : null,
     advisors: readAdvisors(country, characters),
   };
 }
@@ -476,7 +498,7 @@ export function readSave(bytes: Uint8Array, codes: SaveCodes | null = null): Sav
   for (const entry of root.block("threat")?.blocks("threat") ?? []) tension += entry.number("threat") ?? 0;
 
   const factions: SaveFaction[] = root.blocks("faction").map((faction) => ({
-    name: faction.text("name") ?? "",
+    name: faction.text("name") ?? faction.text("template") ?? "",
     members: (faction.block("members")?.items() ?? []).map((member) => asText(member) ?? "").filter(Boolean),
   }));
   return {
@@ -492,6 +514,8 @@ export function readSave(bytes: Uint8Array, codes: SaveCodes | null = null): Sav
     gameRules: Object.fromEntries(
       [...(root.block("game_rules")?.entries() ?? [])].map(([rule, option]) => [rule ?? "", asText(option) ?? ""]),
     ),
+    globalFlags: new Set(root.block("flags")?.keys.filter((flag) => flag !== null)),
+    arrays: null,
     tension: Math.max(0, Math.min(1, tension / 100)),
   };
 }

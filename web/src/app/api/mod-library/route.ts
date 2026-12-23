@@ -3,7 +3,7 @@ import { recordAudit } from "@/lib/auditLog";
 import { acceptVersion, tidyLibrary } from "@/lib/modLibrary/libraryRequests";
 import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
 import { writeLibraryTable } from "@/lib/modLibrary/libraryTable";
-import { groupVersions, listed, sizeOf } from "@/lib/modLibrary/libraryTypes";
+import { groupVersions, listed, packSize, sizeOf } from "@/lib/modLibrary/libraryTypes";
 import { fetchSteamDates } from "@/lib/modLibrary/steamUpdates";
 import { TtlCache } from "@/lib/ttlCache";
 
@@ -30,14 +30,14 @@ export async function GET() {
 export async function POST(request: Request) {
   return libraryRoute(async (store, user) => {
     const person = { id: user.id, name: user.name, guildId: user.guildId };
-    const { version, added } = await acceptVersion(store, person, await request.json().catch(() => null));
-    if (added) {
+    const { version, added, trees } = await acceptVersion(store, person, await request.json().catch(() => null));
+    if (added || trees) {
       const audit = { guildId: user.guildId, category: "maps" as const, actorId: user.id, actorName: user.name };
       const about = ({ fingerprint, workshopId }: typeof version) => ({ fingerprint, workshop_id: workshopId });
       await recordAudit({
         ...audit,
         action: "mod_added",
-        summary: `${user.name} added ${version.name} to the mod library (${megabytes(sizeOf(version))}, as ${user.as === "host" ? "a host" : "a mod developer"})`,
+        summary: `${user.name} added ${added ? version.name : `the focus trees of ${version.name}`} to the mod library (${megabytes(added ? sizeOf(version) : packSize(version.focuses!))}, as ${user.as === "host" ? "a host" : "a mod developer"})`,
         details: about(version),
       });
       after(async () => {

@@ -9,7 +9,8 @@ import { asNumber, asText, Block, type Value } from "./block.ts";
 import { holds, type World } from "./conditions.ts";
 import type { Definitions } from "./definitions.ts";
 import type { GameFiles } from "./gameFiles.ts";
-import type { SaveCountry, SaveData, SaveLeader } from "./saveData.ts";
+import { constantsIn } from "./lookups.ts";
+import type { SaveCountry, SaveData, SaveFaction, SaveLeader } from "./saveData.ts";
 import type { StateDefinition } from "./states.ts";
 
 export interface StartDate {
@@ -45,9 +46,21 @@ interface CharacterRole {
 type Country = SaveCountry & { orders: { land: string[]; navy: string[]; air: string[] }; templates: Map<string, number> };
 
 const TAG = /^[A-Z][A-Z0-9]{2}$/;
+const OF_COUNTRY = /^([A-Z][A-Z0-9]{2})\.(.+)$/;
 const DATE = /^(\d+)\.(\d+)\.(\d+)/;
 const DEFAULT_DIVISION_MANPOWER = 10000;
 const MAX_DEPTH = 12;
+const FOR_THE_WORLD = new Set(["set_global_flag", "clr_global_flag", "every_country", "every_possible_country"]);
+/** What the instructions about variables make of the value before. */
+const SUMS: Record<string, (before: number, amount: number) => number> = {
+  set_variable: (_, amount) => amount,
+  add_to_variable: (before, amount) => before + amount,
+  subtract_from_variable: (before, amount) => before - amount,
+  multiply_variable: (before, amount) => before * amount,
+  divide_variable: (before, amount) => (amount === 0 ? before : before / amount),
+};
+/** Longer lists than this aren't kept track of. */
+const MAX_ITEMS = 300;
 
 const dateNumber = (text: string | undefined): number | null => {
   const match = DATE.exec(text ?? "");
@@ -74,7 +87,7 @@ function newCountry(tag: string): Country {
     tag, originalTag: tag, rulingParty: null, parties: [], ideas: [], dynamicModifiers: [], stability: 0.5, warSupport: 0.5,
     cosmeticTag: null, capital: null, overlord: null, autonomy: null, attacking: false, defending: false, divisions: 0,
     manpower: 0, warships: 0, prideOfTheFleet: false, aircraft: 0, resources: {}, variables: {}, flags: new Set(),
-    focuses: new Set(), advisors: [], orders: { land: [], navy: [], air: [] }, templates: new Map(),
+    focusTree: null, focuses: new Set(), currentFocus: null, advisors: [], orders: { land: [], navy: [], air: [] }, templates: new Map(),
   };
 }
 
@@ -90,6 +103,16 @@ class Opening {
   private readonly unitManpower: Map<string, number>;
   private readonly partyOf: Map<string, string>;
   private readonly start: number;
+  /** Variables that belong to the whole world, under "global.x". */
+  readonly globals: Record<string, number> = {};
+  /** And to a character, such as "monarch" in Kaiserreich. */
+  private readonly notes = new Map<string, Record<string, number>>();
+  /** Faction template → what a faction made from it is called. */
+  private readonly factionNames: Map<string, string>;
+  /** Asked to join a faction whose leader's own file comes later. */
+  private readonly joining: { leader: string; tag: string }[] = [];
+  private root: Country | null = null;
+  private prev: Country | null = null;
 
   constructor(
     save: SaveData,
@@ -101,15 +124,18 @@ class Opening {
       unitManpower: Map<string, number>;
       partyOf: Map<string, string>;
       continentOf: Map<number, string>;
+      constants: Map<string, string>;
+      factionNames: Map<string, string>;
     },
   ) {
-    this.world = { save, defs, continentOf: sources.continentOf };
+    this.world = { save, defs, continentOf: sources.continentOf, constants: sources.constants };
     this.defs = defs;
     this.states = states;
     this.characters = sources.characters;
     this.effects = sources.effects;
     this.unitManpower = sources.unitManpower;
     this.partyOf = sources.partyOf;
+    this.factionNames = sources.factionNames;
     this.start = dateNumber(save.date ?? "") ?? 19360101;
   }
 
@@ -122,6 +148,22 @@ class Opening {
       this.countries.set(tag, country);
     }
     return country;
+  }
+
+  /** Everything one file says, for the country it is about, or for a state
+   * and the country that owns it. */
+  runFile(effects: Block, country: Country, state?: number): void {
+    this.root = country;
+    if (state === undefined) this.run(effects, country);
+    else this.runForState(state, effects, country);
+  }
+
+  /** Go on with another country, which can call this one PREV. */
+  private runFor(other: Country, effects: Block, from: Country, depth: number): void {
+    const before = this.prev;
+    this.prev = from;
+    this.run(effects, other, depth + 1);
+    this.prev = before;
   }
 
   run(effects: Block, country: Country, depth = 0): void {
@@ -180,12 +222,24 @@ class Opening {
     const text = asText(value) ?? "";
     switch (lower) {
       case "hidden_effect":
-      case "root":
       case "this":
       case "from":
-      case "prev":
         if (inside) this.run(inside, country, depth + 1);
         return;
+      case "root":
+      case "prev":
+        if (inside) this.runFor((lower === "root" ? this.root : this.prev) ?? country, inside, country, depth);
+        return;
+      case "create_faction": this.found(country.tag, inside?.text("name") ?? text); return;
+      case "create_faction_from_template": {
+        const template = inside?.text("template") ?? text;
+        this.found(country.tag, inside?.text("name") ?? this.factionNames.get(template) ?? template);
+        return;
+      }
+      case "add_to_faction": this.join(this.tagOf(text, country), country.tag); return;
+      case "remove_from_faction": this.leave(this.tagOf(text, country)); return;
+      case "leave_faction": this.leave(country.tag); return;
+      case "dismantle_faction": this.factions = this.factions.filter(({ members }) => !members.includes(country.tag)); return;
       case "capital": country.capital = asNumber(value) ?? country.capital; return;
       case "set_stability": country.stability = this.number(value, country); return;
       case "set_war_support": country.warSupport = this.number(value, country); return;
@@ -260,22 +314,51 @@ class Opening {
       case "set_variable":
       case "add_to_variable":
       case "subtract_from_variable":
-      case "multiply_variable": {
+      case "multiply_variable":
+      case "divide_variable": {
         if (!inside) return;
         const name = inside.text("var") ?? inside.keys[0];
         const amount = this.number(inside.get("value") ?? inside.values[0], country);
         if (!name) return;
-        const before = country.variables[name] ?? 0;
-        country.variables[name] =
-          lower === "set_variable" ? amount
-          : lower === "add_to_variable" ? before + amount
-          : lower === "subtract_from_variable" ? before - amount
-          : before * amount;
+        const [variables, own] = this.variableAt(name, country);
+        variables[own] = SUMS[lower](variables[own] ?? 0, amount);
+        // Modifiers ask for it by the name that is written here.
+        country.variables[name] = variables[own];
+        return;
+      }
+      case "clear_variable": {
+        const [variables, own] = this.variableAt(text, country);
+        delete variables[own];
+        delete country.variables[text];
+        return;
+      }
+      case "resize_array": {
+        // `{ x = 6 }` or `{ array = x value = 1 size = 6 }`
+        const array = inside?.text("array") ?? inside?.keys[0];
+        const size = Math.min(this.number(inside?.get("size") ?? inside?.values[0], country), MAX_ITEMS);
+        for (let i = 0; array && i < size; i++) country.variables[`${array}^${i}`] ??= this.number(inside?.get("value"), country);
         return;
       }
       case "set_country_flag": country.flags.add(inside?.text("flag") ?? text); return;
       case "clr_country_flag": country.flags.delete(text); return;
+      case "set_global_flag": this.world.save.globalFlags.add(inside?.text("flag") ?? text); return;
+      case "clr_global_flag": this.world.save.globalFlags.delete(text); return;
+      case "add_to_array":
+      case "remove_from_array": {
+        const named = inside?.text("array");
+        const name = named ?? inside?.keys[0];
+        const item = asText(named ? inside?.get("value") : inside?.values[0]) ?? "THIS";
+        if (!name?.startsWith("global.")) return;
+        const { arrays } = this.world.save;
+        const list = arrays?.get(name) ?? new Set<string>();
+        const member = /^(this|root)(\.id)?$/i.test(item) ? country.tag : item;
+        if (lower === "add_to_array") list.add(member);
+        else list.delete(member);
+        arrays?.set(name, list);
+        return;
+      }
       case "complete_national_focus": country.focuses.add(text); return;
+      case "load_focus_tree": country.focusTree = inside?.text("tree") ?? (text || null); return;
       case "set_cosmetic_tag": country.cosmeticTag = text || null; return;
       case "drop_cosmetic_tag": country.cosmeticTag = null; return;
       case "set_autonomy": {
@@ -307,12 +390,13 @@ class Opening {
       }
       case "every_country":
       case "every_other_country":
+      case "every_possible_country":
         if (!inside) return;
         for (const other of [...this.countries.values()]) {
           if (lower === "every_other_country" && other === country) continue;
-          if (!this.ownsLand(other.tag)) continue;
+          if (lower !== "every_possible_country" && !this.ownsLand(other.tag)) continue;
           const limit = inside.block("limit");
-          if (!limit || this.isTrue(limit, other)) this.run(without(inside, "limit"), other, depth + 1);
+          if (!limit || this.isTrue(limit, other)) this.runFor(other, without(inside, "limit"), country, depth);
         }
         return;
     }
@@ -322,10 +406,11 @@ class Opening {
       return;
     }
     if (TAG.test(key)) {
-      this.run(inside, this.country(key), depth + 1);
+      this.runFor(this.country(key), inside, country, depth);
     } else if (/^\d+$/.test(key)) {
       this.runForState(Number(key), inside, country, depth + 1);
     } else if (this.characters.has(key.toLowerCase())) {
+      this.runForCharacter(key.toLowerCase(), inside, country, depth + 1);
       const traits = inside.block("add_country_leader_trait") ?? inside.all("add_country_leader_trait");
       const added = traits instanceof Block ? [traits.text("trait") ?? ""] : traits.map((trait) => asText(trait) ?? "");
       const leader = country.parties.find((party) => party.leader?.token === key)?.leader;
@@ -353,18 +438,99 @@ class Opening {
         // `NXM = { transfer_state = PREV }`: "the place we came from".
         if (/^(prev|root|this)$/i.test(inside.text("transfer_state") ?? "")) this.giveState(id, key);
         this.run(without(inside, "transfer_state"), this.country(key), depth + 1);
-      }
+      } else if (lower === "hidden_effect" && inside) this.runForState(id, inside, country, depth + 1);
+      // Old World Blues does all it does for the whole world inside state 1.
+      else if (FOR_THE_WORLD.has(lower)) this.apply(key, lower, value, country, depth);
     });
   }
 
   private number(value: Value | undefined, country: Country): number {
     const text = asText(value) ?? "";
-    return asNumber(value) ?? country.variables[text] ?? 0;
+    if (/^constant:/i.test(text)) return asNumber(this.world.constants?.get(text.slice("constant:".length))) ?? 0;
+    if (/^global\.ideology_groups\^num$/i.test(text)) return this.defs.ideologies.size;
+    const [variables, own] = this.variableAt(text, country);
+    return asNumber(value) ?? variables[own] ?? 0;
+  }
+
+  /** Whose variable a name means, and its name there: `BEL.x` is Belgium's. */
+  private variableAt(name: string, country: Country): [variables: Record<string, number>, own: string] {
+    const word = name.replace(/^var:/i, "").replace(/^((root|this)[.:])+/i, "");
+    if (/^global\./i.test(word)) return [this.globals, word];
+    const [, tag, own] = OF_COUNTRY.exec(word) ?? [];
+    return tag ? [this.country(tag).variables, own] : [country.variables, word];
+  }
+
+  private get factions(): SaveFaction[] {
+    return this.world.save.factions;
+  }
+
+  private set factions(factions: SaveFaction[]) {
+    this.world.save.factions = factions;
+  }
+
+  private tagOf(word: string, country: Country): string | null {
+    const lower = word.toLowerCase();
+    if (lower === "this") return country.tag;
+    if (lower === "root") return this.root?.tag ?? null;
+    if (lower === "prev") return this.prev?.tag ?? null;
+    return TAG.test(word) ? word : null;
+  }
+
+  private leave(tag: string | null): void {
+    for (const faction of this.factions) faction.members = faction.members.filter((member) => member !== tag);
+    this.factions = this.factions.filter(({ members }) => members.length > 0);
+  }
+
+  /** The leader is the first member. */
+  private found(leader: string, name: string): void {
+    this.leave(leader);
+    this.factions.push({ name, members: [leader] });
+    for (const { leader: asked, tag } of this.joining) if (asked === leader) this.join(tag, leader);
+  }
+
+  private join(tag: string | null, inviter: string): void {
+    if (tag === null) return;
+    const faction = this.factions.find(({ members }) => members.includes(inviter));
+    if (!faction) this.joining.push({ leader: inviter, tag });
+    else if (!faction.members.includes(tag)) {
+      this.leave(tag);
+      faction.members.push(tag);
+    }
+  }
+
+  /** Subjects belong to the faction of their overlord. */
+  bringSubjects(): void {
+    for (let depth = 0; depth < 3; depth++) {
+      for (const { tag, overlord } of this.countries.values()) {
+        if (overlord && !this.factions.some(({ members }) => members.includes(tag)) && this.factions.some(({ members }) => members.includes(overlord))) this.join(tag, overlord);
+      }
+    }
   }
 
   ownsLand(tag: string): boolean {
     for (const state of this.states.values()) if (state.owner === tag) return true;
     return false;
+  }
+
+  /** Of what is done with a character, the variables it is given. */
+  private runForCharacter(token: string, effects: Block, country: Country, depth: number): void {
+    this.walk(effects, country, depth, (key, value) => {
+      const scripted = asText(value) === "yes" ? this.effects.get(key) : undefined;
+      if (scripted) return this.runForCharacter(token, scripted, country, depth + 1);
+      if (key.toLowerCase() !== "set_variable" || !(value instanceof Block)) return;
+      const name = value.text("var") ?? value.keys[0];
+      if (name) this.notes.set(token, { ...this.notes.get(token), [name]: this.number(value.get("value") ?? value.values[0], country) });
+    });
+  }
+
+  /** Every country can ask about the variables of the world and, under
+   * "country_leader:x", about those of its leader. */
+  addShared(country: Country): void {
+    Object.assign(country.variables, this.globals);
+    const leader = country.parties.find((party) => party.key === country.rulingParty)?.leader;
+    if (!leader) return;
+    const own = this.notes.get(leader.token?.toLowerCase() ?? "");
+    for (const name of new Set([...this.notes.values()].flatMap(Object.keys))) country.variables[`country_leader:${name}`] ??= own?.[name] ?? 0;
   }
 
   private giveState(id: number, tag: string): void {
@@ -572,14 +738,21 @@ export async function readStartOfGame(
   date: string,
 ): Promise<{ save: SaveData; unanswered: string[] }> {
   const historyPaths = files.inLoadOrder(files.list("history/countries", ".txt"));
-  const [histories, characterFiles, effectFiles, ideologyFiles, unitFiles, startupFiles] = await Promise.all([
+  const [histories, generalFiles, characterFiles, effectFiles, ideologyFiles, unitFiles, startupFiles, constantFiles, factionFiles] = await Promise.all([
     Promise.all(historyPaths.map((path) => files.parseFile(path))),
+    files.parseFolder("history/general"),
     files.parseFolder("common/characters"),
     files.parseFolder("common/scripted_effects"),
     files.parseFolder("common/ideologies"),
     files.parseFolder("common/units", { sub_units: { "*": { manpower: true } } }),
     files.parseFolder("common/on_actions", { on_actions: { on_startup: true } }),
+    files.parseFolder("common/script_constants"),
+    files.parseFolder("common/factions/templates", { "*": { name: true } }),
   ]);
+  const factionNames = new Map<string, string>();
+  for (const file of factionFiles) {
+    for (const [template, block] of file.entries()) if (template && block instanceof Block) factionNames.set(template, block.text("name") ?? template);
+  }
   const partyOf = new Map<string, string>();
   for (const file of ideologyFiles) {
     for (const [party, block] of file.block("ideologies")?.entries() ?? []) {
@@ -608,7 +781,7 @@ export async function readStartOfGame(
 
   const save: SaveData = {
     format: "files", version: null, date, player: null, mods: files.mods.map((mod) => mod.name), states: [],
-    countries: new Map(), factions: [], landmarks: [], gameRules: {}, tension: 0,
+    countries: new Map(), factions: [], landmarks: [], gameRules: {}, globalFlags: new Set(), arrays: new Map(), tension: 0,
   };
   const opening = new Opening(save, defs, states, {
     characters,
@@ -616,6 +789,8 @@ export async function readStartOfGame(
     unitManpower,
     partyOf,
     continentOf: await loadContinents(files, states),
+    constants: constantsIn(constantFiles),
+    factionNames,
   });
   save.countries = opening.countries;
   opening.indexAdvisors();
@@ -625,15 +800,16 @@ export async function readStartOfGame(
   for (const path of historyPaths) {
     opening.addDefaultLaws(opening.country(tagOf(path)));
   }
-  for (const [index, history] of histories.entries()) if (history) opening.run(history, opening.country(tagOf(historyPaths[index])));
-  for (const state of states.values()) {
-    if (state.history && state.owner) opening.runForState(state.id, state.history, opening.country(state.owner));
-  }
-  // Nobody in particular: startup instructions name the country they mean.
+  for (const [index, history] of histories.entries()) if (history) opening.runFile(history, opening.country(tagOf(historyPaths[index])));
+  // Nobody in particular: these instructions name the countries they mean.
   const nobody = newCountry("---");
+  for (const general of generalFiles) opening.runFile(general, nobody);
+  for (const state of states.values()) {
+    if (state.history && state.owner) opening.runFile(state.history, opening.country(state.owner), state.id);
+  }
   for (const file of startupFiles) {
     for (const actions of file.blocks("on_actions")) {
-      for (const startup of actions.blocks("on_startup")) for (const effect of startup.blocks("effect")) opening.run(effect, nobody);
+      for (const startup of actions.blocks("on_startup")) for (const effect of startup.blocks("effect")) opening.runFile(effect, nobody);
     }
   }
 
@@ -649,7 +825,11 @@ export async function readStartOfGame(
       if (orders) opening.addOrders(country, orders);
     }
     country.resources = countResources(country, states.values(), defs);
+    opening.addShared(country);
   }
+  opening.bringSubjects();
+  for (const faction of save.factions) faction.members = faction.members.filter((tag) => opening.countries.has(tag));
+  save.factions = save.factions.filter(({ members }) => members.length > 0);
   save.states = [...states.values()].map((state) => ({
     id: state.id, owner: state.owner, occupier: null, name: null, category: state.category, buildings: state.buildings,
   }));

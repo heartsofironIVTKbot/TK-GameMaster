@@ -49,6 +49,7 @@ export interface Doubt {
 }
 
 const PLACEHOLDER = /placeholder/i;
+type NameEnding = "" | "_ADJ" | "_DEF";
 
 export class NationBuilder {
   readonly doubts: Doubt[] = [];
@@ -126,7 +127,7 @@ export class NationBuilder {
   }
 
   /** Names are looked up from the most specific key to the plainest one. */
-  private nameKeys(country: SaveCountry, ending: "" | "_ADJ"): string[] {
+  private nameKeys(country: SaveCountry, ending: NameEnding): string[] {
     const { overlord, autonomy, rulingParty } = country;
     const keys: string[] = [];
     const master = overlord ? this.save.countries.get(overlord) : undefined;
@@ -154,7 +155,7 @@ export class NationBuilder {
     return keys.map((key) => key + ending);
   }
 
-  private lookUpName(country: SaveCountry, ending: "" | "_ADJ"): string | undefined {
+  private lookUpName(country: SaveCountry, ending: NameEnding): string | undefined {
     for (const key of this.nameKeys(country, ending)) {
       const line = this.defs.loc.get(key);
       if (!line) continue;
@@ -174,8 +175,9 @@ export class NationBuilder {
     return this.defs.loc.get(country.cosmeticTag) || this.defs.loc.get(country.tag) || this.defs.loc.get(country.originalTag);
   }
 
-  private nameOf = (tag: string, form: "name" | "adjective"): string | undefined => {
-    const ending = form === "adjective" ? "_ADJ" : "";
+  /** "definite": the way it reads inside a sentence, "the German Reich". */
+  readonly nameOf = (tag: string, form: "name" | "adjective" | "definite"): string | undefined => {
+    const ending = form === "adjective" ? "_ADJ" : form === "definite" ? "_DEF" : "";
     const country = this.save.countries.get(tag);
     return (country && this.lookUpName(country, ending)) || this.defs.loc.get(tag + ending) || this.defs.loc.get(tag);
   };

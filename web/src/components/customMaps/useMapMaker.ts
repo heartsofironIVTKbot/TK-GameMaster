@@ -77,6 +77,9 @@ function draw(map: CustomMap, nations: readonly SavedNation[]): Pick<MadeMap, "s
   return { scenario: { ...site.scenario, capitals: site.capitals }, data: withWorldCopies(collection, world), world };
 }
 
+/** The same for the same copies of the same mods, focus trees included. */
+const stackOf = (versions: readonly ListedVersion[]) => versions.flatMap(({ fingerprint, focuses }) => [fingerprint, focuses?.fingerprint ?? ""]).join();
+
 /**
  * Everything the Custom maps page can do: fill the mod library, read a save,
  * make a map from both, choose who can be played, and save the result.
@@ -137,19 +140,27 @@ export function useMapMaker(start: LibraryMod[], onTaken: (kind: "save" | "mods"
   const mods = library.filter((mod) => !mod.isGame);
   const chosenMods = mods.filter((mod) => ticked.has(mod.key));
   /** Changes when the map on screen no longer matches what is picked. */
-  const inputs = [save?.key ?? "", ...[game, ...chosenMods].map((mod) => mod?.versions[0].fingerprint ?? "")].join("|");
+  const inputs = `${save?.key ?? ""}|${stackOf([game, ...chosenMods].flatMap((mod) => mod?.versions[0] ?? []))}`;
 
   const take = async (current: MapReader, folders: readonly PickedFolder[], saves: readonly File[]): Promise<Message> => {
     const said: string[] = [];
     let known = library;
     let given = save;
-    for (const folder of folders.filter((entry) => isGame(entry) || isMod(entry))) {
+    const usable = folders.filter((entry) => isGame(entry) || isMod(entry));
+    if (usable.length > 0) {
+      // Another host may have added the same mod since this page was opened.
+      known = await fetchLibrary();
+      setLibrary(known);
+    }
+    for (const folder of usable) {
       const added = await addToLibrary(current, folder, known, (step, done, total) => setWork({ text: `${folder.name}: ${step.toLowerCase()}`, done, total }));
       known = await fetchLibrary();
       setLibrary(known);
       const mod = known.find((entry) => entry.versions.some((other) => other.fingerprint === added.version.fingerprint));
       const old = mod?.versions[0].fingerprint !== added.version.fingerprint;
-      said.push(`${added.version.name} ${added.known ? "was already in the library" : old ? "was added, but the library has a newer one" : "was added"}`);
+      const news = !added.known ? "was added" : added.trees === "added" ? "was already in the library, now with its focus trees too" : "was already in the library";
+      said.push(`${added.version.name} ${news}${old && !added.known ? ", but the library has a newer one" : ""}`);
+      if (typeof added.trees === "object") said.push(`Its focus trees could not be saved: ${added.trees.failed.replace(/\.$/, "")}`);
       if (mod?.outdated) said.push("Steam has a newer version of it: start the game launcher once, then add the folder again");
       if (mod && !mod.isGame && !save) setTicked((keys) => new Set([...keys, mod.key]));
       onTaken("mods");
@@ -207,7 +218,7 @@ export function useMapMaker(start: LibraryMod[], onTaken: (kind: "save" | "mods"
   const open = async (current: MapReader, versionOf: (mod: LibraryMod) => ListedVersion) => {
     if (!game) throw new Error("The library needs the game folder first.");
     const versions = [game, ...chosenMods].map(versionOf);
-    const stack = versions.map((version) => version.fingerprint).join();
+    const stack = stackOf(versions);
     if (opened.current === stack) return;
     opened.current = "";
     await current.open(versions[0], versions.slice(1));

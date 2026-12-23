@@ -1,13 +1,27 @@
 // The mod library's list, as the server keeps it and the page shows it.
 
+export interface StoredPack {
+  fingerprint: string;
+  files: { name: string; size: number }[];
+}
+
+/** A mod's focus trees. */
+export interface FocusPack extends StoredPack {
+  /** Like a version's own: which of two is newer. */
+  filesDate: number;
+}
+
 /** One stored copy of a mod. Never changed once stored: an update is a new
  * version, so a game keeps the exact map it was scheduled with. */
-export interface LibraryVersion {
-  fingerprint: string;
+export interface LibraryVersion extends StoredPack {
   name: string;
   workshopId: string | null;
   isGame: boolean;
-  files: { name: string; size: number }[];
+  /** Copies added before there were focus trees have none until someone adds
+   * the mod again. */
+  focuses?: FocusPack;
+  /** Trees that newer ones took the place of, kept while there is room. */
+  earlier?: FocusPack[];
   /** When the newest file in the host's copy was written, in milliseconds.
    * Steam writes a mod's files right after downloading an update, so this
    * tells which of two copies is newer. */
@@ -51,10 +65,20 @@ export const LIBRARY_LIMIT = 7.5e9;
 /** What one person may add in a day: the game and every big mod fit. */
 export const PERSON_LIMIT = 1.5e9;
 export const FINGERPRINT = /^[0-9a-f]{64}$/;
-export const PART_NAME = /^(texts|pictures)-\d{1,2}$/;
+/** A mod's own pack is texts-0… and pictures-0…, its focus trees are trees-0…
+ * and icons-0…: a site from before there were trees leaves those alone. */
+export const PART_NAME = /^(texts|pictures|trees|icons)-\d{1,2}$/;
 export const WORKSHOP_ID = /^\d{5,12}$/;
 
-export const sizeOf = ({ files }: Pick<LibraryVersion, "files">) => files.reduce((sum, file) => sum + file.size, 0);
+type Packs = StoredPack & Pick<LibraryVersion, "focuses" | "earlier">;
+
+/** Every pack stored for a version. */
+export const packsOf = ({ fingerprint, files, focuses, earlier = [] }: Packs): StoredPack[] => [
+  { fingerprint, files }, ...(focuses ? [focuses] : []), ...earlier,
+];
+
+export const packSize = ({ files }: Pick<StoredPack, "files">) => files.reduce((sum, file) => sum + file.size, 0);
+export const sizeOf = (version: Packs) => packsOf(version).reduce((sum, pack) => sum + packSize(pack), 0);
 
 export const modKey = ({ isGame, workshopId, name }: Pick<LibraryVersion, "isGame" | "workshopId" | "name">) =>
   isGame ? "game" : workshopId ?? `name:${name.trim().toLowerCase()}`;

@@ -109,11 +109,15 @@ export async function openMapSource(files: GameFiles, progress: Progress = () =>
   return { files, defs, startDates, shape, provinceCenters, continents };
 }
 
+/** The start date meant: the one asked for, or the mod's usual one. */
+export const startOf = ({ startDates }: MapSource, date?: string): string =>
+  date ?? (startDates.find((entry) => entry.isDefault) ?? startDates[0])?.date ?? "1936.1.1";
+
 /** `save` null means: use the mod's own opening situation on `date`. */
 export async function buildCustomMap(source: MapSource, save: SaveData | null, date?: string): Promise<CustomMap> {
-  const { files, defs, startDates, shape } = source;
+  const { files, defs, shape } = source;
   const doubts: Doubt[] = [];
-  const start = date ?? (startDates.find((entry) => entry.isDefault) ?? startDates[0])?.date ?? "1936.1.1";
+  const start = startOf(source, date);
   const states = await loadStates(files, save?.date ?? start);
   const data = save ?? (await readStartOfGame(files, defs, states, start)).save;
   if (save) doubts.push(...compareWithMods(save, files, states));

@@ -32,6 +32,7 @@ const IMAGE_ENDINGS = [".dds", ".tga", ".png", ".jpg", ".jpeg", ".bmp", ".webp"]
 const USEFUL = [
   /^descriptor\.mod$/,
   /^(common|history)\/.+\.txt$/,
+  /^events\/[^/]+\.txt$/,
   /^common\/defines\/[^/]+\.lua$/,
   /^localisation\/.+\.yml$/,
   /^interface\/.+\.gfx$/,
@@ -42,7 +43,7 @@ const DLC_FOLDER = /^(integrated_)?dlc\/[^/]+\//;
 /** Big folders with nothing a map needs. */
 const NEVER_USEFUL = /(^|\/)(music|sound|soundtrack|movies|models|entities|particles|fx|loadingscreens|train_gfx_database|\.git|\.vscode)(\/|$)/;
 
-const TOP_FOLDERS = new Set(["common", "history", "localisation", "interface", "gfx", "portraits", "map", "dlc", "integrated_dlc"]);
+const TOP_FOLDERS = new Set(["common", "events", "history", "localisation", "interface", "gfx", "portraits", "map", "dlc", "integrated_dlc"]);
 
 /** Whether anything below this folder could be useful. A quick no saves
  * walking through thousands of sounds and models. */
@@ -62,22 +63,33 @@ export function isUsefulFile(path: string): boolean {
   return USEFUL.some((pattern) => pattern.test(plain) || pattern.test(inDlc) || pattern.test(deeper));
 }
 
+const AT = "@".charCodeAt(0);
+const CONSTANT = /^([<>=!]*)(@.+)$/;
+
 /** Parse a game file and fill in its `@name = 5` constants. */
 export function parseGameFile(bytes: Uint8Array, want: Want = true): Block {
   const root = parseText(bytes, want);
+  if (!bytes.includes(AT)) return root;
   const constants = new Map<string, string>();
   for (const [key, value] of root.entries()) {
     if (key?.startsWith("@")) constants.set(key, asText(value) ?? "");
   }
-  if (constants.size > 0) fillConstants(root, constants);
+  fillConstants(root, constants);
   return root;
 }
 
+/** In file order: one set further down, inside a block, counts from there on. */
 function fillConstants(block: Block, constants: Map<string, string>): void {
   for (let i = 0; i < block.values.length; i++) {
-    const value = block.values[i];
-    if (value instanceof Block) fillConstants(value, constants);
-    else if (typeof value === "string" && value.startsWith("@")) block.values[i] = constants.get(value) ?? value;
+    const [key, value] = [block.keys[i], block.values[i]];
+    if (key?.startsWith("@")) constants.set(key, asText(value) ?? "");
+    else if (value instanceof Block) fillConstants(value, constants);
+    else if (typeof value === "string") {
+      // `= @five` and `> @five`
+      const [, sign, name] = CONSTANT.exec(value) ?? [];
+      const known = name && constants.get(name);
+      if (known) block.values[i] = sign + known;
+    }
   }
 }
 

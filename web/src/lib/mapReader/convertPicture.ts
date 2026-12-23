@@ -28,9 +28,18 @@ function takeEasel(width: number, height: number): Easel | null {
   return context && { canvas, context };
 }
 
-/** Null when the picture is damaged. `width` enlarges small flags smoothly.
- * Of an animated picture only the first of its `frames` is kept. */
-export async function convertPicture(bytes: Uint8Array, { width, frames = 1 }: { width?: number; frames?: number } = {}): Promise<Blob | null> {
+interface Conversion {
+  /** Enlarges small flags smoothly. */
+  width?: number;
+  /** Of an animated picture only the first is kept. */
+  frames?: number;
+  /** Small pictures too: focus icons come by the thousand, and look the same
+   * at less than half the size. */
+  compressAll?: boolean;
+}
+
+/** Null when the picture is damaged. */
+export async function convertPicture(bytes: Uint8Array, { width, frames = 1, compressAll = false }: Conversion = {}): Promise<Blob | null> {
   const picture = readPicture(bytes, frames);
   if (!picture) return null;
   let image: ImageData | ImageBitmap;
@@ -57,7 +66,7 @@ export async function convertPicture(bytes: Uint8Array, { width, frames = 1 }: {
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       image.close();
     }
-    return await canvas.convertToBlob({ type: "image/webp", quality: longest <= LOSSLESS_UP_TO && !width ? 1 : 0.9 });
+    return await canvas.convertToBlob({ type: "image/webp", quality: longest <= LOSSLESS_UP_TO && !width && !compressAll ? 1 : 0.9 });
   } finally {
     free.push(easel);
   }

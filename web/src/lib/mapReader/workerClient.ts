@@ -1,7 +1,7 @@
 // The page's side of mapWorker.ts: ask for a map, get a map.
-import type { ListedVersion } from "../modLibrary/libraryTypes.ts";
+import { packSize, type ListedVersion, type StoredPack } from "../modLibrary/libraryTypes.ts";
 import { openPickedFile, type PickedFolder } from "./browserFolder.ts";
-import type { FolderListing, PackListing, PlannedPack, WorkerReply, WorkerRequest } from "./mapWorker.ts";
+import type { FolderListing, ModListing, PackListing, PlannedPack, WorkerReply, WorkerRequest } from "./mapWorker.ts";
 
 type Answer<T extends WorkerReply["type"]> = Extract<WorkerReply, { type: T }>;
 type Unnumbered<T> = T extends unknown ? Omit<T, "id"> : never;
@@ -14,6 +14,16 @@ interface Waiting {
 }
 
 export const libraryAddress = (fingerprint: string) => `${window.location.origin}/api/mod-library/${fingerprint}/`;
+
+/** The parts with its texts, in order. Their size makes the browser ask again
+ * when the same mod was removed and added by someone whose browser packs it
+ * differently: it keeps what it has seen for a year. */
+function packListing({ fingerprint, files }: StoredPack): PackListing {
+  const number = (name: string) => Number(name.split("-")[1]);
+  const texts = files.filter(({ name }) => /^(texts|trees)-/.test(name)).sort((a, b) => number(a.name) - number(b.name));
+  const size = packSize({ files: texts });
+  return { fingerprint, address: libraryAddress(fingerprint), texts: texts.map(({ name }) => `${name}?${size}`) };
+}
 
 export class MapReader {
   private readonly worker = new Worker(new URL("./mapWorker.ts", import.meta.url), { type: "module" });
@@ -55,13 +65,20 @@ export class MapReader {
     return (await this.ask<"built">({ type: "build", date })).map;
   }
 
+  /** Every nation's focus tree on the map built last. */
+  async focuses(): Promise<Pick<Answer<"focuses">, "focuses" | "without">> {
+    const { focuses, without } = await this.ask<"focuses">({ type: "focuses" });
+    return { focuses, without };
+  }
+
   async picture(path: string, width?: number): Promise<Blob | null> {
     return (await this.ask<"picture">({ type: "picture", path, width })).picture;
   }
 
-  /** What a folder would be in the library. Quick enough to always ask. */
-  async planPack(folder: PickedFolder): Promise<PlannedPack> {
-    return (await this.ask<"planned">({ type: "plan", folder: this.folderListing(folder) })).pack;
+  /** What a folder, or only its focus trees, would be in the library. Quick
+   * enough to always ask. */
+  async planPack(folder: PickedFolder, focuses = false): Promise<PlannedPack> {
+    return (await this.ask<"planned">({ type: "plan", folder: this.folderListing(folder), focuses })).pack;
   }
 
   /** The library's copy of the folder planned last. Converting thousands of
@@ -74,15 +91,9 @@ export class MapReader {
     this.worker.terminate();
   }
 
-  private listing(source: ModSource): FolderListing | PackListing {
+  private listing(source: ModSource): FolderListing | ModListing {
     if (!("fingerprint" in source)) return this.folderListing(source);
-    const texts = source.files.map((file) => file.name).filter((name) => name.startsWith("texts-"));
-    const number = (name: string) => Number(name.slice("texts-".length));
-    return {
-      fingerprint: source.fingerprint,
-      address: libraryAddress(source.fingerprint),
-      texts: texts.sort((a, b) => number(a) - number(b)),
-    };
+    return { ...packListing(source), name: source.name, focuses: source.focuses ? packListing(source.focuses) : null };
   }
 
   private folderListing(folder: PickedFolder): FolderListing {

@@ -12,6 +12,8 @@ export interface GameRules {
   infrastructureResources: number;
   defaultStability: number;
   defaultWarSupport: number;
+  /** Days one point of a national focus's cost stands for. */
+  focusPointDays: number;
 }
 
 const DEFINES: Record<string, keyof GameRules> = {
@@ -24,6 +26,7 @@ const DEFINES: Record<string, keyof GameRules> = {
   INFRASTRUCTURE_RESOURCE_BONUS: "infrastructureResources",
   DEFAULT_STABILITY: "defaultStability",
   DEFAULT_WAR_SUPPORT: "defaultWarSupport",
+  FOCUS_POINT_DAYS: "focusPointDays",
 };
 
 export async function loadRules(files: GameFiles): Promise<GameRules> {
@@ -37,6 +40,7 @@ export async function loadRules(files: GameFiles): Promise<GameRules> {
     infrastructureResources: 0.15,
     defaultStability: 0.5,
     defaultWarSupport: 0.5,
+    focusPointDays: 7,
   };
   const pattern = new RegExp(`\\b(${Object.keys(DEFINES).join("|")})\\s*=\\s*(-?\\d*\\.?\\d+)`, "g");
   const decoder = new TextDecoder();

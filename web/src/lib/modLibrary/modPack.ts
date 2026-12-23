@@ -5,8 +5,13 @@
 // A pack is a list of files of at most 8 MB. "texts-N" joined together are
 // one gzip: a header, then the text files. "pictures-N" hold whole pictures
 // back to back, so one picture can be fetched without the rest.
+//
+// Focus trees have a pack of their own next to the mod's, in "trees-N" and
+// "icons-N": copies made before there were trees stay exactly as they are,
+// and a map loads without them.
 import { loadSprites } from "../mapReader/definitions.ts";
 import { cleanPath, GameFiles, readModInfo, type SourceFolder } from "../mapReader/gameFiles.ts";
+import { NAMES_OPTIONS, optionsNamedIn, trimEvents } from "../mapReader/lookups.ts";
 import { PART_SIZE } from "./libraryTypes.ts";
 
 /** Raised whenever packs made earlier would no longer be good enough. */
@@ -20,6 +25,8 @@ export interface PackInfo {
   /** Steam Workshop number, when the mod has one. */
   workshopId: string | null;
   isGame: boolean;
+  /** Set on a pack that only holds the mod's focus trees. */
+  kind?: "focuses";
   /** The same for everyone who has this exact version of the mod. */
   fingerprint: string;
 }
@@ -52,12 +59,22 @@ const PICTURE_SPRITE = /^gfx_(idea|portrait)_/i;
 /** Where mods name the pictures of spirits and leaders. */
 const NAMES_PICTURES = /^common\/(ideas|dynamic_modifiers|characters|scripted_effects)\//;
 const PICTURE_FIELD = /\b(?:picture|icon|large)\s*=\s*"?([^\s"{}]+)/g;
+/** `icon = GFX_x`, or `icon = { trigger = {…} value = GFX_x }`. */
+const ICON_FIELD = /\b(?:icon|value)\s*=\s*"?([^\s"{}]+)/g;
+
+/** Focus icons. Every one a mod has, not only those of its own trees: other
+ * mods on top of it use them too. */
+const ICON_FOLDER = /^gfx\/interface\/goals\//;
+const ICON_SPRITE = /^gfx_(goal|focus)/i;
+
+/** What the parts of each kind of pack are called. */
+const partNames = (kind: PackInfo["kind"]) => (kind === "focuses" ? { text: "trees", picture: "icons" } : { text: "texts", picture: "pictures" });
 
 const isPicture = (path: string) => PICTURE.test(path) && path !== "map/provinces.bmp";
 
-/** Focus trees are half of a mod's text and never on the map. */
+/** Focus trees and events are half of a mod's text and never on the map. */
 function isWantedText(path: string): boolean {
-  if (path.startsWith("common/national_focus/")) return false;
+  if (path.startsWith("common/national_focus/") || path.startsWith("events/")) return false;
   return !path.startsWith("localisation/") || path.includes("l_english");
 }
 
@@ -66,9 +83,9 @@ async function hashOf(bytes: Uint8Array): Promise<string> {
   return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function fingerprintOf(files: readonly { path: string; hash: string }[]): Promise<string> {
+function fingerprintOf(files: readonly { path: string; hash: string }[], kind?: PackInfo["kind"]): Promise<string> {
   const lines = files.map(({ path, hash }) => `${cleanPath(path)}\t${hash}`).sort();
-  return hashOf(new TextEncoder().encode([`format ${PACK_FORMAT}`, ...lines].join("\n")));
+  return hashOf(new TextEncoder().encode([`format ${PACK_FORMAT}`, ...(kind ? [kind] : []), ...lines].join("\n")));
 }
 
 /** Do `work` for every item, several at a time, keeping their order. */
@@ -87,47 +104,43 @@ async function inParallel<T, R>(items: readonly T[], work: (item: T) => Promise<
   return results;
 }
 
-export async function planPack(folder: SourceFolder, progress: Progress = () => {}): Promise<PackPlan> {
+type PictureFinder = (path: string | undefined) => void;
+
+/** `keep`: which text files, and what of them. `pictures` names the pictures. */
+async function plan(
+  folder: SourceFolder,
+  kind: PackInfo["kind"],
+  keep: (path: string, bytes: Uint8Array) => Uint8Array,
+  isKept: (path: string) => boolean,
+  pictures: (files: GameFiles, sprites: ReadonlyMap<string, string>, texts: readonly { path: string; bytes: Uint8Array }[], want: PictureFinder) => void,
+  progress: Progress,
+): Promise<PackPlan> {
   const files = await GameFiles.open(folder, []);
   const info = await readModInfo(folder);
   const isGame = !folder.files.some((path) => path.toLowerCase() === "descriptor.mod");
   const all = files.paths();
-  const textPaths = all.filter((path) => !isPicture(path) && isWantedText(path));
+  const textPaths = all.filter((path) => !isPicture(path) && isKept(path));
 
   const texts = await inParallel(
     textPaths,
     async (path) => {
-      const bytes = (await files.read(path))!;
+      const bytes = keep(path, (await files.read(path))!);
       return { path: files.originOf(path)!, hash: await hashOf(bytes), bytes };
     },
     (done) => progress("Reading the text files", done, textPaths.length),
   );
 
-  const wanted = new Set(all.filter((path) => isPicture(path) && PICTURE_FOLDERS.some((pattern) => pattern.test(path))));
-  // Some nations only have a flag in a smaller size.
-  for (const path of all) {
-    const small = /^gfx\/flags\/(?:medium|small)\/([^/]+)$/.exec(path);
-    if (small && !files.has(`gfx/flags/${small[1]}`)) wanted.add(path);
-  }
   const { textures: sprites, frames } = await loadSprites(files);
   const framesOf = new Map<string | null, number>();
   for (const [texture, count] of frames) framesOf.set(files.findImage(texture), count);
-  const want = (path: string | undefined) => {
+  const wanted = new Set<string>();
+  pictures(files, sprites, texts.map(({ bytes }, index) => ({ path: textPaths[index], bytes })), (path) => {
     const found = path ? files.findImage(path) : null;
     if (found) wanted.add(found);
-  };
-  for (const [name, texture] of sprites) if (PICTURE_SPRITE.test(name)) want(texture);
-  const decoder = new TextDecoder();
-  for (const [index, path] of textPaths.entries()) {
-    if (!NAMES_PICTURES.test(path)) continue;
-    for (const [, name] of decoder.decode(texts[index].bytes).matchAll(PICTURE_FIELD)) {
-      if (name.includes("/") || name.includes("\\")) want(name);
-      else for (const sprite of [name, `GFX_${name}`]) want(sprites.get(sprite));
-    }
-  }
+  });
 
   const picturePaths = [...wanted].sort();
-  const pictures = await inParallel(
+  const found = await inParallel(
     picturePaths,
     async (path) => ({
       path: files.originOf(path)!, hash: (await hashOf((await files.read(path))!)).slice(0, 16), ...(framesOf.has(path) && { frames: framesOf.get(path) }),
@@ -136,13 +149,72 @@ export async function planPack(folder: SourceFolder, progress: Progress = () => 
   );
   return {
     format: PACK_FORMAT,
-    name: isGame ? "Hearts of Iron IV" : info.name,
-    workshopId: info.workshopId,
+    // Mods with the same trees (or none) share a pack: it names neither.
+    name: kind ? "" : isGame ? "Hearts of Iron IV" : info.name,
+    workshopId: kind ? null : info.workshopId,
     isGame,
-    fingerprint: await fingerprintOf([...texts, ...pictures]),
+    ...(kind && { kind }),
+    fingerprint: await fingerprintOf([...texts, ...found], kind),
     texts,
-    pictures,
-    otherPictures: all.filter((path) => isPicture(path) && !wanted.has(path)).map((path) => files.originOf(path)!),
+    pictures: found,
+    // The mod's own pack lists those already.
+    otherPictures: kind ? [] : all.filter((path) => isPicture(path) && !wanted.has(path)).map((path) => files.originOf(path)!),
+  };
+}
+
+export function planPack(folder: SourceFolder, progress: Progress = () => {}): Promise<PackPlan> {
+  return plan(folder, undefined, (_path, bytes) => bytes, isWantedText, (files, sprites, texts, want) => {
+    for (const path of files.paths()) {
+      if (!isPicture(path)) continue;
+      if (PICTURE_FOLDERS.some((pattern) => pattern.test(path))) want(path);
+      // Some nations only have a flag in a smaller size.
+      const small = /^gfx\/flags\/(?:medium|small)\/([^/]+)$/.exec(path);
+      if (small && !files.has(`gfx/flags/${small[1]}`)) want(path);
+    }
+    for (const [name, texture] of sprites) if (PICTURE_SPRITE.test(name)) want(texture);
+    const decoder = new TextDecoder();
+    for (const { path, bytes } of texts) {
+      if (!NAMES_PICTURES.test(path)) continue;
+      for (const [, name] of decoder.decode(bytes).matchAll(PICTURE_FIELD)) {
+        if (name.includes("/") || name.includes("\\")) want(name);
+        else for (const sprite of [name, `GFX_${name}`]) want(sprites.get(sprite));
+      }
+    }
+  }, progress);
+}
+
+/** What focus trees need on top of planPack: the trees, the names of the
+ * events they mention, and the icons. */
+export async function planFocusPack(folder: SourceFolder, progress: Progress = () => {}): Promise<PackPlan> {
+  const isTree = (path: string) => path.startsWith("common/national_focus/");
+  const isEvent = (path: string) => path.startsWith("events/");
+  const options = new Set<string>();
+  const files = await GameFiles.open(folder, []);
+  for (const names of NAMES_OPTIONS) {
+    for (const bytes of await files.readAll(files.list(names, ".txt"))) for (const name of optionsNamedIn(bytes)) options.add(name);
+  }
+  return plan(
+    folder, "focuses", (path, bytes) => (isEvent(path) ? trimEvents(bytes, options) : bytes), (path) => isTree(path) || isEvent(path),
+    (files, sprites, texts, want) => {
+      for (const path of files.paths()) if (isPicture(path) && ICON_FOLDER.test(path)) want(path);
+      for (const [name, texture] of sprites) if (ICON_SPRITE.test(name)) want(texture);
+      const decoder = new TextDecoder();
+      for (const { path, bytes } of texts) {
+        if (!isTree(path)) continue;
+        for (const [, name] of decoder.decode(bytes).matchAll(ICON_FIELD)) for (const sprite of [name, `GFX_${name}`]) want(sprites.get(sprite));
+      }
+    },
+    progress,
+  );
+}
+
+/** A mod's pack together with its focus trees, as one folder. */
+export function withFocuses(mod: SourceFolder, focuses: SourceFolder): SourceFolder {
+  const added = new Set(focuses.files);
+  return {
+    name: mod.name,
+    files: [...mod.files.filter((path) => !added.has(path)), ...focuses.files],
+    read: (path) => (added.has(path) ? focuses : mod).read(path),
   };
 }
 
@@ -155,12 +227,13 @@ export async function makePack(
   progress: Progress = () => {},
 ): Promise<Map<string, Blob>> {
   const parts = new Map<string, Blob>();
+  const names = partNames(plan.kind);
   const places: PackHeader["pictures"] = [];
   let part = 0;
   let held: Uint8Array[] = [];
   let size = 0;
   const close = () => {
-    if (held.length > 0) parts.set(`pictures-${part++}`, new Blob(held as Uint8Array<ArrayBuffer>[]));
+    if (held.length > 0) parts.set(`${names.picture}-${part++}`, new Blob(held as Uint8Array<ArrayBuffer>[]));
     held = [];
     size = 0;
   };
@@ -193,6 +266,7 @@ export async function makePack(
     name: plan.name,
     workshopId: plan.workshopId,
     isGame: plan.isGame,
+    ...(plan.kind && { kind: plan.kind }),
     fingerprint: plan.fingerprint,
     texts: plan.texts.map(({ path, hash, bytes }) => [path, hash, bytes.length]),
     pictures: places,
@@ -204,7 +278,7 @@ export async function makePack(
   const plain = new Blob([length, head, ...plan.texts.map(({ bytes }) => bytes)] as Uint8Array<ArrayBuffer>[]);
   const zipped = await new Response(plain.stream().pipeThrough(new CompressionStream("gzip"))).blob();
   for (let start = 0, index = 0; start < zipped.size; start += PART_SIZE, index++) {
-    parts.set(`texts-${index}`, zipped.slice(start, start + PART_SIZE));
+    parts.set(`${names.text}-${index}`, zipped.slice(start, start + PART_SIZE));
   }
   return parts;
 }
@@ -256,22 +330,22 @@ export async function openPack(
     const hashes = await Promise.all(
       header.texts.map(async ([path]) => ({ path, hash: await hashOf(contents.get(path)!) })),
     );
-    const real = await fingerprintOf([...hashes, ...header.pictures.map(([path, hash]) => ({ path, hash }))]);
+    const real = await fingerprintOf([...hashes, ...header.pictures.map(([path, hash]) => ({ path, hash }))], header.kind);
     if (at !== all.length || real !== fingerprint) throw new DamagedPackError("contents");
     const places = new Map(header.pictures.map(([path, , part, start, size]) => [path, { part, start, size }]));
-    const { format, name, workshopId, isGame } = header;
+    const { format, name, workshopId, isGame, kind } = header;
     return {
       name,
-      info: { format, name, workshopId, isGame, fingerprint },
+      info: { format, name, workshopId, isGame, ...(kind && { kind }), fingerprint },
       files: [...contents.keys(), ...places.keys(), ...header.otherPictures],
       read: async (path) => {
         const text = contents.get(path);
         if (text) return text;
         const place = places.get(path);
-        return place?.size ? readPart(`pictures-${place.part}`, place.start, place.size) : new Uint8Array(0);
+        return place?.size ? readPart(`${partNames(kind).picture}-${place.part}`, place.start, place.size) : new Uint8Array(0);
       },
     };
   } catch (error) {
-    throw new DamagedPackError("This copy in the library is damaged. Add the mod's folder again.", { cause: error });
+    throw new DamagedPackError("A copy in the mod library is damaged. Please tell the GameMaster team.", { cause: error });
   }
 }

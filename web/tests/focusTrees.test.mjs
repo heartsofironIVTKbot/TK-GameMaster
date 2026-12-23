@@ -1,0 +1,364 @@
+// Run from web\:  node --test tests/focusTrees.test.mjs
+// National focus trees: who has which tree, what is on screen and where, and
+// the trees' own copies in the mod library (2026-12-23).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { holds } from "../src/lib/mapReader/conditions.ts";
+import { openMapSource, startOf } from "../src/lib/mapReader/customMap.ts";
+import { openFocusSource, readMapFocuses } from "../src/lib/mapReader/focusTexts.ts";
+import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
+import { EVENT_WANT, trimEvents } from "../src/lib/mapReader/lookups.ts";
+import { readSave } from "../src/lib/mapReader/saveData.ts";
+import { parseText, parseTextString, writeText } from "../src/lib/mapReader/textFormat.ts";
+import { makePack, openPack, planFocusPack, planPack, withFocuses } from "../src/lib/modLibrary/modPack.ts";
+import { baseGame, memoryFolder, saveText, tga, toBytes } from "./support/fakeGame.mjs";
+
+const focus = (id, x, y, more = "") => `focus = { id = ${id} icon = GFX_goal_${id} x = ${x} y = ${y} ${more} }`;
+const forTag = (tag, weight = 10) => `country = { factor = 0 modifier = { add = ${weight} tag = ${tag} } }`;
+
+/** AAA's tree uses everything; everyone else gets the standard one. */
+const TREES = {
+  "common/national_focus/generic.txt": `focus_tree = { id = generic_tree default = yes country = { factor = 1 } ${focus("GEN_start", 0, 0)} }`,
+  "common/national_focus/alpha.txt": `focus_tree = {
+	id = alpha_tree
+	${forTag("AAA")}
+	shared_focus = SHARED_start
+	initial_show_position = { focus = AAA_army }
+	${focus("AAA_army", 4, 0, "cost = 5 search_filters = { FOCUS_FILTER_ARMY }")}
+	${focus("AAA_tanks", 1, 1, "relative_position_id = AAA_army prerequisite = { focus = AAA_army } mutually_exclusive = { focus = AAA_planes }")}
+	${focus("AAA_planes", -1, 1, "relative_position_id = AAA_army prerequisite = { focus = AAA_army }")}
+	${focus("AAA_both", 0, 2, "relative_position_id = AAA_army prerequisite = { focus = AAA_tanks focus = AAA_planes } prerequisite = { focus = AAA_army }")}
+	${focus("AAA_moved", 8, 0, "offset = { x = 2 y = 1 trigger = { tag = AAA } } offset = { x = 50 trigger = { tag = BBB } }")}
+	${focus("AAA_secret", 6, 5, "allow_branch = { has_war = yes }")}
+	${focus("AAA_deeper", 6, 6, "prerequisite = { focus = AAA_secret }")}
+	${focus("AAA_deepest", 6, 7, "prerequisite = { focus = AAA_deeper }")}
+	${focus("AAA_either", 7, 7, "prerequisite = { focus = AAA_deeper focus = AAA_army }")}
+}
+shared_focus = { id = SHARED_start x = 12 y = 0 }
+shared_focus = { id = SHARED_next x = 0 y = 1 relative_position_id = SHARED_start prerequisite = { focus = SHARED_start } }
+shared_focus = { id = SHARED_unused x = 30 y = 0 }`,
+  "localisation/english/focus_l_english.yml": `l_english:
+ AAA_army:0 "§YThe Army§!"
+ AAA_army_desc:0 "More\\nsoldiers."
+ SHARED_start:0 "Together"
+`,
+  "interface/goals.gfx": `spriteTypes = {
+	spriteType = { name = "GFX_goal_unknown" texturefile = "gfx/interface/goals/unknown.dds" }
+	spriteType = { name = "GFX_goal_AAA_army" texturefile = "gfx/interface/goals/army.dds" }
+	spriteType = { name = "GFX_goal_AAA_tanks" texturefile = "gfx/interface/other/tanks.dds" }
+	spriteType = { name = "GFX_button" texturefile = "gfx/interface/other/button.dds" }
+}`,
+  "gfx/interface/goals/unknown.dds": tga(4, 4, [1, 1, 1]),
+  "gfx/interface/goals/army.dds": tga(4, 4, [2, 2, 2]),
+  "gfx/interface/other/tanks.dds": tga(4, 4, [3, 3, 3]),
+  "gfx/interface/other/button.dds": tga(4, 4, [4, 4, 4]),
+};
+
+async function read(folders, save = null) {
+  const files = await GameFiles.open(folders[0], folders.slice(1));
+  const source = await openMapSource(files);
+  return { files, ...(await readMapFocuses(source, await openFocusSource(files), save, startOf(source))) };
+}
+const nationsOf = async (changes = {}, save = null) => (await read([baseGame({ ...TREES, ...changes })], save)).nations;
+const at = (nation, id) => {
+  const { x, y } = nation.focuses.find((entry) => entry.id === id);
+  return [x, y];
+};
+const saved = (more) => readSave(toBytes(saveText().replace('original_tag="AAA"', `original_tag="AAA" ${more}`)));
+
+test("every nation gets the tree that wants it most, or the standard one", async () => {
+  const trees = async (changes, save) => Object.fromEntries(Object.entries(await nationsOf(changes, save)).map(([tag, { tree }]) => [tag, tree]));
+  assert.deepEqual(await trees(), { AAA: "alpha_tree", BBB: "generic_tree", CCC: "generic_tree", DDD: "generic_tree" });
+  const tree = (id, rule) => `focus_tree = { id = ${id} ${rule} ${focus(`${id}_1`, 0, 0)} }`;
+  const more = { "common/national_focus/zz.txt": [tree("tie_tree", forTag("AAA")), tree("strong_tree", forTag("BBB", 20)), tree("weak_tree", forTag("BBB", 2))].join("\n") };
+  const chosen = await trees(more);
+  assert.equal(chosen.AAA, "alpha_tree", "equal: the one loaded first");
+  assert.equal(chosen.BBB, "strong_tree");
+  const handed = { ...more, "history/countries/DDD - Delta.txt": "capital = 5 load_focus_tree = weak_tree" };
+  assert.equal((await trees(handed)).DDD, "weak_tree", "handed out by the mod");
+  assert.equal((await trees(more, saved('focus_tree="weak_tree"'))).AAA, "weak_tree", "the save knows best");
+  assert.equal((await trees(more, saved('focus_tree="gone_tree"'))).AAA, "alpha_tree", "the save is from another version");
+});
+
+test("focuses sit where the game puts them", async () => {
+  const { AAA } = await nationsOf();
+  assert.deepEqual(at(AAA, "AAA_planes"), [0, 1], "the leftmost one starts at the edge");
+  assert.deepEqual(at(AAA, "AAA_army"), [1, 0]);
+  assert.deepEqual(at(AAA, "AAA_tanks"), [2, 1]);
+  assert.deepEqual(at(AAA, "AAA_both"), [1, 2]);
+  assert.deepEqual(at(AAA, "AAA_moved"), [7, 1], "only the offset meant for this nation");
+  assert.deepEqual([at(AAA, "SHARED_start"), at(AAA, "SHARED_next")], [[9, 0], [9, 1]]);
+  assert.deepEqual(AAA.opensAt, { x: 1, y: 0 });
+  assert.deepEqual(AAA.unsure, []);
+});
+
+test("what a focus needs and rules out", async () => {
+  const { AAA } = await nationsOf();
+  const by = Object.fromEntries(AAA.focuses.map((entry) => [entry.id, entry]));
+  assert.deepEqual(by.AAA_both.needs, [["AAA_tanks", "AAA_planes"], ["AAA_army"]], "one of two, and another");
+  assert.deepEqual([by.AAA_tanks.excludes, by.AAA_planes.excludes], [["AAA_planes"], ["AAA_tanks"]], "written on one side, true for both");
+  assert.deepEqual(by.AAA_either.needs, [["AAA_army"]], "not a focus nobody can see");
+});
+
+test("a hidden branch takes along what only it leads to, finished or not", async () => {
+  const ids = (nation) => nation.focuses.map((entry) => entry.id);
+  const shown = ids((await nationsOf()).AAA);
+  for (const id of ["AAA_secret", "AAA_deeper", "AAA_deepest", "SHARED_unused"]) assert.equal(shown.includes(id), false, id);
+  assert.ok(shown.includes("AAA_either"), "another way leads there");
+  const later = (await nationsOf({}, saved('focus={ completed="AAA_army" completed="AAA_secret" completed={ BBB AAA_deeper } current="AAA_tanks" progress=12 }'))).AAA;
+  assert.deepEqual(later.focuses.filter((entry) => entry.done).map((entry) => entry.id), ["AAA_army"], "mods swap finished focuses for the next ones");
+  assert.deepEqual(later.current, { id: "AAA_tanks", days: 12 });
+  assert.equal((await nationsOf({}, saved('focus={ current="AAA_gone" progress=12 }'))).AAA.current, null, "from another version of the mod");
+});
+
+/** AAA's tree with only these focuses. */
+const only = (text, more = "") => ({ "common/national_focus/alpha.txt": `focus_tree = { id = alpha_tree ${forTag("AAA")} ${more} ${text} }` });
+const first = async (changes, save) => (await nationsOf(changes, save)).AAA.focuses[0];
+
+test("two mods' trees that are wanted equally: the file name decides, not the mod", async () => {
+  const mods = ["b_first", "a_second"].map((name) =>
+    memoryFolder(name, { "descriptor.mod": `name = "${name}"`, [`common/national_focus/${name}.txt`]: `focus_tree = { id = ${name} ${forTag("BBB")} ${focus(name, 0, 0)} }` }),
+  );
+  assert.equal((await read([baseGame(TREES), ...mods])).nations.BBB.tree, "a_second");
+});
+
+test("which tree a nation gets can depend on the others, and on nothing read before", async () => {
+  const rule = "modifier = { factor = 0 NOT = { any_other_country = { original_tag = CCC has_government = ROOT } } }";
+  const more = { "common/national_focus/a.txt": `focus_tree = { id = pair_tree country = { factor = 5 modifier = { factor = 0 NOT = { tag = DDD } } ${rule} } ${focus("x", 0, 0)} }` };
+  assert.equal((await nationsOf(more)).DDD.tree, "pair_tree", "CCC has the same government");
+  const save = saved("");
+  const withMore = (await nationsOf(more, save)).DDD.tree;
+  assert.deepEqual([withMore, (await nationsOf({}, save)).DDD.tree], ["pair_tree", "generic_tree"], "the same save with other mods");
+  assert.deepEqual(save, saved(""), "reading leaves the save as it was");
+});
+
+test("focus files as people write them", async () => {
+  const capitals = await nationsOf(only(`FOCUS = { ID = one X = 1 Y = 1 } focus = { id = two x = 9 x = 3 y = 2 Prerequisite = { Focus = one } }`));
+  assert.deepEqual(capitals.AAA.focuses.map(({ id, x, y, needs }) => [id, x, y, needs]), [["one", 0, 0, []], ["two", 2, 1, [["one"]]]], "the last x counts");
+  const twice = await first(only(focus("one", 0, 0, "available = { always = no } available = { has_war = yes }")));
+  assert.equal(twice.available.length, 2, "both parts of a block written twice");
+  const reward = "completion_reward = { add_political_power = 5 } completion_reward = { add_stability = 0.1 }";
+  const all = await first(only(focus("one", 0, 0, `bypass = { always = no } bypass = { has_war = yes } ${reward}`)));
+  assert.deepEqual([all.bypass.length, all.effects.length], [2, 2]);
+  const branch = "allow_branch = { always = no } allow_branch = { always = yes }";
+  assert.equal((await nationsOf(only(focus("one", 0, 0) + focus("two", 1, 0, branch)))).AAA.focuses.length, 1);
+  const inside = await nationsOf(only(`@left = 4 ${focus("one", 1, 0)} ${focus("two", "@left", 0)} @left = 6 ${focus("three", "@left", 0)}`));
+  assert.deepEqual(inside.AAA.focuses.map(({ x }) => x), [0, 3, 5], "constants set inside a tree count from there on");
+  const compared = await nationsOf(only(`@much = 5 ${focus("one", 0, 0)} ${focus("two", 1, 0, "allow_branch = { check_variable = { x > @much } }")}`), saved("variables={ x=6 }"));
+  assert.equal(compared.AAA.focuses.length, 2, "and after > and <");
+});
+
+test("a finished focus says what the game shows afterwards, others what they will do", async () => {
+  const text = 'completion_reward = { custom_effect_tooltip = will } complete_tooltip = { custom_effect_tooltip = did }';
+  const loc = { "localisation/english/x_l_english.yml": 'l_english:\n will:0 "Will do"\n did:0 "Did it"\n us:0 "For us"\n them:0 "For them"\n' };
+  const says = async (more, save) => (await first({ ...loc, ...only(focus("one", 0, 0, more)) }, save)).effects.map((line) => [line.depth, line.text]);
+  const finished = saved('focus={ completed="one" }');
+  assert.deepEqual([await says(text), await says(text, finished)], [[[0, "Will do"]], [[0, "Did it"]]]);
+  assert.deepEqual(await says("completion_reward = { custom_effect_tooltip = will } complete_tooltip = { }", finished), [[0, "Will do"]]);
+  const joint = "completion_reward_joint_originator = { custom_effect_tooltip = us } completion_reward_joint_member = { custom_effect_tooltip = them }";
+  assert.deepEqual(await says(joint), [[0, "For the country that completes it:"], [1, "For us"], [0, "For the other members:"], [1, "For them"]]);
+});
+
+test("icons that depend on something, days of the mod's own length, a moved start", async () => {
+  const icon = async (text) => (await first(only(`focus = { id = one x = 0 y = 0 icon = ${text} }`))).icon;
+  assert.equal(await icon("{ GFX_goal_AAA_tanks = { tag = BBB } goal_AAA_army = { tag = AAA } GFX_goal_unknown = yes }"), "gfx/interface/goals/army.dds");
+  assert.equal(await icon("{ GFX_goal_AAA_army = { has_war = yes } GFX_goal_AAA_tanks = yes }"), "gfx/interface/other/tanks.dds");
+  assert.equal(await icon("{ trigger = { tag = AAA } value = GFX_goal_AAA_army }"), "gfx/interface/goals/army.dds");
+  assert.equal(await icon("{ trigger = { tag = BBB } value = GFX_goal_AAA_army }"), "gfx/interface/goals/unknown.dds");
+  const defines = { "common/defines/01_mod.lua": "NDefines.NFocus.FOCUS_POINT_DAYS = 1" };
+  assert.equal((await first({ ...defines, ...only(focus("one", 0, 0, "cost = 30")) })).days, 30);
+  const start = "initial_show_position = { focus = two offset = { x = 2 trigger = { tag = AAA } } offset = { x = 50 trigger = { tag = BBB } } }";
+  assert.deepEqual((await nationsOf(only(focus("one", 1, 0) + focus("two", 4, 3), start))).AAA.opensAt, { x: 5, y: 3 });
+});
+
+test("what a mod sets up for every nation before the game starts", async () => {
+  const branch = only(focus("one", 0, 0) + focus("two", 1, 0, "allow_branch = { has_country_flag = chosen }"));
+  const ids = async (changes) => (await nationsOf({ ...branch, ...changes })).AAA.focuses.map(({ id }) => id);
+  assert.deepEqual(await ids({}), ["one"]);
+  const general = "every_possible_country = { limit = { has_government = neutrality } set_country_flag = chosen }";
+  assert.deepEqual(await ids({ "history/general/00_start.txt": general }), ["one", "two"]);
+  const landless = {
+    "common/country_tags/01_more.txt": 'EEE = "countries/AAA.txt"',
+    "history/countries/EEE - Epsilon.txt": "capital = 1",
+    "history/general/00_start.txt": "every_possible_country = { limit = { tag = EEE } AAA = { set_country_flag = chosen } }",
+  };
+  assert.deepEqual(await ids(landless), ["one", "two"], "also those that aren't on the map");
+  const early = {
+    "history/general/00_start.txt": "AAA = { set_country_flag = early }",
+    "history/states/8-Eight.txt": "state = { id = 8 provinces = { } history = { owner = AAA AAA = { if = { limit = { has_country_flag = early } set_country_flag = chosen } } } }",
+  };
+  assert.deepEqual(await ids(early), ["one", "two"], "and before the states");
+  const world = "8 = { if = { limit = { always = yes } hidden_effect = { set_global_flag = open } every_country = { limit = { has_global_flag = open } set_country_flag = chosen } } }";
+  const inState = {
+    "history/states/8-Eight.txt": "state = { id = 8 provinces = { } history = { owner = AAA } }",
+    "common/on_actions/01_start.txt": `on_actions = { on_startup = { effect = { ${world} } } }`,
+  };
+  assert.deepEqual(await ids(inState), ["one", "two"], "also what a state's block does for the whole world");
+});
+
+/** AAA's focuses, and those nobody can be sure about, when "two" needs this. */
+async function branchWhen(condition, changes = {}, save = null) {
+  const { AAA } = await nationsOf({ ...changes, ...only(focus("one", 0, 0) + focus("two", 1, 0, `allow_branch = { ${condition} }`)) }, save);
+  return AAA.unsure.includes("two") ? "unsure" : AAA.focuses.length === 2;
+}
+const variable = (condition, ...more) => branchWhen(`check_variable = { ${condition} }`, ...more);
+
+test("a branch is asked about by the nation that looks at it", async () => {
+  assert.equal(await branchWhen("BBB = { has_government = PREV }"), true);
+  assert.equal(await branchWhen("any_country = { original_tag = CCC has_government = ROOT }"), true);
+  assert.equal(await branchWhen("any_country = { original_tag = EEE }"), false, "nobody of that name on the map");
+});
+
+test("numbers set before the game starts belong to whom they are given", async () => {
+  const start = (effects, more = {}) => ({ "history/general/00_start.txt": `AAA = { ${effects} }`, ...more });
+  const given = start("set_variable = { BBB.gift = 5 } set_variable = { half = BBB.gift } divide_variable = { half = 2 } set_variable = { ROOT.own = 7 }");
+  assert.equal(await variable("BBB.gift = 5", given), true);
+  assert.equal(await variable("gift = 5", given), false, "not the giver's");
+  assert.equal(await variable("half = 2.5", given), true);
+  assert.equal(await variable("own = 7", given), true);
+  assert.equal(await branchWhen("BBB = { check_variable = { PREV.own = 7 } }", given), true, "asked from another nation");
+  assert.equal(await variable("tooltip = some_text own = 8", given), false, "the text isn't the question");
+  assert.equal(await variable("own = 7", start("set_variable = { own = 7 } clear_variable = own")), false);
+  const world = { "history/general/00_start.txt": "BBB = { set_variable = { global.turn = 3 } }" };
+  assert.equal(await variable("global.turn > 2", world), true, "everybody's");
+  const once = "if = { limit = { NOT = { check_variable = { global.built^1 > 0 } } } set_variable = { global.built^1 = 1 } set_variable = { own = 7 } }";
+  assert.equal(await variable("own = 7", start(once)), true, "nobody has set it before this");
+  const seats = start("resize_array = { array = seats value = constant:seat.taken size = 2 }", { "common/script_constants/x.txt": "seat = { taken = 4 free = 1 }" });
+  assert.equal(await variable("seats^1 = constant:seat.taken", seats), true);
+  assert.equal(await variable("seats^1 = constant:seat.free", seats), false);
+});
+
+test("numbers that belong to a nation's leader", async () => {
+  const crowned = { "common/scripted_effects/x.txt": "crown = { set_variable = { monarch = 1 } }", "history/general/00_start.txt": "AAA = { AAA_boss = { crown = yes } }" };
+  assert.equal(await variable("country_leader:monarch > 0", crowned), true);
+  assert.equal(await variable("BBB.country_leader:monarch > 0", crowned), false, "another leader");
+});
+
+test("factions as they stand when a game begins", async () => {
+  const template = { "common/factions/templates/x.txt": "big_template = { name = The_Big_Ones }" };
+  const joined = {
+    ...template,
+    "history/countries/AAA - Alpha.txt": "capital = 1 BBB = { add_to_faction = PREV } CCC = { set_autonomy = { target = DDD autonomy_state = autonomy_puppet } }",
+    "history/countries/BBB - Beta.txt": "capital = 2 create_faction_from_template = big_template add_to_faction = CCC",
+  };
+  assert.equal(await branchWhen("is_in_faction_with = BBB", joined), true, "invited before there was a faction");
+  assert.equal(await branchWhen("BBB = { is_faction_leader = yes }", joined), true);
+  assert.equal(await branchWhen("is_faction_leader = yes", joined), false);
+  assert.equal(await branchWhen("is_in_faction_with = DDD", joined), true, "with the subjects of its members");
+  assert.equal(await branchWhen("is_in_faction = yes", template), false);
+  const left = { "history/general/00_start.txt": "BBB = { create_faction = one add_to_faction = AAA add_to_faction = DDD AAA = { create_faction = two } remove_from_faction = DDD }" };
+  assert.equal(await branchWhen("is_in_faction_with = BBB", left), false, "it has its own now");
+  assert.equal(await branchWhen("is_faction_leader = yes", left), true);
+  assert.equal(await branchWhen("DDD = { is_in_faction = yes }", left), false);
+  assert.equal(await branchWhen("is_in_faction = yes", { "history/general/00_start.txt": "AAA = { create_faction = one dismantle_faction = yes }" }), false);
+});
+
+test("a number nobody can know leaves a branch unsure, one never set counts as 0", async () => {
+  assert.deepEqual([await variable("never < 1"), await variable("never > 0"), await variable("never?5 > 4")], [true, false, true]);
+  for (const condition of ["list^3 = 1", "never = constant:gone.one", "num_subjects > 0", "global.turn > 2", "ZZZ.country_leader:x = 1"]) {
+    assert.equal(await variable(condition), "unsure", condition);
+  }
+  assert.deepEqual([await variable("never = ROOT"), await variable("var = never compare = not_equals value = ROOT")], [false, true]);
+  const save = saved("variables={ x=6 host=10784.14917 }");
+  const long = (compare) => variable(`compare = ${compare} value = 6 var = x tooltip = some_text`, {}, save);
+  assert.deepEqual([await long("greater_than_or_equals"), await long("not_equals"), await long("equals")], [true, false, true]);
+  assert.equal(await variable("host = ROOT", {}, save), "unsure", "a save writes countries as numbers");
+  const later = { ...save.countries.get("AAA"), variables: { x: 8 } };
+  const asked = parseTextString("check_variable = { AAA.x = 8 }");
+  assert.equal(holds(asked, later, { save }), true, "asked about the nation as a tooltip imagines it");
+});
+
+test("a branch for a host country stays hidden while there is none", async () => {
+  const branch = only(focus("one", 0, 0) + focus("two", 1, 0, "allow_branch = { check_variable = { AAA.host = BBB } }"));
+  const { AAA } = await nationsOf(branch);
+  assert.deepEqual([AAA.focuses.map(({ id }) => id), AAA.unsure], [["one"], []]);
+  const hosted = (await nationsOf(branch, saved("variables={ host=10784.14917 }"))).AAA;
+  assert.deepEqual([hosted.focuses.length, hosted.unsure], [2, ["two"]], "a save doesn't say which country it is");
+});
+
+test("names, texts, days and icons", async () => {
+  const { AAA } = await nationsOf();
+  const by = Object.fromEntries(AAA.focuses.map((entry) => [entry.id, entry]));
+  const { name, description, days, icon, filters, done } = by.AAA_army;
+  assert.deepEqual([name, description, days, filters, done], ["The Army", "More\nsoldiers.", 35, ["FOCUS_FILTER_ARMY"], undefined]);
+  assert.equal(icon, "gfx/interface/goals/army.dds");
+  assert.equal(by.AAA_tanks.days, 70, "ten weeks when nothing is said");
+  assert.equal(by.AAA_planes.icon, "gfx/interface/goals/unknown.dds", "no picture of its own");
+});
+
+test("a name or text shows where something is missing", async () => {
+  const loc = (name, text) => ({ "localisation/english/x_l_english.yml": `l_english:\n one:0 "${name}"\n one_desc:0 "${text}"\n` });
+  const says = async (name, text) => {
+    const entry = await first({ ...only(focus("one", 0, 0)), ...loc(name, text) });
+    return [entry.name, entry.description];
+  };
+  assert.deepEqual(await says("Exercises with [GetNobody]", "In the [GetNobody]. Now."), ["Exercises with …", "In the …. Now."]);
+  assert.deepEqual(await says("§Y[GetNobody]§!", "[GetNobody]"), ["One", ""], "nothing else to say");
+  assert.deepEqual(await says("The [ROOT.GetNonIdeologyAdjective] Way", "Go"), ["The Alpha Way", "Go"]);
+});
+
+const EVENTS = `add_namespace = alpha
+country_event = {
+	id = alpha.1
+	title = alpha.1.t # its name
+	desc = { text = long trigger = { tag = AAA } }
+	option = { name = ok add_political_power = 5 }
+}
+country_event = { id = alpha.2 hidden = yes title = { text = "a \\"quoted\\" one" trigger = { always = yes } } immediate = { } }`;
+
+test("text written back is read the same", () => {
+  const text = 'a = b "c d" = { 1 2 3 } e > 5 f = { g = "h \\"i\\" \\\\" { } } a = c';
+  assert.deepEqual(parseTextString(writeText(parseTextString(text))), parseTextString(text));
+  const trimmed = trimEvents(toBytes(EVENTS));
+  assert.deepEqual(parseText(trimmed, EVENT_WANT), parseTextString(EVENTS, EVENT_WANT));
+  assert.equal(/political|option|long|ok/.test(Buffer.from(trimmed).toString()), false);
+  // Of the options, only those a tree names.
+  const more = EVENTS.replace("option =", "option = { name = alpha.1.b add_stability = 0.1 } option =");
+  const kept = parseText(trimEvents(toBytes(more), new Set(["alpha.1.b"]))).values[1];
+  assert.deepEqual(kept.blocks("option").map((option) => [option.text("name"), option.text("add_stability")]), [["alpha.1.b", "0.1"]]);
+});
+
+async function copyOf(folder, plan) {
+  const planned = await plan(folder);
+  const parts = await makePack(folder, planned, async (bytes) => bytes);
+  const texts = [...parts].filter(([name]) => name.startsWith(planned.kind ? "trees-" : "texts-")).map(([, part]) => part);
+  const open = () => openPack(planned.fingerprint, texts, async (name, start, size) => new Uint8Array(await parts.get(name).slice(start, start + size).arrayBuffer()));
+  return { planned, open };
+}
+
+const extra = (changes = {}) =>
+  memoryFolder("777", {
+    "descriptor.mod": 'name = "Test Mod" remote_file_id = "7777777" replace_path = "common/national_focus"',
+    "common/national_focus/alpha.txt": TREES["common/national_focus/alpha.txt"],
+    "events/alpha.txt": EVENTS,
+    "interface/more.gfx": 'spriteTypes = { spriteType = { name = "GFX_goal_AAA_planes" texturefile = "gfx/interface/goals/planes.dds" } }',
+    "gfx/interface/goals/planes.dds": tga(4, 4, [5, 5, 5]),
+    ...changes,
+  });
+
+test("trees from the library are exactly those of the mods' folders", async () => {
+  const folders = [baseGame(TREES), extra()];
+  const copies = [];
+  for (const folder of folders) copies.push(withFocuses(await (await copyOf(folder, planPack)).open(), await (await copyOf(folder, planFocusPack)).open()));
+  for (const save of [null, saved('focus_tree="alpha_tree" focus={ completed="AAA_army" }')]) {
+    const [plain, copied] = [await read(folders, save), await read(copies, save)];
+    assert.deepEqual([copied.nations, copied.icons], [plain.nations, plain.icons]);
+    assert.equal(copied.nations.BBB?.tree, undefined, "the mod replaces the game's trees");
+    assert.deepEqual(copied.icons.sort(), ["army", "planes", "unknown"].map((name) => `gfx/interface/goals/${name}.dds`).concat("gfx/interface/other/tanks.dds"));
+    for (const icon of copied.icons) assert.deepEqual(await copied.files.read(icon), await plain.files.read(icon), icon);
+  }
+});
+
+test("trees are kept apart from the mod's own copy", async () => {
+  const { planned, open } = await copyOf(extra(), planFocusPack);
+  assert.deepEqual([...planned.texts, ...planned.pictures].map((file) => file.path).sort(), ["common/national_focus/alpha.txt", "events/alpha.txt", "gfx/interface/goals/planes.dds"]);
+  assert.equal((await open()).info.kind, "focuses");
+  const prints = async (changes) => [(await planPack(extra(changes))).fingerprint, (await planFocusPack(extra(changes))).fingerprint];
+  const [mod, trees] = await prints({});
+  assert.notEqual(mod, trees);
+  // Copies in the library from before there were trees stay as they are.
+  assert.deepEqual(await prints({ "events/alpha.txt": EVENTS.replace("political_power = 5", "political_power = 6") }), [mod, trees], "nothing a tooltip shows");
+  const [sameMod, otherTrees] = await prints({ "common/national_focus/alpha.txt": "focus_tree = { id = new }" });
+  assert.equal(sameMod, mod);
+  assert.notEqual(otherTrees, trees);
+});

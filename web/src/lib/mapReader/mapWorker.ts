@@ -1,8 +1,9 @@
 // Runs the reader in the background, so the page never freezes while a mod
 // is being read. The page's side of this is workerClient.ts.
-import { makePack, openPack, planPack, type PackPlan } from "../modLibrary/modPack.ts";
+import { makePack, openPack, planFocusPack, planPack, withFocuses, type PackPlan } from "../modLibrary/modPack.ts";
 import { convertPicture } from "./convertPicture.ts";
-import { buildCustomMap, openMapSource, type CustomMap, type MapSource } from "./customMap.ts";
+import { buildCustomMap, openMapSource, startOf, type CustomMap, type MapSource } from "./customMap.ts";
+import { openFocusSource, readMapFocuses, type FocusSource, type MapFocuses } from "./focusTexts.ts";
 import { GameFiles, type SourceFolder } from "./gameFiles.ts";
 import type { SaveCodes } from "./binaryFormat.ts";
 import { needsCodes, readSave, type SaveData } from "./saveData.ts";
@@ -23,12 +24,21 @@ export interface PackListing {
   texts: string[];
 }
 
+export interface ModListing extends PackListing {
+  name: string;
+  /** Null: added to the library before focus trees were kept. */
+  focuses: PackListing | null;
+}
+
 export type WorkerRequest =
-  | { id: number; type: "open"; game: FolderListing | PackListing; mods: (FolderListing | PackListing)[] }
+  | { id: number; type: "open"; game: FolderListing | ModListing; mods: (FolderListing | ModListing)[] }
   | { id: number; type: "save"; save: Blob | null }
   | { id: number; type: "build"; date?: string }
+  /** The focus trees that go with the map built last. */
+  | { id: number; type: "focuses" }
   | { id: number; type: "picture"; path: string; width?: number }
-  | { id: number; type: "plan"; folder: FolderListing }
+  /** What the mod is in the library, or what its focus trees are there. */
+  | { id: number; type: "plan"; folder: FolderListing; focuses: boolean }
   /** Make the pack that was planned last. */
   | { id: number; type: "pack" }
   /** The answer to a "need". */
@@ -42,12 +52,21 @@ export type WorkerReply =
   | { id: number; type: "opened"; mods: string[]; startDates: MapSource["startDates"] }
   | { id: number; type: "save"; mods: string[]; date: string | null }
   | { id: number; type: "built"; map: CustomMap }
+  /** `without`: mods whose trees the library doesn't have. A tree could then be
+   * the wrong one, so there are none at all. */
+  | { id: number; type: "focuses"; focuses: MapFocuses | null; without: string[] }
   | { id: number; type: "picture"; picture: Blob | null }
   | { id: number; type: "planned"; pack: PlannedPack }
   | { id: number; type: "packed"; parts: Map<string, Blob> }
   | { id: number; type: "failed"; message: string };
 
 let source: MapSource | null = null;
+/** What `source` was opened from. */
+let listings: (FolderListing | ModListing)[] = [];
+/** What the last map was made from: another save may be picked since. */
+let built: { source: MapSource; listings: (FolderListing | ModListing)[]; save: SaveData | null; date: string } | null = null;
+/** The focus trees of a source, once someone asked for them. */
+const trees = new WeakMap<MapSource, Promise<{ source: MapSource; focuses: FocusSource }>>();
 let save: SaveData | null = null;
 let codes: SaveCodes | null = null;
 let planned: { folder: SourceFolder; plan: PackPlan } | null = null;
@@ -121,15 +140,31 @@ async function openAll(listings: readonly (FolderListing | PackListing)[]): Prom
   }
 }
 
+/** The same mods with their focus trees. Only read when someone wants them:
+ * they are as large as everything else together. */
+async function openTrees(map: MapSource, from: typeof listings): Promise<{ source: MapSource; focuses: FocusSource }> {
+  const folders = await openAll(from);
+  const merged = await Promise.all(
+    from.map(async (listing, index) => ("focuses" in listing && listing.focuses ? withFocuses(folders[index], await openListedPack(listing.focuses)) : folders[index])),
+  );
+  const files = await GameFiles.open(merged[0], merged.slice(1));
+  return { source: { ...map, files, defs: { ...map.defs, files } }, focuses: await openFocusSource(files) };
+}
+
 async function handle(request: Exclude<WorkerRequest, { type: "file" }>): Promise<void> {
   const { id } = request;
   const progress = (step: string, done: number, total: number) => reply({ id, type: "progress", step, done, total });
+  // The host sees the same steps a second time, for another part of the mod.
+  const treeProgress = (step: string, done: number, total: number) => progress(`Focus trees, ${step.toLowerCase()}`, done, total);
   switch (request.type) {
     case "open": {
       source = null;
-      const [game, ...mods] = await openAll([request.game, ...request.mods]);
+      built = null;
+      const from = [request.game, ...request.mods];
+      const [game, ...mods] = await openAll(from);
       const files = await GameFiles.open(game, mods);
       source = await openMapSource(files, progress);
+      listings = from;
       return reply({ id, type: "opened", mods: files.mods.map((mod) => mod.name), startDates: source.startDates });
     }
     case "save":
@@ -144,7 +179,7 @@ async function handle(request: Exclude<WorkerRequest, { type: "file" }>): Promis
       planned = null;
       let filesDate = 0;
       const folder = openListing(request.folder, (file) => (filesDate = Math.max(filesDate, file.lastModified)));
-      const plan = await planPack(folder, progress);
+      const plan = request.focuses ? await planFocusPack(folder, treeProgress) : await planPack(folder, progress);
       planned = { folder, plan };
       const { fingerprint, name, workshopId, isGame } = plan;
       return reply({ id, type: "planned", pack: { fingerprint, name, workshopId, isGame, filesDate } });
@@ -154,15 +189,36 @@ async function handle(request: Exclude<WorkerRequest, { type: "file" }>): Promis
       const { folder, plan } = planned;
       planned = null;
       const convert = async (bytes: Uint8Array, frames: number) => {
-        const picture = await convertPicture(bytes, { frames }).catch(() => null);
+        const picture = await convertPicture(bytes, { frames, compressAll: plan.kind === "focuses" }).catch(() => null);
         return picture && new Uint8Array(await picture.arrayBuffer());
       };
-      return reply({ id, type: "packed", parts: await makePack(folder, plan, convert, progress) });
+      return reply({ id, type: "packed", parts: await makePack(folder, plan, convert, plan.kind === "focuses" ? treeProgress : progress) });
     }
   }
   if (!source) throw new Error("Pick the game and its mods first.");
-  if (request.type === "build") return reply({ id, type: "built", map: await buildCustomMap(source, save, request.date) });
-  const bytes = await source.files.read(request.path);
+  if (request.type === "build") {
+    const from = { source, listings, save, date: startOf(source, request.date) };
+    const map = await buildCustomMap(source, save, request.date);
+    if (from.source === source) built = from;
+    return reply({ id, type: "built", map });
+  }
+  if (request.type === "focuses") {
+    if (!built) throw new Error("Make the map first.");
+    const from = built;
+    const without = from.listings.flatMap((listing) => ("focuses" in listing && !listing.focuses ? listing.name : []));
+    if (without.length > 0) return reply({ id, type: "focuses", focuses: null, without });
+    progress("Reading the focus trees", 0, 2);
+    const opening = trees.get(from.source) ?? openTrees(from.source, from.listings);
+    trees.set(from.source, opening);
+    // A failed one may be asked for again.
+    opening.catch(() => trees.delete(from.source));
+    const opened = await opening;
+    progress("Putting the focuses into words", 1, 2);
+    return reply({ id, type: "focuses", focuses: await readMapFocuses(opened.source, opened.focuses, from.save, from.date), without });
+  }
+  let bytes = await source.files.read(request.path);
+  // A mod's own copy only knows that its focus icons exist.
+  if (!bytes?.length) bytes = (await (await trees.get(source))?.source.files.read(request.path)) ?? bytes;
   reply({ id, type: "picture", picture: bytes && (await convertPicture(bytes, { width: request.width })) });
 }
 

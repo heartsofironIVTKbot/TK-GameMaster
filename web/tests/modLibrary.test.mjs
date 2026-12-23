@@ -352,6 +352,46 @@ for (const kind of ["folder", "bucket"]) test(`the server only stores whole, hon
   assert.equal((await acceptVersion(store, niko, { ...body, filesDate: 5 }, 2000)).version.filesDate, 1500);
   assert.deepEqual([...(await store.readFile(print, "texts-0", 1, 2))], [2, 3]);
 
+  // Focus trees come along with a new version, or later with a known one.
+  const pack = (letter, size = 3, filesDate = 100) => ({ fingerprint: letter.repeat(64), files: [{ name: "trees-0", size }], filesDate });
+  await refused(409, acceptVersion(store, niko, { ...body, focuses: pack("7") }, 2000));
+  await acceptFile(store, niko, meter, "7".repeat(64), "trees-0", bytes, sha);
+  await refused(409, acceptVersion(store, niko, { ...body, focuses: pack("7", 4) }, 2000));
+  for (const wrong of [null, {}, pack("x"), { ...pack("7"), files: [] }, { ...pack("7"), files: [{ name: "icons-0", size: 3 }] }, { ...pack("7"), files: body.files }, { ...pack("7"), filesDate: "x" }]) {
+    await refused(400, acceptVersion(store, niko, { ...body, focuses: wrong }, 2000));
+  }
+  assert.equal((await store.versions())[0].focuses, undefined);
+  const withTrees = await acceptVersion(store, niko, { ...body, focuses: { ...pack("7"), more: 1 }, filesDate: 5 }, 2000);
+  assert.deepEqual([withTrees.added, withTrees.trees], [false, true]);
+  assert.deepEqual(await store.versions(), [{ ...added, filesDate: 1500, focuses: pack("7") }]);
+  await refused(409, acceptFile(store, niko, meter, "7".repeat(64), "trees-0", bytes, sha));
+  assert.equal(await store.fileSize("7".repeat(64), "trees-0"), 3);
+  await acceptFile(store, niko, meter, "8".repeat(64), "trees-0", bytes, sha);
+  const treesOf = async (focuses) => {
+    const { version, trees } = await acceptVersion(store, niko, { ...body, filesDate: 1600, focuses }, 3000);
+    return [version.focuses.fingerprint[0], (version.earlier ?? []).map((old) => old.fingerprint[0]).join(""), trees];
+  };
+  assert.deepEqual(await treesOf(pack("8", 3, 90)), ["7", "", false], "older trees change nothing, however new the rest is");
+  assert.deepEqual(await treesOf(undefined), ["7", "", false], "nor does a page from before there were trees");
+  assert.deepEqual(await treesOf(pack("8", 3, 110)), ["8", "7", true], "newer ones do, and the old ones stay for open pages");
+  assert.deepEqual(await treesOf(pack("7", 3, 120)), ["7", "8", true], "and back again, without sending them twice");
+
+  const repacked = await acceptVersion(store, niko, { ...body, focuses: pack("7", 4, 125) }, 3000);
+  assert.deepEqual(repacked.version.focuses, pack("7", 3, 125), "the stored files count");
+
+  // Two hosts sending the same pack: browsers zip differently, so one at a time.
+  const other = { ...niko, id: "43" };
+  await acceptFile(store, niko, meter, "6".repeat(64), "trees-0", bytes, sha);
+  await refused(423, acceptFile(store, other, meter, "6".repeat(64), "trees-0", bytes, sha));
+  assert.equal(meter.mayStore("6".repeat(64), other.id, Date.now() + 4 * 60_000), false);
+  assert.equal(meter.mayStore("6".repeat(64), other.id, Date.now() + 6 * 60_000), true, "the first one went away");
+
+  // Two hosts at the same moment: neither undoes what the other one did.
+  await acceptFile(store, niko, meter, "9".repeat(64), "trees-0", bytes, sha);
+  await Promise.all([acceptVersion(store, niko, { ...body, focuses: pack("9", 3, 130) }, 4000), acceptVersion(store, niko, { ...body, filesDate: 3500 }, 4000)]);
+  const [both] = await store.versions();
+  assert.deepEqual([both.focuses.fingerprint[0], both.filesDate], ["9", 3500]);
+
   const more = ["b", "c", "d", "e"].map((letter) => version({ fingerprint: letter.repeat(64) }));
   await Promise.all(more.map((entry) => store.saveVersion(entry)));
   assert.equal((await store.versions()).length, 5, "several hosts adding at once lose nothing");
@@ -478,21 +518,30 @@ for (const kind of ["folder", "bucket"]) test(`tidying removes what is left over
   for (const [index, letter] of ["a", "b", "c", "d"].entries()) await put(letter, { workshopId: "1234567", filesDate: index + 1 });
   await put("e", { workshopId: "7654321", filesDate: 0 });
   await put("f");
+  // The trees of a alone, those b and c share, some d had before, and e's that
+  // went missing.
+  const trees = (letter) => ({ fingerprint: letter.repeat(64), files: [{ name: "trees-0", size: 3 }], filesDate: 1 });
+  for (const letter of ["1", "2", "3", "4"]) await store.putFile(letter.repeat(64), "trees-0", new Uint8Array([1, 2, 3]));
+  for (const [letter, now, before] of ["a1", "b2", "c2", "d43", "e5"]) {
+    const known = (await store.versions()).find((entry) => entry.fingerprint[0] === letter);
+    await store.saveVersion({ ...known, focuses: trees(now), ...(before && { earlier: [trees(before)] }) });
+  }
   const left = async () => [...new Set((await store.parts()).map((part) => part.fingerprint[0]))].sort().join("");
   const putAt = (await store.parts())[0].putAt;
 
   assert.deepEqual(await tidyLibrary(store, putAt + 1000), []);
-  assert.equal(await left(), "abcdef", "someone may still be sending f");
+  assert.equal(await left(), "1234abcdef", "someone may still be sending f");
+  assert.equal((await store.versions()).find((entry) => entry.fingerprint[0] === "e").focuses, undefined, "so that they can be sent again");
   assert.deepEqual(await tidyLibrary(store, putAt + 2 * 86400_000), []);
-  assert.equal(await left(), "abcde");
+  assert.equal(await left(), "1234abcde");
 
   const real = store.parts.bind(store);
   store.parts = async () => (await real()).map((part) => ({ ...part, size: part.fingerprint[0] === "e" ? LIBRARY_LIMIT : part.size }));
   const removed = await tidyLibrary(store, putAt + 2 * 86400_000);
   assert.deepEqual(removed.map((entry) => entry.fingerprint[0]), ["a", "b"], "the two newest of a mod always stay");
-  assert.equal(await left(), "cde");
+  assert.equal(await left(), "24cde", "c still has the trees it shared with b, d only its newest");
   assert.deepEqual((await store.versions()).map((entry) => entry.fingerprint[0]).sort(), ["c", "d", "e"]);
-  if (kind === "bucket") assert.equal(files.size, 6, "three copies and their three list entries");
+  if (kind === "bucket") assert.equal(files.size, 8, "three copies, their three list entries and two packs of trees");
 });
 
 test("pieces of a file, and a switched-off library without storage on the live site", () => {

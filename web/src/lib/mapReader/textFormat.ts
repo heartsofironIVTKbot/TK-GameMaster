@@ -168,6 +168,17 @@ export function parseText(bytes: Uint8Array, want: Want = true, start = 0): Bloc
   return root;
 }
 
+/** Back to text that parseText reads the same way. */
+export function writeText(block: Block): string {
+  const quoted = (text: string) => `"${text.replace(/["\\]/g, "\\$&")}"`;
+  return [...block.entries()]
+    .map(([key, value]) => {
+      const written = value instanceof Block ? `{ ${writeText(value)} }` : quoted(String(value));
+      return key === null ? written : `${/^[\w.:@-]+$/.test(key) ? key : quoted(key)} = ${written}`;
+    })
+    .join("\n");
+}
+
 const encoder = new TextEncoder();
 
 /** Convenience for tests and small snippets. */

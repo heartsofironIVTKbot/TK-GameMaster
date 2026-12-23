@@ -5,7 +5,7 @@ import path from "node:path";
 import { Bucket, readBucketSettings } from "./bucket.ts";
 import { DiskCache } from "./diskCache.ts";
 import type { SaveCodes } from "../mapReader/binaryFormat.ts";
-import { FINGERPRINT, PART_NAME, type LibraryVersion } from "./libraryTypes.ts";
+import { FINGERPRINT, packsOf, PART_NAME, type LibraryVersion } from "./libraryTypes.ts";
 
 export interface LibraryStore {
   versions(): Promise<LibraryVersion[]>;
@@ -199,9 +199,12 @@ export class BucketLibraryStore implements LibraryStore {
 
   async fileSize(fingerprint: string, name: string): Promise<number | null> {
     const key = this.file(fingerprint, name);
-    // A listed version never changes, so its list entry is enough.
-    const listed = this.known.get(`versions/${fingerprint}.json`)?.version.files.find((file) => file.name === name);
-    return listed?.size ?? this.bucket.size(key);
+    // A listed pack never changes, so its list entry is enough.
+    for (const { version } of this.known.values()) {
+      const listed = packsOf(version).find((pack) => pack.fingerprint === fingerprint)?.files.find((file) => file.name === name);
+      if (listed) return listed.size;
+    }
+    return this.bucket.size(key);
   }
 
   async readFile(fingerprint: string, name: string, start: number, size: number): Promise<Uint8Array> {
