@@ -59,6 +59,21 @@ export function lookAt(point: { x: number; y: number }, zoom: number, screen: Si
   return { zoom: next, x: screen.width * at.x - point.x * next, y: screen.height * at.y - point.y * next };
 }
 
+/** Further away than this the names can't be read. */
+const READABLE = 0.5;
+
+/** A box of the tree in the middle of a part of the screen that begins `left`
+ * pixels from the edge. One too big for that shows its top around `from`. */
+export function fitTo(box: Box, from: { x: number; y: number }, screen: Size, left = 0): Camera {
+  const [wide, high] = [box.right - box.left, box.bottom - box.top];
+  const zoom = between(Math.min((screen.width - MARGIN) / wide, (screen.height - MARGIN) / high), READABLE, 1);
+  const [roomX, roomY] = [screen.width / zoom, screen.height / zoom];
+  const x = wide > roomX ? between(from.x, box.left + roomX / 2, box.right - roomX / 2) : (box.left + box.right) / 2;
+  const y = high > roomY ? box.top + roomY / 2 - MARGIN / zoom : (box.top + box.bottom) / 2;
+  const camera = lookAt({ x, y }, zoom, screen);
+  return { ...camera, x: camera.x + left };
+}
+
 /** What part of the tree is on the screen. */
 export const viewOf = ({ x, y, zoom }: Camera, { width, height }: Size): Box => ({
   left: -x / zoom,

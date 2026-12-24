@@ -1,10 +1,11 @@
 // What the focus window shows. The built-in maps' trees are files made by
 // scripts/build-focus-trees.mjs; the reader's own types stay the source.
 import type { Plates } from "../mapReader/focusTrees.ts";
+import type { FocusPart, FocusPath } from "../mapReader/focusParts.ts";
 import type { FocusEntry, NationFocuses } from "../mapReader/focusTexts.ts";
 import type { TipLine } from "../mapReader/tooltip.ts";
 
-export type { FocusEntry, Plates, TipLine };
+export type { FocusEntry, FocusPart, FocusPath, Plates, TipLine };
 
 /** The game's search filters, such as Industry. Its picture may be missing. */
 export interface FocusFilter {

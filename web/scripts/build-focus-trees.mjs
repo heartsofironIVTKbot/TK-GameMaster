@@ -44,6 +44,11 @@ const LOOK = {
   further: "focusview/filter/zoom_out",
   rivals: "focusview/focus_link_exclusive",
   glow: "search_current_focus",
+  democratic: "ideologies/democratic_group",
+  communism: "ideologies/communism_group",
+  fascism: "ideologies/fascism_group",
+  nonAligned: "ideologies/neutrality_group",
+  undecided: "ideologies/unknown",
 };
 /** Big and faint, or a film strip of which one picture will do. */
 const LOOK_OPTIONS = { corners: { width: 499, quality: 45, alphaQuality: 30 }, glow: { frames: 3, quality: 70, alphaQuality: 60 } };

@@ -4,6 +4,7 @@
 import { asText, Block, type Value } from "./block.ts";
 import { holds, type World } from "./conditions.ts";
 import { plainName, type Definitions } from "./definitions.ts";
+import { leaningOf, partsOf, type FocusPart } from "./focusParts.ts";
 import { excludedBy, handOutTrees, layOut, loadFocusTrees, needsOf, USUAL_PLATES, type FocusTrees, type Plates } from "./focusTrees.ts";
 import type { GameFiles } from "./gameFiles.ts";
 import { LineIcons } from "./lineIcons.ts";
@@ -64,6 +65,8 @@ export interface NationFocuses {
   tree: string;
   focuses: FocusEntry[];
   shortcuts: FocusShortcut[];
+  /** The army, economy, politics … of the tree. */
+  parts: FocusPart[];
   /** A second set of icons, such as marks on the historical focuses: what it
    * is called and its own picture. */
   alternates?: { name: string; icon: string | null };
@@ -207,12 +210,20 @@ export class FocusReader {
       };
     });
     for (const [kind, count] of words.missing) this.missing.set(kind, (this.missing.get(kind) ?? 0) + count);
-    const shown = new Set(entries.map(({ id }) => id));
+    const shortcuts = this.shortcuts(tree.block, country, new Set(entries.map(({ id }) => id)), world);
     const set = tree.block.text("alternate_icon_set");
     return {
       tree: tree.id,
       focuses: entries,
-      shortcuts: this.shortcuts(tree.block, country, shown, world),
+      shortcuts,
+      parts: partsOf({
+        focuses: entries,
+        shortcuts,
+        leanings: focuses.map(({ block }, at) => leaningOf(block, entries[at].effects, world.defs)),
+        ruling: world.defs.ideologies.get(country.rulingParty ?? "")?.family,
+        joint: source.trees.joint,
+        filterName: (id) => plainText(world.defs.loc.get(id) ?? "") || undefined,
+      }),
       ...(set && entries.some(({ alternate }) => alternate) && { alternates: { name: plainText(world.defs.loc.get(set) ?? tip.nameFor(set)), icon: pictureOf([set], world.defs) } }),
       opensAt,
       current: entries.some(({ id }) => id === country.currentFocus?.id) ? country.currentFocus : null,

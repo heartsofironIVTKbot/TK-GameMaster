@@ -5,6 +5,26 @@ HOI4's own: the nation's real tree, to drag and zoom, with a description box
 for every focus. Steps 1 (the reader) and 2 (the window, Road to 56 only) are
 live since 24 Dec 2026.
 
+## Sections, as they stand on 24 Dec 2026
+
+The list on the left sorts every tree into Politics, Economy, Army, Navy, Air,
+Foreign policy and Special. One click goes there and dims the rest. Politics
+lists the paths a nation chooses between, each with the game's own icon of its
+ideology.
+
+- **No mod says this**, so `web/src/lib/mapReader/focusParts.ts` works it out:
+  from the mod's filters, from what the rewards are about, and from what hangs
+  together. The ideology of a path comes from the script: who it puts in power,
+  whose support it raises, who has to rule for it.
+- **In doubt it names no ideology.** The question mark means that the path is still
+  open, such as Germany's Coup Hitler, or that the script doesn't say.
+- **Special** holds trees of several nations (ABDACOM), a nation's own mechanics
+  (Inner Circle, Congress) and choices the mod's own buttons name (Colonies).
+- **A focus can be in two sections**, such as the New Deal's in Politics and
+  Economy.
+- **Checked** against the mod's own buttons, which 11 trees have, and by hand
+  for the seven majors (`web/tests/focusParts.test.mjs`).
+
 ## Step 2 as it stands on 24 Dec 2026
 
 - **Files:** `web/scripts/build-focus-trees.mjs` writes one file per nation and
@@ -141,6 +161,8 @@ the site only hands out finished files, like the maps and flags today.
 | --- | --- | --- |
 | **1. Reader** | Trees, positions, texts, rewards, for Road to 56 | A list of focuses matches the game's own tooltips, checked against screenshots |
 | **2. Window** | Button and window on the live map, Road to 56 only | It looks right on PC and phone, and Render's traffic is measured in a real game |
+| **Sections** | The army, economy, politics … of every tree, and its political paths | The mod's own buttons agree, and the majors are checked by hand |
+| **Compare paths** | Two paths side by side: everything each one gives | The sums match the game for paths added up by hand |
 | **3. Other built-in maps** | One at a time, The Fire Rises last | Each passes the same checks |
 | **4. Custom maps** | Trees from the mod library; on a map made from a save, finished focuses are marked | A host's map has trees without extra work |
 

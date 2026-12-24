@@ -2,12 +2,13 @@
 
 /* eslint-disable @next/next/no-img-element -- small game pictures, already WebP */
 
-import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useDeferredValue, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import { preload } from "react-dom";
 import { drawnPart, lookAt, NO_COVER, sameBox, type Cover, type Size } from "@/lib/focusTrees/camera";
 import { boundsOf, boxOf, cornerOf, ICON, linesOf, nextTo, rivalsOf, touches, type Box, type Direction } from "@/lib/focusTrees/layout";
 import { indexOf, search, withFilters } from "@/lib/focusTrees/search";
+import { focusesIn, mainPiece, type Section } from "@/lib/focusTrees/sections";
 import { Stage } from "@/lib/focusTrees/stage";
 import type { FocusEntry, FocusTree } from "@/lib/focusTrees/types";
 import FocusDetails from "./FocusDetails";
@@ -15,6 +16,7 @@ import { stateOf } from "./FocusFacts";
 import FocusFilters, { FilterIcon } from "./FocusFilters";
 import FocusLines from "./FocusLines";
 import FocusNode, { focusElementId } from "./FocusNode";
+import FocusSections from "./FocusSections";
 import FocusTip from "./FocusTip";
 import { BAR, CORNERS, FRAME, LOOK, PANEL, SEARCH, TYPEWRITER } from "./look";
 import MiniMap, { type MiniMapHandle } from "./MiniMap";
@@ -44,6 +46,8 @@ const ARROWS: Record<string, Direction> = { ArrowLeft: "left", ArrowRight: "righ
  * otherwise beside the tree. */
 const isNarrow = () => window.innerWidth < 640;
 const coverIn = ({ height }: Size): Cover => (isNarrow() ? { right: 0, bottom: height * 0.56 } : { right: 430, bottom: 0 });
+/** What the list of sections takes on the left, in screen pixels. */
+const SECTIONS_WIDTH = 256;
 /** So many filters have a button of their own in the title bar. */
 const QUICK_FILTERS = 10;
 const BUTTON = "hover:brightness-125 focus-visible:outline-2 focus-visible:outline-[#ffbd00]";
@@ -89,7 +93,8 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
   const [pointed, setPointed] = useState<string | null>(null);
   /** The tree's other set of icons, on from the start as in the game. */
   const [alternates, setAlternates] = useState(true);
-  const [waysOpen, setWaysOpen] = useState(true);
+  /** The army tree, one political path … the rest is dimmed. */
+  const [section, setSection] = useState<Section | null>(null);
   /** The one focus the Tab key reaches; the arrow keys go on from it. */
   const [active, setActive] = useState<string>(() => {
     const away = awayFrom(startOf(tree));
@@ -161,12 +166,13 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
   const [step, setStep] = useState(0);
   const asked = useDeferredValue(query);
   const words = useMemo(() => indexOf(focuses), [focuses]);
+  const inSection = useMemo(() => section && new Set(focusesIn(tree.parts, section).map((at) => focuses[at].id)), [section, tree.parts, focuses]);
   const found = useMemo(() => {
     const [byWords, byFilter] = [search(words, asked), withFilters(focuses, chosen)];
-    if (byWords) return byFilter ? byWords.filter((id) => byFilter.has(id)) : byWords;
-    if (!byFilter) return null;
-    return focuses.filter(({ id }) => byFilter.has(id)).sort((a, b) => a.x - b.x || a.y - b.y).map(({ id }) => id);
-  }, [words, asked, focuses, chosen]);
+    if (!byWords && !byFilter) return null;
+    const all = byWords ?? [...focuses].sort((a, b) => a.x - b.x || a.y - b.y).map(({ id }) => id);
+    return all.filter((id) => (!byFilter || byFilter.has(id)) && (!inSection || inSection.has(id)));
+  }, [words, asked, focuses, chosen, inSection]);
   const foundIds = useMemo(() => found && new Set(found), [found]);
   const hit = found?.[step] ?? null;
   useEffect(() => {
@@ -199,6 +205,14 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
     setActive(found[next]);
     // Close enough to read.
     goTo(found[next], { zoom: Math.max(stage.current?.camera.zoom ?? 1, 0.75) });
+  };
+  const showSection = (next: Section | null) => {
+    setSection(next);
+    folding.current = true;
+    setStep(0);
+    const main = next && mainPiece(focuses, focusesIn(tree.parts, next));
+    // Not under the list of sections, which is above the tree on a phone.
+    if (main) stage.current?.show(main.box, middleOf(main.top), isNarrow() ? 0 : SECTIONS_WIDTH);
   };
   const ask = (text: string) => {
     setQuery(text);
@@ -233,12 +247,15 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
   };
   const waiting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(waiting.current), []);
+  /** The list of sections just folded away under the mouse: what is there now
+   * was not pointed at. */
+  const folding = useRef(false);
   const focusUnder = (target: EventTarget) => (target instanceof Element ? target.closest<HTMLElement>("[data-focus]")?.dataset.focus ?? null : null);
   const onPoint = (event: PointerEvent) => {
     if (event.pointerType !== "mouse") return;
     clearTimeout(waiting.current);
     const id = focusUnder(event.target);
-    if (!id || stage.current?.dragging) return setPointed(null);
+    if (!id || stage.current?.dragging || folding.current) return setPointed(null);
     waiting.current = setTimeout(() => {
       if (!stage.current?.dragging) setPointed(id);
     }, 140);
@@ -262,7 +279,8 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
       if (steps.current?.contains(document.activeElement)) searchBox.current?.focus();
       ask("");
       setChosen(new Set());
-    } else return false;
+    } else if (section) setSection(null);
+    else return false;
     return true;
   };
 
@@ -399,6 +417,9 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
           aria-label="Focus tree. The arrow keys go from focus to focus, Enter opens one."
           className="absolute inset-3 cursor-grab touch-none overflow-clip data-[dragging]:cursor-grabbing data-[dragging]:[&_button]:cursor-grabbing"
           onPointerOver={onPoint}
+          onPointerMove={() => {
+            folding.current = false;
+          }}
           onPointerLeave={() => {
             clearTimeout(waiting.current);
             setPointed(null);
@@ -418,7 +439,7 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
           }}
         >
           <div ref={world} className="absolute left-0 top-0 origin-top-left">
-            {drawn && <FocusLines lines={lines} rivals={rivals} drawn={drawn} />}
+            {drawn && <FocusLines lines={lines} rivals={rivals} drawn={drawn} among={inSection} />}
             {shown.map((focus) => (
               <FocusNode
                 key={focus.id}
@@ -426,7 +447,7 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
                 plate={plateOf(focus)}
                 icon={iconOf(focus)}
                 overlay={focus.overlay ? picture(focus.overlay) : null}
-                found={foundIds && foundIds.has(focus.id)}
+                found={foundIds ? foundIds.has(focus.id) : inSection && !inSection.has(focus.id) ? false : null}
                 selected={focus.id === selected}
                 current={focus.id === hit}
                 inTabOrder={focus.id === active}
@@ -439,34 +460,8 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
             <FocusTip focus={hovered} kinds={kindsOf(hovered)} nameOf={nameOf} isDone={isDone} />
           </IconsInTexts>
         )}
-        {tree.shortcuts.length > 0 && (
-          // The game lists them from the bottom up, next to the edge.
-          <nav
-            aria-label="Parts of the tree"
-            className={`absolute bottom-5 left-4 z-10 max-w-[calc(100%-2rem)] gap-1 [scrollbar-width:none] max-sm:overflow-x-auto sm:max-h-[calc(100%-2.5rem)] sm:flex-col-reverse sm:items-start sm:overflow-y-auto ${open ? "hidden sm:[@media(min-height:500px)]:flex" : "flex"}`}
-          >
-            <button type="button" aria-expanded={waysOpen} aria-label={waysOpen ? "Hide the parts of the tree" : "Show the parts of the tree"} title={waysOpen ? "Hide" : "Parts of the tree"} onClick={() => setWaysOpen((now) => !now)} className={`flex h-11 w-9 shrink-0 items-center justify-center text-[#ffb35c] sm:h-8 sm:w-10 ${BUTTON}`} style={PANEL}>
-              {waysOpen ? <ArrowLeft aria-hidden strokeWidth={3} className="size-4" /> : <ArrowRight aria-hidden strokeWidth={3} className="size-4" />}
-            </button>
-            {waysOpen &&
-              tree.shortcuts.map((way) => {
-                const icon = iconOf(byId.get(way.to)!);
-                return (
-                  <button
-                    key={`${way.to} ${way.name}`}
-                    type="button"
-                    onClick={() => goTo(way.to, { zoom: way.zoom })}
-                    className={`flex h-11 shrink-0 items-center gap-1.5 px-2 text-left text-[13px] font-bold leading-tight text-[#f3ecdc] sm:h-[56px] sm:w-[172px] sm:text-center sm:text-[14.5px] ${BUTTON}`}
-                    style={PANEL}
-                  >
-                    {icon && <img src={icon} alt="" className="h-8 w-auto max-w-11 shrink-0 object-contain sm:h-[44px] sm:w-[52px] sm:max-w-none" />}
-                    <span className="max-sm:whitespace-nowrap sm:flex-1">{way.name}</span>
-                  </button>
-                );
-              })}
-          </nav>
-        )}
-        <MiniMap ref={miniMap} focuses={focuses} tree={bounds} found={foundIds} onGo={(point) => stage.current?.goTo(point, { jump: true })} />
+        <FocusSections tree={tree} chosen={section} iconOf={iconOf} onChoose={showSection} covered={open !== undefined} />
+        <MiniMap ref={miniMap} focuses={focuses} tree={bounds} found={foundIds ?? inSection} onGo={(point) => stage.current?.goTo(point, { jump: true })} />
         {open && (
           <IconsInTexts value={textIcons}>
             <FocusDetails focus={open} icon={iconOf(open)} kinds={kindsOf(open)} leadsTo={leadsTo.get(open.id) ?? []} nameOf={nameOf} isDone={isDone} onGo={(id) => select(id, true)} onClose={closeDetails} />

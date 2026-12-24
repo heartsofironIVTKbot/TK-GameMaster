@@ -4,19 +4,27 @@ import bar from "./look/bar.webp";
 import clear from "./look/clear.webp";
 import close from "./look/close.webp";
 import closer from "./look/closer.webp";
+import communism from "./look/communism.webp";
 import corners from "./look/corners.webp";
+import democratic from "./look/democratic.webp";
+import fascism from "./look/fascism.webp";
 import filter from "./look/filter.webp";
 import frame from "./look/frame.webp";
 import further from "./look/further.webp";
 import glow from "./look/glow.webp";
+import nonAligned from "./look/nonAligned.webp";
 import panel from "./look/panel.webp";
 import rivals from "./look/rivals.webp";
 import search from "./look/search.webp";
+import undecided from "./look/undecided.webp";
 
 export const LOOK = {
   bar: bar.src, clear: clear.src, close: close.src, closer: closer.src, corners: corners.src, filter: filter.src,
   frame: frame.src, further: further.src, glow: glow.src, panel: panel.src, rivals: rivals.src, search: search.src,
 };
+
+/** The game's emblem of each ideology, and its question mark. */
+export const EMBLEMS = { democratic: democratic.src, communism: communism.src, fascism: fascism.src, nonAligned: nonAligned.src, undecided: undecided.src };
 
 /** A picture whose edges keep their size while the middle stretches. */
 const stretched = (src: string, edge: number, width = edge): CSSProperties => ({

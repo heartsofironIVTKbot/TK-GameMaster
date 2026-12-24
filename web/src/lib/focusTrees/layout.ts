@@ -91,6 +91,8 @@ export function linesOf(focuses: readonly FocusEntry[]): Line[] {
  * the middle, and the line in between where there is room for one. */
 export interface Rivals extends Box {
   id: string;
+  /** The two focuses, left and right. */
+  sides: [string, string];
   /** For an SVG path; may be empty. */
   path: string;
   /** Where the three pictures go. */
@@ -121,6 +123,7 @@ export function rivalsOf(focuses: readonly FocusEntry[]): Rivals[] {
       const id = `${a.id} ${b.id}`;
       found.set(id, {
         id,
+        sides: [a.id, b.id],
         path: y1 === y2
           ? across(y1, x1 + ARROW.gap, middle - MARK_GAP) + across(y1, middle + MARK_GAP, x2 - ARROW.gap)
           : `M${Math.min(x1 + ARROW.gap, middle)} ${y1}H${middle}V${y2}H${Math.max(x2 - ARROW.gap, middle)}`,

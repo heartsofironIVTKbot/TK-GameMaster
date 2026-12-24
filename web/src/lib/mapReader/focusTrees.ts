@@ -19,6 +19,8 @@ export interface FocusTrees {
   standard: FocusTree | null;
   /** Every focus of the mod by its id, for names and positions. */
   all: Map<string, Block>;
+  /** Those several nations do together. */
+  joint: Set<string>;
   /** The plates a focus's name can sit on, by the name a focus asks for. */
   plates: Map<string, Plates<string>>;
 }
@@ -100,6 +102,7 @@ export async function loadFocusTrees(files: GameFiles): Promise<FocusTrees> {
   const trees = new Map<string, FocusTree>();
   const all = new Map<string, Block>();
   const shared = new Map<string, Block>();
+  const joint = new Set<string>();
   const plates: FocusTrees["plates"] = new Map();
   let standard: FocusTree | null = null;
   // By name, whichever mod a file is from: when two trees want a nation
@@ -113,6 +116,7 @@ export async function loadFocusTrees(files: GameFiles): Promise<FocusTrees> {
         const id = block.text("id");
         if (!id) continue;
         shared.set(id, block);
+        if (kind === "joint_focus") joint.add(id);
         all.set(id, block);
       } else if (kind === "focus_tree") {
         const block = inSmallLetters(raw);
@@ -151,7 +155,7 @@ export async function loadFocusTrees(files: GameFiles): Promise<FocusTrees> {
       waiting.push(...(below.get(id) ?? []));
     }
   }
-  return { trees, standard, all, plates };
+  return { trees, standard, all, joint, plates };
 }
 
 /** Answered for the nation that looks at its own tree. */

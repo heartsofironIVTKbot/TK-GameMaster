@@ -1,7 +1,7 @@
 // Drag, wheel, pinch and glide over a focus tree. It moves the tree's own
 // element directly, so React only draws again when other focuses come into
 // view.
-import { keepInside, limitZoom, lookAt, NO_COVER, viewOf, zoomAt, type Camera, type Cover, type Size } from "./camera.ts";
+import { fitTo, keepInside, limitZoom, lookAt, NO_COVER, viewOf, zoomAt, type Camera, type Cover, type Size } from "./camera.ts";
 import type { Box } from "./layout.ts";
 
 interface Point {
@@ -128,6 +128,15 @@ export class Stage {
   /** Moves a point of the tree to the middle. */
   goTo(point: Point, { zoom = this.camera.zoom, jump = false }: { zoom?: number; jump?: boolean } = {}) {
     this.glideTo(() => this.inside(this.at(point, zoom)), jump);
+  }
+
+  /** Shows a part of the tree: all of it when that stays readable, otherwise
+   * where it begins. `left`: screen pixels something lies over on that side. */
+  show(box: Box, from: Point, left = 0) {
+    this.glideTo(() => {
+      const [wide, high] = [this.size.width - this.cover.right - left, this.size.height - this.cover.bottom];
+      return this.inside(fitTo(box, from, { width: wide, height: high }, left));
+    });
   }
 
   private glideTo(aim: () => Camera, jump = false) {
