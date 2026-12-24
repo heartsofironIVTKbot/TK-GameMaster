@@ -5,6 +5,7 @@ import {
   asTitle, country, countryName, each, either, named, nameOf, number, numberOf, own, part, sentence, state, thisCountry, under, upOrDown, yesOrNo, type Get,
 } from "./effectParts.ts";
 import { ruleText } from "./ideaWords.ts";
+import { LineIcons } from "./lineIcons.ts";
 import { formatNumber, paint, type TipLine } from "./tooltip.ts";
 import type { Here, Kind, Words } from "./words.ts";
 
@@ -23,6 +24,11 @@ function ideologyOf(value: Value | undefined, here: Here, words: Words): string 
 const ideology = (...fields: string[]): Get => (value, here, words) => {
   const id = ideologyOf(part(value, fields), here, words);
   return id && words.tip.nameFor(id, id);
+};
+/** "Fascism" and not "Fascist". */
+const ideologyNoun = (...fields: string[]): Get => (value, here, words) => {
+  const id = ideologyOf(part(value, fields), here, words);
+  return id && words.tip.nameFor(id, `${id}_noun`, id);
 };
 
 const politics: Kind = (value, here, words) => {
@@ -50,7 +56,8 @@ const popularities: Kind = (value, here, words) => {
   const lines = [...value.entries()].map(([party, share]): TipLine => {
     const amount = numberOf(share, words, here);
     const text = `${words.tip.nameFor(party ?? "", party ?? "")}: ${paint(formatNumber(amount ?? 0, "%%1"), "Y")}`;
-    return { depth: here.depth + 1, text, ...(amount === undefined && { unsure: true as const }) };
+    const line = { depth: here.depth + 1, text, ...(amount === undefined && { unsure: true as const }) };
+    return LineIcons.put(line, words.icons.effect("add_popularity", share));
   });
   return under(words.tip.line("EFFECT_SET_POPULARITIES")?.text ?? "Party Popularities will change:", lines, here);
 };
@@ -234,7 +241,7 @@ const subsidy: Kind = (value, here, words) => {
   const trigger = value.text("seller_trigger");
   const others = trigger ? words.tip.line(trigger)?.text : undefined;
   const lines = words.say("EFFECT_MARKET_ADD_EQUIPMENT_SUBSIDY", { COUNTRY: who, CIC: cic, TYPE: type, SELLERS: sellers || (others ?? "certain countries") }, here);
-  if (lines?.[0]) lines[0].text = lines[0].text.replace(/(\d§!) ,/, "$1 civilian factory output,");
+  if (lines?.[0]) lines[0].text = lines[0].text.replace(/(\d§! )(£\{[^}]*\})? ?,/, (_all, amount: string, icon?: string) => `${amount}${icon ? `${icon} ` : ""}civilian factory output,`);
   return lines;
 };
 
@@ -276,7 +283,7 @@ export const NATION_EFFECTS: Record<string, Kind> = {
   set_politics: politics,
   set_popularities: popularities,
   set_political_party: onePopularity,
-  add_popularity: sentence("POLITICS_IDEOLOGY_POPULARITY_CHANGE", { IDEOLOGY: ideology("ideology"), VALUE: number("popularity") }),
+  add_popularity: sentence("POLITICS_IDEOLOGY_POPULARITY_CHANGE", { IDEOLOGY: ideologyNoun("ideology"), VALUE: number("popularity") }),
   set_party_name: partyName,
   hold_election: own("An election is held."),
   start_civil_war: civilWar,

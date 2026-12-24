@@ -132,7 +132,8 @@ export const each = (one: (id: string, here: Here, words: Words) => TipLine[] | 
   return ids.length > 0 ? lines.flat() : value instanceof Block && value.size === 0 ? [] : null;
 };
 
-export const spoken = (line: Filled | undefined, here: Here): TipLine[] | null => (line ? toLines(line, here.depth) : null);
+/** A sentence of the mod itself. */
+export const spoken = (line: Filled | undefined, here: Here): TipLine[] | null => (line ? toLines(line, here.depth, true) : null);
 
 /** A sentence that stands above others ends in a colon and nothing else. */
 export function asTitle(text: string): string {

@@ -3,9 +3,9 @@
 // ("[?my_value|+%]"). Everything here belongs to one focus and is gone before
 // the next; the country itself never changes.
 import { asNumber, asText, Block, type Value } from "./block.ts";
-import { holds, holdsInState, type Answer } from "./conditions.ts";
+import { holds, holdsInState, lastName, type Answer } from "./conditions.ts";
 import { plainName } from "./definitions.ts";
-import type { Lookups } from "./lookups.ts";
+import { versionsOf, type Lookups } from "./lookups.ts";
 import type { SaveCountry } from "./saveData.ts";
 import type { Words } from "./words.ts";
 import { giftLines, ideaGifts, techLines, traitGifts, traitsOf } from "./ideaWords.ts";
@@ -246,7 +246,7 @@ export class FocusMemory implements Knowledge {
   private skill(name: string, token: string | undefined): number | undefined {
     const [, which] = /^(\w+?)(?:_skill)?_level$/.exec(name) ?? [];
     const character = this.look.characters.get(token?.toLowerCase() ?? "");
-    const roles = ["corps_commander", "field_marshal", "navy_leader"].flatMap((role) => character?.blocks(role) ?? []);
+    const roles = ["corps_commander", "field_marshal", "navy_leader"].flatMap((role) => (character ? versionsOf(character).flatMap((version) => version.blocks(role)) : []));
     if (!which || roles.length === 0) return undefined;
     return roles[0].number(which === "skill" ? "skill" : `${which}_skill`);
   }
@@ -304,7 +304,7 @@ export class FocusMemory implements Knowledge {
 
   /** Whether nobody has set this variable, so that it counts as 0. */
   isUnset(name: string, scope: Scope, prev?: Scope): boolean {
-    if (!this.isNewScratch(name)) return false;
+    if (!this.isNewScratch(name) || this.tip.world.save.maybeSet?.has(lastName(name))) return false;
     const plain = name.replace(/^var:/i, "").replace(/^(root|this|[A-Z][A-Z0-9]{2})\./i, "").toLowerCase();
     if (GAMES_OWN.test(plain) || MORE_OF_THEM.has(plain)) return false;
     const at = this.locate(name, scope, prev);
@@ -560,6 +560,10 @@ export class FocusMemory implements Knowledge {
     return `${this.tip.nameFor(key)}: ${paint(whole, kind === "neutral" ? "Y" : (value > 0) === (kind === "good") ? "G" : "R")}`;
   }
 
+  modifierIcon(key: string): string {
+    return this.words.icons.modifier(key);
+  }
+
   nameKey(id: string): string | undefined {
     return this.look.names.get(id);
   }
@@ -579,7 +583,9 @@ export class FocusMemory implements Knowledge {
       }
       case "building_state_modifier": {
         const building = look.buildings.get(id)?.block("state_modifiers");
-        return building && whole([{ depth: 0, text: `§Y${this.tip.nameFor(id)}§!:` }, ...this.tip.modifiersIn(building, 0)]);
+        // The space makes each a list item, with an icon or without.
+        const items = building && this.tip.modifiersIn(building, 0).map((line) => ({ ...line, text: ` ${line.text}` }));
+        return items && whole([{ depth: 0, text: `§Y${this.tip.nameFor(id)}§!:` }, ...items]);
       }
       case "country_leader_desc": return this.tip.world.defs.traits.has(id) ? whole(giftLines(traitGifts(id, words, here), words, here)) : undefined;
       case "advisor_desc":
@@ -620,6 +626,18 @@ export class FocusMemory implements Knowledge {
       this.changed.set(country, copy);
     }
     return copy;
+  }
+
+  /** Looks something up and forgets the sums made on the way. */
+  justAsking<T>(look: () => T): T {
+    const outer = this.journal;
+    const journal: [string, Entry | undefined][] = [];
+    this.journal = journal;
+    const found = look();
+    this.journal = null;
+    for (const [key, before] of journal.reverse()) this.put(key, before);
+    this.journal = outer;
+    return found;
   }
 
   /** Parts of the script that may or may not happen. Each starts from what is
@@ -719,16 +737,17 @@ type Question = (memory: FocusMemory, value: Value, scope: Scope, prev?: Scope) 
 
 const QUESTIONS: Record<string, Question> = {
   has_variable: (memory, value, scope, prev) => memory.isSet(asText(value) ?? "", scope, prev),
-  /** `{ x > 5 }` and `{ var = x value = 5 compare = greater_than }` */
+  /** `{ x > 5 }`, `{ x = 5 compare = greater_than }` and `{ var = x value = 5
+   * compare = greater_than }` */
   check_variable: (memory, value, scope, prev) => {
     if (!(value instanceof Block)) return null;
-    const name = value.text("var");
-    if (name !== undefined) return compare(memory.read(name, scope, prev), value.text("compare") ?? "equals", memory.value(value.get("value"), scope, prev));
-    const entry = [...value.entries()].find(([key]) => key !== null && !/^tooltip$/i.test(key));
+    const [name, how] = [value.text("var"), value.text("compare")];
+    if (name !== undefined) return compare(memory.read(name, scope, prev), how ?? "equals", memory.value(value.get("value"), scope, prev));
+    const entry = [...value.entries()].find(([key]) => key !== null && !/^(tooltip|compare)$/i.test(key));
     if (!entry) return null;
     const [, sign, word] = /^([<>]=?|!=)?([\s\S]*)$/.exec(asText(entry[1]) ?? "") ?? [];
     const right = memory.value(entry[1] instanceof Block ? entry[1] : word, scope, prev);
-    return compare(memory.read(entry[0]!, scope, prev), sign ?? "=", right);
+    return compare(memory.read(entry[0]!, scope, prev), how ?? sign ?? "=", right);
   },
   /** `{ array = a value = x }` and `{ a = x }` */
   is_in_array: (memory, value, scope, prev) => {
@@ -770,9 +789,6 @@ function asksForVariables(trigger: Block): boolean {
     return Object.hasOwn(QUESTIONS, kind) || SCRATCH_STEP.test(kind) || (value instanceof Block && SAME_PLACE.test(kind) && asksForVariables(value));
   });
 }
-
-/** `var:GER.x^3@SOV` → x */
-const lastName = (word: string) => word.toLowerCase().replace(/^[<>=!]+/, "").replace(/[\^@?].*$/, "").replace(/^.*[.:]/, "");
 
 /** `<var:x` and `ROOT.x` → x */
 const bare = (word: string) => word.toLowerCase().replace(/^[<>=]+/, "").replace(/^var:/, "").replace(/^(root|this)\./, "");

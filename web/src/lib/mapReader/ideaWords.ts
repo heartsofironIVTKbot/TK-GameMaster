@@ -29,7 +29,7 @@ const STAT_NAMES: Record<string, string> = {
   attack: "ADJUSTER_ATTACK", defence: "ADJUSTER_DEFENCE", movement: "ADJUSTER_MOVEMENT",
 };
 /** Of these, less is better. */
-const COSTLY_STATS = /cost|consumption|weight|visibility|manpower|^combat_width$|penalty/;
+const COSTLY_STATS = /cost|consumption|weight|visibility|manpower|^combat_width$|penalty|_need_|_enemy_/;
 
 /** The number a line of a mod file stands for; null when it hangs on a
  * variable the reader can't work out. */
@@ -86,6 +86,16 @@ export function giftsOf(block: Block, words: Words, here: Here): Gift[] {
   return gifts;
 }
 
+/** What a company's trait gives the equipment it designs, its production and
+ * the company itself. */
+export function companyGifts(trait: Block, words: Words, here: Here): Gift[] {
+  return (["equipment_bonus", "production_bonus", "organization_modifier"] as const).flatMap((part) =>
+    [...(trait.block(part)?.entries() ?? [])].flatMap(([name, value]): Gift[] =>
+      name === null || value instanceof Block
+        ? []
+        : [{ heading: null, kind: part === "organization_modifier" ? "modifier" : "stat", name, value: words.memory.number(value, here.scope, here.prev) ?? NaN }]));
+}
+
 /** What changes when `before` makes way for `after`. */
 export function difference(before: readonly Gift[], after: readonly Gift[]): Gift[] {
   const idOf = ({ heading, kind, name }: Gift) => `${heading} ${kind} ${name}`;
@@ -122,7 +132,10 @@ function giftLine({ kind, name, value }: Gift, words: Words, here: Here): TipLin
   if (Number.isNaN(value)) return [{ depth: here.depth, text: name, unsure: true }];
   const line = (text: string): TipLine[] => [{ depth: here.depth, text }];
   switch (kind) {
-    case "text": return words.say(name, {}, here) ?? [];
+    case "text": {
+      const said = tip.line(name, {}, here.scope, here.prev);
+      return said ? toLines(said, here.depth, true) : [];
+    }
     case "modifier": return tip.modifierLines([[name, value]], here.depth);
     case "rule": return line(ruleText(name, value === 1, words));
     case "research": return value === 0 ? [] : line(`${tip.nameFor(name)} research speed: ${formatNumber(value, "+=%")}`);
@@ -137,7 +150,7 @@ export function ruleText(rule: string, allowed: boolean, words: Words): string {
 
 function statKeys(stat: string): string[] {
   const upper = STAT_NAMES[stat] ?? stat.toUpperCase();
-  return ["STAT_", "STAT_COMMON_", "STAT_ARMY_", "STAT_NAVY_", "STAT_AIR_", "MODIFIER_"].map((start) => start + upper);
+  return ["STAT_", "STAT_COMMON_", "STAT_ARMY_", "STAT_NAVY_", "STAT_AIR_", "MODIFIER_", "BONUS_"].map((start) => start + upper);
 }
 
 const statName = (stat: string, words: Words): string =>

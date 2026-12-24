@@ -8,9 +8,9 @@ import { openMapSource, startOf } from "../src/lib/mapReader/customMap.ts";
 import { openFocusSource, readMapFocuses } from "../src/lib/mapReader/focusTexts.ts";
 import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
 import { readStartOfGame } from "../src/lib/mapReader/startOfGame.ts";
-import { loadStates } from "../src/lib/mapReader/states.ts";
+import { loadGround, loadStates } from "../src/lib/mapReader/states.ts";
 import { parseTextString } from "../src/lib/mapReader/textFormat.ts";
-import { baseGame } from "./support/fakeGame.mjs";
+import { baseGame, definitionCsv, provinceOf } from "./support/fakeGame.mjs";
 
 /** The game's own sentences these tests need, as the game writes them. */
 const SENTENCES = `l_english:
@@ -136,7 +136,7 @@ defined_text = { name = GetCard text = { localization_key = "card_[?nobody_knows
 
 /** What the page shows for AAA: two spaces for each step in, "(?)" where the
  * reader isn't sure. */
-async function words(script) {
+async function linesOf(script) {
   const files = await GameFiles.open(baseGame({
     "common/national_focus/alpha.txt": `focus_tree = { id = alpha default = yes focus = { id = AAA_plan x = 0 y = 0 available = { ${script} } } }`,
     "common/scripted_triggers/own.txt": TRIGGERS,
@@ -150,8 +150,10 @@ async function words(script) {
   }), []);
   const source = await openMapSource(files);
   const { nations } = await readMapFocuses(source, await openFocusSource(files), null, startOf(source));
-  return nations.AAA.focuses[0].available.map(({ depth, text, unsure }) => "  ".repeat(depth) + text.replace(/§./g, "") + (unsure ? " (?)" : ""));
+  return nations.AAA.focuses[0].available;
 }
+const plain = ({ depth, text, unsure }) => "  ".repeat(depth) + text.replace(/§./g, "") + (unsure ? " (?)" : "");
+const words = async (script) => (await linesOf(script)).map(plain);
 const says = async (script, expected, why) => assert.deepEqual(await words(script), expected, why);
 
 const ONE = "One of the following must be true:";
@@ -353,6 +355,102 @@ test("a text that only counts days says nothing new next to its condition", asyn
 
 test("a flag right before a name leaves no letters behind", async () => {
   await says("custom_trigger_tooltip = { tooltip = bank_owned has_war = yes }", ["Free State owns the bank"]);
+});
+
+test("the outermost conditions say whether they are met", async () => {
+  const marks = async (script) => (await linesOf(script)).map((line) => [plain(line), line.met]);
+  assert.deepEqual(await marks("has_war = no is_subject = yes unheard_of = yes"), [["At peace", true], ["Is a subject of another country", false], ["unheard_of (?)", undefined]]);
+  assert.deepEqual(await marks("NOT = { has_war = yes is_subject = no }"), [["At peace", true], ["Is a subject of another country", false]]);
+  assert.deepEqual(await marks("OR = { has_war = yes is_subject = no } BBB = { has_war = yes }"), [
+    [ONE, true], ["  At war", undefined], ["  Is fully independent", undefined], ["Free State:", false], ["  At war", undefined],
+  ], "of a group only its title");
+  assert.deepEqual(await marks("opened = yes"), [["At peace", true], ["Is fully independent", true]], "of the mod's own conditions what is inside");
+  assert.deepEqual(await marks("OR = { has_war = yes unheard_of = yes }"), [[ONE, undefined], ["  At war", undefined], ["  unheard_of (?)", undefined]], "nobody knows, so no cross");
+});
+
+/** Answers for AAA on day one, with `history` added to its history file. */
+async function dayOne(history, more = {}) {
+  const alpha = "history/countries/AAA - Alpha.txt";
+  const files = await GameFiles.open(baseGame({ [alpha]: `${new TextDecoder().decode(await baseGame().read(alpha))}\n${history}`, ...more }), []);
+  const source = await openMapSource(files);
+  const start = startOf(source);
+  const states = await loadStates(files, start);
+  const { save } = await readStartOfGame(files, source.defs, states, start);
+  const world = { save, defs: source.defs, states };
+  return { save, answer: (script) => holds(parseTextString(script), save.countries.get("AAA"), world, 0, { root: "AAA", prev: "AAA" }) };
+}
+
+test("how long ago a flag was set: on the first day, just now", async () => {
+  const { save, answer } = await dayOne("set_country_flag = treaty set_global_flag = peace set_country_flag = { flag = vote value = 3 }");
+  assert.deepEqual(["treaty", "{ flag = treaty }", "never_set"].map((flag) => answer(`has_country_flag = ${flag}`)), [true, true, false]);
+  assert.deepEqual(["> 150", "< 150"].map((days) => answer(`has_country_flag = { flag = treaty days ${days} }`)), [false, true]);
+  assert.equal(answer("has_country_flag = { flag = never_set days < 150 }"), false, "never set isn't recently");
+  assert.equal(answer("NOT = { has_global_flag = { flag = peace days < 30 } }"), false);
+  assert.deepEqual([answer("has_country_flag = { flag = vote value > 2 }"), answer("has_country_flag = { flag = vote value > 2 days > 9 }")], [null, false], "values aren't kept");
+  save.format = "text";
+  assert.equal(answer("has_country_flag = { flag = treaty days < 150 }"), null, "a save doesn't say when");
+});
+
+test("a comparison that is written behind the value", async () => {
+  const { answer } = await dayOne("set_variable = { influence = 40 }");
+  const asks = (rest) => answer(`check_variable = { ${rest} }`);
+  assert.deepEqual(["greater_than", "less_than", "equals", "not_equals"].map((how) => asks(`influence = 30 compare = ${how}`)), [true, false, false, true]);
+  assert.deepEqual([asks("compare = greater_than_or_equals influence = 40"), asks("influence = 40 tooltip = any compare = not_equals")], [true, false]);
+  assert.equal(asks("influence = 30 compare = more_or_less"), null);
+  await says("check_variable = { secret_plans = 3 compare = greater_than_or_equals }", ["Secret plans is at least 3"]);
+  const either = (how) => `set_temp_variable = { x = 4 } if = { limit = { check_variable = { x = 3 compare = ${how} } } has_war = yes } else = { is_subject = yes }`;
+  await says(either("greater_than"), ["At war"], "also among sums");
+  await says(either("less_than"), ["Is a subject of another country"]);
+});
+
+test("what day-one script may have set where it can't be followed", async () => {
+  const { answer } = await dayOne(`set_variable = { sure = 1 }
+    if = { limit = { unheard_of = yes } set_variable = { doubtful = 1 } BBB = { set_country_flag = doubted } }
+    unheard_of_loop = { add_to_variable = { ROOT.doubled = 2 } }
+    if = { limit = { has_variable = sure NOT = { has_variable = unsure } } set_variable = { found = 1 } }`);
+  assert.deepEqual(["sure", "found", "doubtful", "doubled", "nobody_sets_it"].map((name) => answer(`has_variable = ${name}`)), [true, true, null, null, false]);
+  assert.deepEqual([answer("check_variable = { doubtful > 0 }"), answer("check_variable = { nobody_sets_it > 0 }")], [null, false]);
+  assert.deepEqual([answer("has_country_flag = doubted"), answer("has_country_flag = nobody_sets_it")], [null, false]);
+});
+
+test("numbers of the files that are only nearly right settle nothing by themselves", async () => {
+  const { save, answer } = await dayOne("set_popularities = { fascism = 30 neutrality = 70 communism = 0 }");
+  const country = save.countries.get("AAA");
+  assert.deepEqual(["> 0.3", "< 0.3", "> 0.29", "< 0.31", "> 0.35"].map((asked) => answer(`fascism ${asked}`)), [null, null, true, true, false]);
+  assert.equal(answer("communism > 0"), false, "none is none");
+  Object.assign(country, { divisions: 10, manpower: 90_000 });
+  const inField = (size) => answer(`has_army_manpower = { size ${size} }`);
+  assert.deepEqual(["> 50000", "> 100000", "< 50000", "< 100000"].map(inField), [null, false, null, true], "divisions may not be full yet");
+  save.format = "text";
+  assert.deepEqual([inField("> 50000"), answer("fascism > 0.3")], [true, false], "a save has the real ones");
+});
+
+test("countries that aren't on the map count where they are asked for by name", async () => {
+  const { answer } = await dayOne("");
+  assert.equal(answer("any_country_with_original_tag = { original_tag_to_check = XYZ exists = no }"), true);
+  assert.equal(answer("any_country_with_original_tag = { original_tag_to_check = XYZ exists = yes }"), false);
+  assert.equal(answer("any_country_with_original_tag = { original_tag_to_check = BBB exists = yes }"), true);
+});
+
+test("coasts, cores, divisions and civil wars at the start of the game", async () => {
+  const seaside = definitionCsv().split("\r\n").map((line) => (line.startsWith(`${provinceOf("a")};`) ? line.replace("land;false", "land;true") : line)).join("\r\n");
+  const one = (await baseGame().read("history/states/1-One.txt"));
+  const files = await GameFiles.open(baseGame({
+    "map/definition.csv": seaside,
+    "history/states/1-One.txt": new TextDecoder().decode(one).replace("owner = AAA", "owner = AAA add_core_of = AAA"),
+  }), []);
+  const source = await openMapSource(files);
+  const states = await loadStates(files, startOf(source));
+  const { save } = await readStartOfGame(files, source.defs, states, startOf(source));
+  const world = { save, defs: source.defs, states, ...(await loadGround(files, states)) };
+  const answer = (script, tag = "AAA") => holds(parseTextString(script), save.countries.get(tag), world, 0, { root: tag, prev: tag });
+  assert.deepEqual(["1 = { is_coastal = yes }", "4 = { is_coastal = yes }", "4 = { is_coastal = no }", "any_owned_state = { is_coastal = yes }"].map((script) => answer(script)), [true, false, true, true]);
+  assert.equal(answer("any_owned_state = { is_coastal = yes }", "BBB"), false);
+  assert.equal(answer("any_core_state = { is_coastal = yes }"), true);
+  assert.equal(answer("any_core_state = { is_owned_by = BBB }"), null, "there may be cores nobody wrote down");
+  assert.deepEqual([answer("num_divisions > 0"), answer("num_divisions < 5"), answer("has_army_manpower = { size > 1000 }")], [false, true, false]);
+  assert.deepEqual([answer("has_civil_war = no"), answer("has_civil_war = yes")], [true, false]);
+  assert.equal(answer("check_variable = { num_owned_controlled_states > 1 }"), true);
 });
 
 test("answers for the start of the game: true, false, or not known", async () => {

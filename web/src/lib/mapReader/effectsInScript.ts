@@ -5,6 +5,7 @@ import { asTitle, each, named, nameOf, numberOf, part, sentence, spoken, under }
 import type { EventInfo } from "./lookups.ts";
 import { isShare, type Known } from "./focusMemory.ts";
 import { inside } from "./ideaWords.ts";
+import { withoutIcons } from "./sprites.ts";
 import { formatNumber, paint, type Filled, type Fillings, type Scope, type TipLine } from "./tooltip.ts";
 import type { Here, Kind, Words } from "./words.ts";
 
@@ -30,7 +31,7 @@ function aboutChange(tooltip: Value, left: Known | undefined, right: Known | und
   const show = (known: Known | undefined) => (typeof known === "object" ? (words.tip.scopeName(known) ?? undefined) : known);
   const fillings: Fillings = { LEFT: show(left), RIGHT: show(right), VALUE: show(right) };
   const key = asText(tooltip);
-  if (key !== undefined) return key === "" ? [] : words.say(key, fillings, here);
+  if (key !== undefined) return key === "" ? [] : spoken(words.tip.line(key, fillings, here.scope, here.prev), here);
   const filled = new Block();
   for (const [name, value] of (tooltip as Block).entries()) filled.push(name, value);
   for (const [name, value] of Object.entries(fillings)) if (value !== undefined) filled.push(name, value);
@@ -390,7 +391,7 @@ function wordFor(command: string, here: Here, words: Words): string | undefined 
   const scope = /^(?:(.+)\.)?(?:GetTag|GetID)$/i.exec(path);
   if (scope) return idOf(scope[1] ? words.scopeOf(scope[1], here) : here.scope);
   const said = words.tip.fill(`[${command}]`, {}, here.scope, here.prev);
-  return said.sure ? said.text.replace(/§./g, "") : undefined;
+  return said.sure ? withoutIcons(said.text).replace(/§./g, "") : undefined;
 }
 
 /** `meta_effect = { text = { add_ideas = x_[LEVEL] } LEVEL = "[?level]" }` */
@@ -521,7 +522,9 @@ const event: Kind = (value, here, words) => {
 /** Shows what an option of an event does, whichever event that is in. */
 const eventOption: Kind = (value, here, words) => {
   const option = words.look.eventOptions.get(asText(value) ?? "");
-  return option ? asReceiver(here, words, () => words.effects(option, here, OPTION_WORDS)) : null;
+  // A mod's own pack doesn't have what only the base game's script points to.
+  if (!option) return [{ depth: here.depth, text: "What a choice in an event does.", unsure: true }];
+  return asReceiver(here, words, () => words.effects(option, here, OPTION_WORDS));
 };
 const OPTION_WORDS: ReadonlySet<string> = new Set(["name", "ai_chance", "trigger", "original_recipient_only", "exclusive", "fire_for_sender"]);
 

@@ -7,7 +7,9 @@ import type { NextConfig } from "next";
 function mapVersion(): string {
   const dir = path.join(process.cwd(), "public", "maps");
   const hash = createHash("sha256");
-  for (const name of readdirSync(dir).sort()) hash.update(name).update(readFileSync(path.join(dir, name)));
+  // Not the folders: what is in them (focus trees) has its own hash in its name.
+  const files = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile());
+  for (const name of files.map((entry) => entry.name).sort()) hash.update(name).update(readFileSync(path.join(dir, name)));
   return hash.digest("hex").slice(0, 12);
 }
 

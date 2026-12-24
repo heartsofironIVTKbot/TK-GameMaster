@@ -29,6 +29,8 @@ export interface Lookups {
    * doctrines, factions, research groups, military industrial organizations.
    * A technology without a line of its own is called what it unlocks. */
   names: Map<string, string>;
+  /** What a military industrial organization can learn, by the trait's token. */
+  companyTraits: Map<string, Block>;
   /** An advisor's id → who it is and what they do. */
   advisors: Map<string, Advisor>;
   /** Named modifiers a script can put on a relation or a power balance. */
@@ -51,6 +53,8 @@ export interface Lookups {
   hiddenModifiers: Set<string>;
   /** An event option scripts point to by its name → what it does. */
   eventOptions: Map<string, Block>;
+  /** Resource → which picture it is in the game's strip of them. */
+  resourceFrames: Map<string, number>;
   /** Tags that stand for whichever country fits at the time, such as the
    * China of the moment → how the game finds it. */
   tagAliases: Map<string, Block>;
@@ -132,11 +136,31 @@ async function loadNames(files: GameFiles): Promise<Map<string, string>> {
   return names;
 }
 
+async function loadCompanyTraits(files: GameFiles): Promise<Map<string, Block>> {
+  const trait: Want = { token: true, name: true, equipment_bonus: true, production_bonus: true, organization_modifier: true };
+  const companies = await files.parseFolder("common/military_industrial_organization/organizations", { "*": { trait, add_trait: trait, override_trait: trait } });
+  const found = new Map<string, Block>();
+  for (const [, company] of named(companies)) {
+    for (const kind of ["trait", "add_trait"]) for (const block of company.blocks(kind)) found.set(block.text("token") ?? "", block);
+  }
+  // Those of one company only say what is different there, often no more than
+  // the place in its tree.
+  for (const [, company] of named(companies)) {
+    for (const block of company.blocks("override_trait")) {
+      const token = block.text("token") ?? "";
+      if (!found.has(token)) found.set(token, block);
+    }
+  }
+  return found;
+}
+
+/** One person can have several versions, each with its own name and roles. */
+export const versionsOf = (character: Block): Block[] => [character, ...character.blocks("instance")];
+
 function advisorsIn(characters: readonly [string, Block][]): Map<string, Advisor> {
   const advisors = new Map<string, Advisor>();
   for (const [character, block] of characters) {
-    // One person can have several versions, each with its own roles.
-    for (const version of [block, ...block.blocks("instance")]) {
+    for (const version of versionsOf(block)) {
       for (const role of version.blocks("advisor")) advisors.set(role.text("idea_token") ?? character, { character, role });
     }
   }
@@ -147,7 +171,7 @@ function oldIdsIn(characters: readonly [string, Block][]): Map<string, Commander
   const ids = new Map<string, Commander>();
   const twice = new Set<string>();
   for (const [character, block] of characters) {
-    for (const version of [block, ...block.blocks("instance")]) {
+    for (const version of versionsOf(block)) {
       for (const [role, about] of version.entries()) {
         const id = role !== null && about instanceof Block ? about.text("legacy_id") : undefined;
         if (!id || !/^\d+$/.test(id)) continue;
@@ -195,15 +219,20 @@ async function loadEventOptions(files: GameFiles, events: readonly Block[]): Pro
     for (const bytes of await files.readAll(files.list(folder, ".txt"))) for (const name of optionsNamedIn(bytes)) wanted.add(name);
   }
   const found = new Map<string, Block>();
+  const settled = new Set<string>();
   const ids = eventsOf(wanted);
   // In the same order as `events`, which only has what a title needs.
   const paths = files.inLoadOrder(files.list("events", ".txt"));
   const useful = paths.filter((_path, index) => events[index]?.values.some((event) => event instanceof Block && ids.has(event.text("id") ?? "")));
   for (const bytes of await files.readAll(useful)) {
-    for (const event of parseGameFile(bytes, { "*": { option: true } }).values) {
-      for (const option of event instanceof Block ? event.blocks("option") : []) {
+    for (const event of parseGameFile(bytes, { "*": { id: true, option: true } }).values) {
+      if (!(event instanceof Block)) continue;
+      for (const option of event.blocks("option")) {
         const name = nameOfOption(option);
-        if (wanted.has(name)) found.set(name, option);
+        // Other events may use the same words for a choice of their own.
+        const isIts = name.replace(/\.[^.]*$/, "") === event.text("id");
+        if (wanted.has(name) && (isIts || !settled.has(name))) found.set(name, option);
+        if (isIts) settled.add(name);
       }
     }
   }
@@ -254,7 +283,7 @@ export function constantsIn(files: readonly Block[]): Map<string, string> {
 export async function loadLookups(files: GameFiles): Promise<Lookups> {
   const [
     effects, characters, opinions, events, decisions, categories, unitTraits, technologies, constants, modifiers, powerBalances, ideologies,
-    names, stateOfProvince, buildings, ownModifiers, startLists, aliases,
+    names, companyTraits, stateOfProvince, buildings, resources, ownModifiers, startLists, aliases,
   ] = await Promise.all([
     files.parseFolder("common/scripted_effects"),
     files.parseFolder("common/characters"),
@@ -269,8 +298,10 @@ export async function loadLookups(files: GameFiles): Promise<Lookups> {
     files.parseFolder("common/bop"),
     files.parseFolder("common/ideologies", { ideologies: { "*": { types: { "*": { color: true } } } } }),
     loadNames(files),
+    loadCompanyTraits(files),
     loadProvinces(files),
-    files.parseFolder("common/buildings", { buildings: { "*": { level_cap: true, state_modifiers: true, country_modifiers: true } } }),
+    files.parseFolder("common/buildings", { buildings: { "*": { icon_frame: true, special_icon: true, tags: true, level_cap: true, state_modifiers: true, country_modifiers: true } } }),
+    files.parseFolder("common/resources"),
     files.parseFolder("common/modifier_definitions"),
     loadStartLists(files),
     files.parseFolder("common/country_tag_aliases"),
@@ -305,12 +336,14 @@ export async function loadLookups(files: GameFiles): Promise<Lookups> {
     technologies: new Map(inside(technologies, "technologies")),
     constants: constantsIn(constants),
     names,
+    companyTraits,
     advisors: advisorsIn(people),
     oldIds: oldIdsIn(people),
     modifiers: new Map(named(modifiers)),
     powerBalances: new Map(named(powerBalances)),
     ownModifiers: new Map(named(ownModifiers)),
     buildings: new Map(inside(buildings, "buildings")),
+    resourceFrames: new Map(inside(resources, "resources").map(([id, resource]) => [id, resource.number("icon_frame") ?? 0])),
     ideologyOf,
     stateOfProvince,
     startLists,

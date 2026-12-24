@@ -1,0 +1,34 @@
+// What the focus window shows. The built-in maps' trees are files made by
+// scripts/build-focus-trees.mjs; the reader's own types stay the source.
+import type { Plates } from "../mapReader/focusTrees.ts";
+import type { FocusEntry, NationFocuses } from "../mapReader/focusTexts.ts";
+import type { TipLine } from "../mapReader/tooltip.ts";
+
+export type { FocusEntry, Plates, TipLine };
+
+/** The game's search filters, such as Industry. Its picture may be missing. */
+export interface FocusFilter {
+  id: string;
+  name: string;
+  icon: string | null;
+}
+
+/** The small icons inside the texts, all in one picture. */
+export interface TextIcons {
+  sheet: string;
+  /** Width and height of the whole picture. */
+  size: [number, number];
+  /** Icon → where it is in there: x, y, width, height, and how high it is shown. */
+  places: Record<string, [number, number, number, number, number]>;
+}
+
+/** One nation's tree. Every picture is a name that `picture` of the source
+ * the tree came from turns into an address. */
+export interface FocusTree extends NationFocuses {
+  /** The plates under the names; "" are the usual ones. */
+  plates: Record<string, Plates<string | null>>;
+  /** Those the tree uses, the most used first. */
+  filterList: FocusFilter[];
+  /** Those the tree's texts use. */
+  textIcons: TextIcons;
+}

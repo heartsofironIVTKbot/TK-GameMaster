@@ -4,7 +4,7 @@ import { asText, Block, type Value } from "./block.ts";
 import {
   country, countryName, fill, named, nameOf, number, numberOf, own, part, sentence, thisCountry, thisState, upOrDown, type Get,
 } from "./effectParts.ts";
-import { equipmentName, giftLines, giftsOf, inside, unitLines, withList } from "./ideaWords.ts";
+import { companyGifts, equipmentName, giftLines, giftsOf, inside, unitLines, withList } from "./ideaWords.ts";
 import { formatNumber, paint, type Fillings, type Scope } from "./tooltip.ts";
 import type { Here, Kind, Words } from "./words.ts";
 
@@ -164,6 +164,25 @@ const equipmentBonus: Kind = (value, here, words) => {
   const idea = new Block();
   idea.push("equipment_bonus", bonus);
   return giftLines(giftsOf(idea, words, here), words, here);
+};
+
+/** The trait's own name comes first, and of each the one for this country. */
+const itsTrait: Get = (value, _here, words) => {
+  const id = value instanceof Block ? value.text("trait") : asText(value);
+  if (!id) return undefined;
+  const { tip, look } = words;
+  const names = [look.companyTraits.get(id)?.text("name"), id].flatMap((name) => (name ? [`${tip.root.tag}_${name}`, name] : []));
+  return tip.nameFor(id, ...names.filter((name) => tip.has(name)));
+};
+
+/** "Unlock Trait X (Reliability: +5%)" */
+const companyTrait: Kind = (value, here, words, key) => {
+  const said = sentence("EFFECT_MIO_UNLOCK_TRAIT", { TRAIT: itsTrait })(value, here, words, key);
+  const [id, shown] = value instanceof Block ? [value.text("trait"), value.text("show_modifiers") !== "no"] : [asText(value), true];
+  const trait = words.look.companyTraits.get(id ?? "");
+  if (said?.length !== 1 || !trait || !shown) return said;
+  const given = giftLines(companyGifts(trait, words, here), words, here).filter((line) => !line.unsure).map(({ text }) => text);
+  return given.length > 0 ? [{ ...said[0], text: `${said[0].text} (${given.join(", ")})` }] : said;
 };
 
 const designDiscount: Kind = (value, here, words) => {
@@ -420,8 +439,8 @@ export const FORCE_EFFECTS: Record<string, Kind> = {
   add_mio_size_up_requirement_factor: amount("EFFECT_MIO_ADD_SIZEUP_REQUIREMENT_FACTOR"),
   set_mio_name_key: sentence("EFFECT_MIO_SET_NAME_KEY", { NAME: named("name") }),
   set_mio_icon: sentence("EFFECT_MIO_SET_ICON"),
-  complete_mio_trait: sentence("EFFECT_MIO_COMPLETE_TRAIT", { TRAIT: named("trait") }),
-  unlock_mio_trait_tooltip: sentence("EFFECT_MIO_UNLOCK_TRAIT", { TRAIT: named("trait") }),
+  complete_mio_trait: sentence("EFFECT_MIO_COMPLETE_TRAIT", { TRAIT: itsTrait }),
+  unlock_mio_trait_tooltip: companyTrait,
   unlock_military_industrial_organization_tooltip: sentence("EFFECT_MIO_UNLOCK_MIO", { NAME: named("mio", "organization") }),
   show_mio_tooltip: sentence("EFFECT_SHOW_MIO_TOOLTIP_MIO_NAME", { NAME: named("mio", "organization") }),
   unlock_mio_policy_tooltip: sentence("EFFECT_MIO_UNLOCK_POLICY", { NAME: named("policy") }),

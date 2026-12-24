@@ -7,6 +7,7 @@ import { settled, wordsForCondition } from "./conditionKinds.ts";
 import { conditionScope } from "./conditionScopes.ts";
 import { EFFECT_KINDS, effectScope, SILENT_EFFECTS } from "./effectKinds.ts";
 import { FocusMemory, verdict } from "./focusMemory.ts";
+import { LineIcons } from "./lineIcons.ts";
 import type { Lookups } from "./lookups.ts";
 import { toLines, type Fillings, type Scope, type TipLine, type Tooltip } from "./tooltip.ts";
 
@@ -28,6 +29,8 @@ export interface Here {
   hidden?: boolean;
   /** Who is meant is left out: "A random state:" and not where. */
   brief?: boolean;
+  /** The outermost conditions say whether they are met. */
+  marks?: boolean;
 }
 
 /** One part of an `if` chain; the `else` has no limit. */
@@ -64,6 +67,7 @@ const HOLDS_A_COUNTRY = ["variable", "global_event_target", "event_target"];
 export class Words {
   readonly tip: Tooltip;
   readonly look: Lookups;
+  readonly icons: LineIcons;
   /** Every kind there were no words for → how often. For tests and tools. */
   readonly missing = new Map<string, number>();
   /** What the script of the present focus has worked out so far. */
@@ -71,9 +75,10 @@ export class Words {
   /** Hidden instructions followed so far in the present focus. */
   private followed = 0;
 
-  constructor(tip: Tooltip, look: Lookups) {
+  constructor(tip: Tooltip, look: Lookups, icons = new LineIcons(tip.world.defs, look)) {
     this.tip = tip;
     this.look = look;
+    this.icons = icons;
     this.memory = new FocusMemory(this);
     tip.knows = this.memory;
     tip.world = { ...tip.world, whoIs: (tag) => this.whoIs(tag) };
@@ -225,7 +230,11 @@ export class Words {
     if (here.hidden) this.followed++;
     if (SILENT_EFFECTS.has(kind)) return [];
     const words = EFFECT_KINDS[kind];
-    if (words) return words(value, here, this, key) ?? [this.unknown(key, here)];
+    if (words) {
+      const lines = words(value, here, this, key);
+      if (!lines) return [this.unknown(key, here)];
+      return here.hidden || lines.length === 0 ? lines : [LineIcons.put(lines[0], this.icons.effect(kind, value)), ...lines.slice(1)];
+    }
     const scripted = this.look.scriptedEffects.get(key);
     if (scripted) {
       if (asText(value) === "no") return [];
@@ -268,6 +277,25 @@ export class Words {
     return this.list(block, false, here, skip);
   }
 
+  /** What a focus asks for, each condition with whether it is met. */
+  asked(block: Block): TipLine[] {
+    return this.conditions(block, { ...this.begin(), marks: true });
+  }
+
+  /** Whether all of that is met for sure, going by the same answers. */
+  meets(block: Block): boolean {
+    const here = this.begin();
+    return this.memory.justAsking(() => this.holds(block, here)) === true;
+  }
+
+  /** Whether one condition of a list is met; undefined when nobody can know. */
+  private isMet(key: string, value: Value, here: Here): boolean | undefined {
+    const one = key === "if" && value instanceof Block ? value : new Block();
+    if (one !== value) one.push(key, value);
+    const answer = this.memory.justAsking(() => this.holds(one, here));
+    return answer === null ? undefined : answer !== (here.not ?? false);
+  }
+
   /** A list of conditions: all of them count, or one of them is enough.
    * Inside a NOT it is the other way around: not (A or B) is the same as not A
    * and not B. A title says which of the two it is where it changes. */
@@ -287,7 +315,13 @@ export class Words {
     const items = open.length === 0 && any ? all : open;
     const titled = items.length > 1 && any !== (here.any ?? false);
     const inner = titled ? { ...here, any, depth: here.depth + 1 } : here;
-    const found = withoutRepeats(items.map(([key, value]) => ({ key, lines: this.condition(key, value, inner) })));
+    const found = withoutRepeats(items.map(([key, value]) => {
+      const met = inner.marks && inner.depth === 0 ? this.isMet(key, value, inner) : undefined;
+      const lines = this.condition(key, value, inner);
+      // A condition of the mod's own that was opened has marks inside.
+      if (met === undefined || lines.length === 0 || lines.some((line) => line.met !== undefined)) return { key, lines };
+      return { key, lines: [{ ...lines[0], met }, ...lines.slice(1)] };
+    }));
     if (!titled || found.length === 0) return found.flat();
     // Of a list where all count, a single visible one can stand alone.
     if (!any && found.length === 1) return found[0].map((line) => ({ ...line, depth: line.depth - 1 }));
@@ -319,10 +353,10 @@ export class Words {
   /** A sentence or, inside a NOT, the one for the opposite. Where a mod has
    * no opposite the game's "Not:" goes in front. */
   either(yes: Line | undefined, no: Line | undefined, here: Here): TipLine[] | null {
-    if (!here.not) return yes ? toLines(yes, here.depth) : null;
-    if (no) return toLines(no, here.depth);
+    if (!here.not) return yes ? toLines(yes, here.depth, true) : null;
+    if (no) return toLines(no, here.depth, true);
     if (!yes) return null;
-    const lines = toLines(yes, here.depth + 1);
+    const lines = toLines(yes, here.depth + 1, true);
     if (lines.length === 1) return [{ ...lines[0], depth: here.depth, text: `Not: ${lines[0].text}` }];
     return lines.length === 0 ? [] : [{ depth: here.depth, text: "Not:" }, ...lines];
   }
@@ -392,7 +426,7 @@ function failures(branches: readonly Branch[]): Block {
 function withoutRepeats(items: readonly { key: string; lines: TipLine[] }[]): TipLine[][] {
   const said = new Set<string>();
   return items.flatMap(({ key, lines }) => {
-    const text = JSON.stringify(lines);
+    const text = JSON.stringify(lines, ["depth", "text", "unsure"]);
     if (lines.length === 0 || (/^custom_\w+_tooltip$/i.test(key) && said.has(text))) return [];
     said.add(text);
     return [lines];

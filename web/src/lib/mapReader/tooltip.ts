@@ -8,15 +8,21 @@ import { effectValues, type Effect } from "./effects.ts";
 import { modifierText } from "./modifierWords.ts";
 import type { SaveCountry, SaveFaction, SaveState } from "./saveData.ts";
 import { finishText } from "./scriptedText.ts";
+import { textIcon } from "./sprites.ts";
 
 /** One line as players read it. The text keeps the game's color codes
- * (§Y…§!), which the page turns into colors. */
+ * (§Y…§!) and its icons (£{pol_power}), which the page turns into colors and
+ * pictures. */
 export interface TipLine {
   /** How far it is indented; 0 is not at all. */
   depth: number;
   text: string;
   /** The reader has no words for it, or can't know which wording applies. */
   unsure?: true;
+  /** Of a condition: whether it is met. Not given: can't be known. */
+  met?: boolean;
+  /** Written like an item of a list; see `stepIn`. */
+  spaced?: true;
 }
 
 /** Who or what an instruction is about. A null means "one we can't name",
@@ -44,6 +50,8 @@ export interface Knowledge {
   describe(formatter: string, id: string): Filled | undefined;
   /** "Caps Income: +5%", for a kind of modifier the mod has made up itself. */
   ownModifier(key: string, value: number): string | undefined;
+  /** An icon for a modifier whose text has none; may be empty. */
+  modifierIcon(key: string): string;
   /** The localisation key a file gives as the name of this doctrine and the like. */
   nameKey(id: string): string | undefined;
 }
@@ -54,16 +62,21 @@ export interface Filled {
   sure: boolean;
   /** Of a text of several lines, those with something missing. Not given: any may be one. */
   gaps?: readonly string[];
+  /** Written like an item of a list, see AS_ITEM. */
+  spaced?: true;
 }
 
 export type NameForm = "name" | "adjective" | "definite";
 
 const TAG = /^[A-Z][A-Z0-9]{2}$/;
 const PLACE = /\$([A-Za-z0-9_.@\-]+)(?:\|([^$]*))?\$/g;
+/** With a space in front, or an icon and a space: how mods write the items of
+ * a list below its title. */
+const AS_ITEM = /^(?:£\{[^}]*\})?[ \t]/;
 const COMMAND = /\[([^[\]]*)\]/g;
 /** £icon and @TAG flags: pictures inside a line. A flag is always three
  * letters long, whatever follows: "@POLPoland". */
-const PICTURES = /£[A-Za-z0-9_|]+(?:£(?![A-Za-z0-9_]))?|@[A-Z][A-Z0-9]{2}/g;
+const PICTURES = /£([A-Za-z0-9_|]+)(?:£(?![A-Za-z0-9_]))?|@[A-Z][A-Z0-9]{2}/g;
 /** `@$TAG$`: a flag again, chosen by a filling. */
 const FLAG_PLACE = /@\$[A-Za-z0-9_]+\$/g;
 const COLOR_LETTER = /[YHGRBWLTCOgbt]/;
@@ -97,7 +110,7 @@ export function formatNumber(value: number, format = ""): string {
   const [size, unit] = !format.includes("*") || Math.abs(full) < 1000 ? [1, ""] : Math.abs(full) < 1e6 ? [1000, "K"] : [1e6, "M"];
   const shown = full / size;
   const decimals = digits === undefined ? 2 : Number(digits);
-  let text = Math.abs(shown).toFixed(decimals);
+  let text = rounded(Math.abs(shown), decimals);
   if (text.includes(".")) text = text.replace(/\.?0+$/, "");
   const zero = Number(text) === 0;
   // A plus sign only where the game writes one; a minus always.
@@ -106,6 +119,14 @@ export function formatNumber(value: number, format = ""): string {
   const letter = COLOR_LETTER.exec(format)?.[0];
   if (/[+-]/.test(format) && !zero) return paint(whole, value > 0 === !format.includes("-") ? "G" : "R");
   return letter ? paint(whole, letter) : whole;
+}
+
+/** As the game rounds: what is exactly halfway goes to the even digit, 0.25 to
+ * 0.2. Halfway there is only at eighths, quarters and the like. */
+function rounded(size: number, decimals: number): string {
+  const halfway = (size * 2 ** (decimals + 1)) % 2 === 1;
+  const below = Math.floor(size * 10 ** decimals);
+  return halfway && below % 2 === 0 ? (below / 10 ** decimals).toFixed(decimals) : size.toFixed(decimals);
 }
 
 export const paint = (text: string, color: string) => (text ? `§${color}${text}§!` : text);
@@ -292,7 +313,7 @@ export class Tooltip {
     const key = (value.text("localization_key") ?? value.text("localisation_key") ?? "") + ending;
     const raw = this.world.defs.loc.raw(key);
     const line = raw === undefined ? this.formatted(key) : this.fill(this.withCodes(raw, codes), fillings, scope, prev, nested);
-    return line && { text: line.text, sure: line.sure && sure, ...(sure && line.gaps && { gaps: line.gaps }) };
+    return line && { text: line.text, sure: line.sure && sure, ...(sure && line.gaps && { gaps: line.gaps }), ...(line.spaced && { spaced: true as const }) };
   }
 
   /** `idea_desc|x` instead of a line's name. */
@@ -348,18 +369,23 @@ export class Tooltip {
     // Inside another line its line breaks count: "\n- Poland\n- Finland".
     return nested > 0
       ? { text: text.replace(/^[ \t]+|[ \t]+(?=(?:§!)?$)/g, ""), sure }
-      : { text: text.trim().replace(/^((?:§.)*)that (country|state)/, "$1That $2"), sure, ...gaps };
+      : { text: text.trim().replace(/^((?:§.|£\{[^}]*\} ?)*)that (country|state)/, "$1That $2"), sure, ...gaps, ...(AS_ITEM.test(text) && { spaced: true as const }) };
   }
 
-  /** Without the marks of gaps, pictures and double spaces. */
+  /** Without the marks of gaps, flags and double spaces. The icons stay, see
+   * TEXT_ICON. */
   private tidy(text: string): string {
     return text
       .replace(BARE_GAP, `$1${this.gap}`)
       .replaceAll(GAP, "")
-      .replace(PICTURES, "")
+      .replace(PICTURES, (_whole, icon: string | undefined) => (icon ? textIcon(icon, this.world.defs) : ""))
+      // "Max. Command Power increase (£command_power ): …"
+      .replace(/\(\s+(?=£\{)|(?<=£\{[^}]*\})\s+(?=\))/g, (gap) => gap.trim())
       .replace(/\$\$/g, "$")
       .replace(/\\n/g, "\n")
       .replace(/\\"/g, '"')
+      // "§H    Hills§!: Attack": a list item like the "    Hills" above it.
+      .replace(/^((?:§[^!])+)([ \t]{2,})/gm, "$2$1")
       .replace(/[ \t]{2,}/g, " ")
       // The gap a picture leaves behind: "by §Y Poland§!".
       .replace(/(^|\s)((?:§[^!])+) /gm, "$1$2")
@@ -514,9 +540,10 @@ export class Tooltip {
   modifierLines(values: readonly [string, number][], depth: number): TipLine[] {
     return values.flatMap(([key, value]) => {
       const own = this.knows?.ownModifier(key, value);
-      if (own !== undefined) return own === "" ? [] : [{ depth, text: own }];
-      const { text, sure } = modifierText(key, value, this);
-      return text === "" ? [] : [{ depth, text, ...(!sure && { unsure: true as const }) }];
+      const { text, sure } = own === undefined ? modifierText(key, value, this) : { text: own, sure: true };
+      if (text === "") return [];
+      const icon = text.includes("£{") ? "" : (this.knows?.modifierIcon(key) ?? "");
+      return [{ depth, text: icon ? `${icon} ${text}` : text, ...(!sure && { unsure: true as const }) }];
     });
   }
 
@@ -539,16 +566,27 @@ export function effectValue({ value, percent, kind, decimals, yellow }: Effect):
 /** "can replace §Y§! within": the name that belongs there is only known in a running game. */
 const HOLE = /(?:^|[\s(])§[YH]§!(?=[\s,.:;)]|§!|$)/;
 
-/** Text with line breaks → one tooltip line each. */
-export function toLines({ text, sure, gaps = [] }: Filled, depth: number): TipLine[] {
-  const lines = text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.replace(/§./g, "") !== "");
+/** Text with line breaks → one tooltip line each. `own`: written by the mod,
+ * where a space in front means something (see `stepIn`). In the game's own
+ * sentences it is what a picture leaves behind. */
+export function toLines({ text, sure, gaps = [], spaced }: Filled, depth: number, own = false): TipLine[] {
+  const written = text.split("\n").filter((line) => line.replace(/§./g, "").trim() !== "");
+  const lines = written.map((line) => line.trim());
   // Where nothing is left of a line with a gap, the others can't stand for sure.
   const known = gaps.length > 0 && gaps.every((gap) => lines.includes(gap));
   const isOpen = (line: string) => HOLE.test(line) || (!sure && (!known || gaps.includes(line)));
-  return lines.map((line) => ({ depth, text: line, ...(isOpen(line) && { unsure: true as const }) }));
+  return lines.map((line, index) => ({ depth, text: line, ...(isOpen(line) && { unsure: true as const }), ...(own && ((index === 0 && spaced) || AS_ITEM.test(written[index])) && { spaced: true as const }) }));
+}
+
+/** Mods write what belongs to "Modify Army by:" as lines of their own with a
+ * space in front. Those go one step in. */
+export function stepIn(lines: readonly TipLine[]): TipLine[] {
+  let title: number | null = null;
+  return lines.map(({ spaced, ...line }) => {
+    if (spaced && title === line.depth) return { ...line, depth: line.depth + 1 };
+    title = /:(?:§.)*$/.test(line.text) ? line.depth : null;
+    return line;
+  });
 }
 
 /** `{ GER SOV }` and a plain `GER` both occur. */

@@ -11,6 +11,8 @@ export interface World {
   defs: Definitions;
   /** State → continent; only known when reading the mod's map files. */
   continentOf?: ReadonlyMap<number, string>;
+  /** States at the sea; also from the map files. */
+  coastal?: ReadonlySet<number>;
   /** The mod's own list of states: whose cores they are, which are impassable. */
   states?: ReadonlyMap<number, StateDefinition>;
   /** The country a tag of common/country_tag_aliases stands for just now.
@@ -167,11 +169,32 @@ function compare(left: number, sign: string | undefined, right: number): boolean
   return same || (sign === "<=" && left < right) || (sign === ">=" && left > right);
 }
 
+/** The answer when the number that was compared is only the most it can be. */
+function atMost(answer: Answer, asked = ""): Answer {
+  if (asked.startsWith(">")) return answer === false ? false : null;
+  return asked.startsWith("<") && answer ? true : null;
+}
+
 /** `>0.5` against a number we know. Null when it asks for a variable. */
 function measure(left: number | undefined, value: Value | undefined): Answer {
   const [, sign, text] = COMPARISON.exec(asText(value) ?? "") ?? [];
   const right = asNumber(text);
   return left === undefined || right === undefined ? null : compare(left, sign, right);
+}
+
+/** `var:GER.x^3@SOV` → x */
+export const lastName = (word: string) => word.toLowerCase().replace(/^[<>=!]+/, "").replace(/[\^@?].*$/, "").replace(/^.*[.:]/, "");
+
+/** `= some_flag`, or `{ flag = some_flag days > 30 }`, which can also ask for
+ * its value and its date. */
+function hasFlag(flags: ReadonlySet<string>, value: Value, { save }: World, exact: boolean): Answer {
+  const inside = value instanceof Block ? value : null;
+  const flag = (inside ? inside.text("flag") : asText(value)) ?? "";
+  if (!flags.has(flag)) return exact && save.maybeSet?.has(lastName(flag)) ? null : false;
+  if (!inside || ["days", "value", "date"].every((key) => inside.get(key) === undefined)) return true;
+  // On the first day every flag was set just now.
+  const days = save.format === "files" ? measure(0, inside.get("days")) : null;
+  return days === false || (inside.get("value") === undefined && inside.get("date") === undefined) ? days : null;
 }
 
 /** What means the same for a country, a state and anyone else. Undefined: it
@@ -193,7 +216,7 @@ function checkCommon(key: string, value: Value, world: World, ask: Ask): Answer 
     case "always":
       return text === "yes";
     case "has_global_flag":
-      return world.save.globalFlags.has(inside ? (inside.text("flag") ?? "") : text);
+      return hasFlag(world.save.globalFlags, value, world, ask.exact);
     case "has_dlc":
       return true;
     case "is_debug":
@@ -237,11 +260,19 @@ function check(key: string, value: Value, country: SaveCountry, world: World, de
     case "has_cosmetic_tag":
       return country.cosmeticTag === text;
     case "has_country_flag":
-      return inside ? country.flags.has(inside.text("flag") ?? "") : country.flags.has(text);
+      return hasFlag(country.flags, value, world, around !== undefined);
     case "has_idea":
       return country.ideas.includes(text);
     case "has_dynamic_modifier":
       return inside && country.dynamicModifiers.some((entry) => entry.key === inside.text("modifier"));
+    // Nothing known of divisions that are there means their size isn't.
+    case "has_army_manpower": {
+      if (!inside || inside.text("type") || (country.manpower === 0 && country.divisions > 0)) return null;
+      const size = inside.get("size");
+      const enough = measure(country.manpower, size);
+      // Many divisions aren't full yet when a game starts.
+      return world.save.format === "files" && country.divisions > 0 ? atMost(enough, asText(size)) : enough;
+    }
     case "has_completed_focus":
       return country.focuses.has(text);
     case "has_focus_tree":
@@ -277,6 +308,11 @@ function check(key: string, value: Value, country: SaveCountry, world: World, de
       return (around !== undefined || key === "exists") && yes(true);
     case "check_variable":
       return inside && checkVariable(inside, country, world, around);
+    case "has_variable": {
+      const found = variableOf(text, country, world, around);
+      // A save doesn't keep every kind of variable in a way that can be read.
+      return found === null || (found === undefined && world.save.format !== "files") ? null : found !== undefined;
+    }
     case "is_ai":
       return yes(country.tag !== world.save.player);
     case "is_dynamic_country":
@@ -423,6 +459,8 @@ function groupOf(kind: string, inside: Block, here: string | number, world: Worl
   const { countries, states } = world.save;
   const country = typeof here === "string" ? countries.get(here) : undefined;
   const tags = (fits: (other: SaveCountry) => boolean) => [...countries.values()].filter(fits).map((other) => other.tag);
+  /** Also when they aren't on the map: scripts ask whether they exist. */
+  const from = (originals: readonly string[]) => [...new Set([...originals, ...tags((other) => originals.includes(other.originalTag))])];
   const listed = (key: string) => inside.block(key)?.items().map((item) => asText(item) ?? "").map((word) => tagOf(word, world) ?? word);
   switch (kind) {
     case "state": return states.map((state) => state.id);
@@ -430,16 +468,17 @@ function groupOf(kind: string, inside: Block, here: string | number, world: Worl
     case "country_of": return listed("target") ?? null;
     case "country_with_original_tag": {
       const original = inside.text("original_tag_to_check") ?? "";
-      return TAG.test(original) ? tags((other) => other.originalTag === original) : null;
+      return TAG.test(original) ? from([original]) : null;
     }
-    case "country_with_original_tag_of": return listed("target") ? tags((other) => listed("target")!.includes(other.originalTag)) : null;
-    case "other_country_with_original_tag_of":
-      return listed("target") ? tags((other) => other.tag !== here && listed("target")!.includes(other.originalTag)) : null;
+    case "country_with_original_tag_of": return listed("target") ? from(listed("target")!) : null;
+    case "other_country_with_original_tag_of": return listed("target") ? from(listed("target")!).filter((tag) => tag !== here) : null;
   }
   if (!country) return null;
   switch (kind) {
     case "owned_state": return states.filter((state) => state.owner === country.tag).map((state) => state.id);
     case "controlled_state": return states.filter((state) => controllerOf(state) === country.tag).map((state) => state.id);
+    // Whose core a state is changes during the game and isn't read from saves.
+    case "core_state": return world.save.format === "files" && world.states ? [...world.states.values()].filter((state) => coresOf(state).includes(country.tag)).map((state) => state.id) : null;
     case "subject_country": return tags((other) => other.overlord === country.tag);
     case "allied_country": return tags((other) => other.tag !== country.tag && areAllied(country, other, world));
     // Who fights whom isn't known, only who fights at all.
@@ -467,7 +506,10 @@ function checkGroup(key: string, inside: Block, here: string | number, world: Wo
   function* found() {
     for (const member of members!) yield holdsAt(member, rest, here, world, depth, around);
   }
-  return which.toLowerCase() === "any" ? some(found()) : every(found());
+  if (which.toLowerCase() !== "any") return every(found());
+  const answer = some(found());
+  // The states' own files need not name every core.
+  return answer === false && kind.toLowerCase() === "core_state" ? null : answer;
 }
 
 /** Building → which ones count. */
@@ -518,15 +560,17 @@ function checkFromHere(key: string, value: Value, country: SaveCountry, world: W
     case "has_war_with": return about((tag) => (isAtWar(country) && countries.has(tag) && isAtWar(countries.get(tag)!) ? null : false));
     case "has_offensive_war": return yes(country.attacking);
     case "has_defensive_war": return yes(country.defending);
+    // Then there are two of them.
+    case "has_civil_war": return yes([...countries.values()].some((other) => other.tag !== country.tag && other.originalTag === country.originalTag && isAtWar(other)) && isAtWar(country) ? null : false);
     // None of these without a war.
     case "has_war_with_major":
-    case "has_civil_war":
     case "has_capitulated":
     case "is_government_in_exile": return yes(isAtWar(country) ? null : false);
     case "surrender_progress": return isAtWar(country) ? null : measure(0, value);
     case "owns_state": return inState((state) => state.owner === country.tag);
     case "controls_state": return inState((state) => controllerOf(state) === country.tag);
     case "has_full_control_of_state": return inState((state) => isFullyHeldBy(country.tag, state, world));
+    case "num_divisions": return measure(country.divisions, value);
     case "num_subjects": return measure([...countries.values()].filter((other) => other.overlord === country.tag).length, value);
     case "num_of_controlled_states": return measure(states.filter((state) => controllerOf(state) === country.tag).length, value);
     case "num_faction_members": return measure(factionOf(country.tag, world)?.members.length ?? 0, value);
@@ -534,15 +578,18 @@ function checkFromHere(key: string, value: Value, country: SaveCountry, world: W
     case "has_dynamic_modifier": return country.dynamicModifiers.some((entry) => entry.key === text);
     case "has_country_leader_with_trait": return leaderOf(country)?.traits.includes(text) ?? null;
   }
-  if (world.defs.ideologies.has(key)) return measure((country.parties.find((party) => party.key === key)?.popularity ?? 0) / 100, value);
+  if (world.defs.ideologies.has(key)) {
+    const share = (country.parties.find((party) => party.key === key)?.popularity ?? 0) / 100;
+    // The game starts a hair above or below what the files say.
+    const asked = asNumber(COMPARISON.exec(text)?.[2]);
+    return world.save.format === "files" && share > 0 && asked !== undefined && Math.abs(share - asked) < 0.0005 ? null : measure(share, value);
+  }
   if (Object.hasOwn(FACTORIES, kind)) {
     // Not every factory in a colony or an occupied state counts, so what
     // stands there is only the most it can be. Subjects may add some.
     if ([...countries.values()].some((other) => other.overlord === country.tag)) return null;
     const there = states.filter((state) => controllerOf(state) === country.tag).flatMap((state) => FACTORIES[kind].map((name) => state.buildings[name] ?? 0));
-    const enough = measure(there.reduce((sum, count) => sum + count, 0), value);
-    if (text.startsWith(">")) return enough === false ? false : null;
-    return text.startsWith("<") && enough ? true : null;
+    return atMost(measure(there.reduce((sum, count) => sum + count, 0), value), text);
   }
   return undefined;
 }
@@ -577,6 +624,7 @@ function checkState(key: string, value: Value, state: SaveState, world: World, d
     case "is_capital": return yes([...world.save.countries.values()].some((country) => country.capital === state.id && country.tag === state.owner));
     case "impassable": return definition ? yes(definition.impassable) : null;
     case "is_core_of": return by((tag) => isCoreOf(tag, definition, world));
+    case "is_coastal": return world.coastal ? yes(world.coastal.has(state.id)) : null;
     case "is_on_continent": {
       const continent = world.continentOf?.get(state.id);
       return continent === undefined ? null : continent === text;
@@ -586,12 +634,13 @@ function checkState(key: string, value: Value, state: SaveState, world: World, d
   return checkScripted(key, value, world, depth, (trigger) => holdsInState(trigger, state.id, world, around, depth + 1));
 }
 
+const coresOf = ({ history }: StateDefinition) => (history?.all("add_core_of") ?? []).map((core) => asText(core));
+
 /** Whose core a state is changes during the game and isn't read from saves.
  * Before that only its own file tells, which need not be all of it. */
 function isCoreOf(tag: string, definition: StateDefinition | undefined, world: World): Answer {
   if (world.save.format !== "files" || !definition?.history) return null;
-  const cores = definition.history.all("add_core_of").map((core) => asText(core));
-  return cores.includes(tag) ? true : null;
+  return coresOf(definition).includes(tag) ? true : null;
 }
 
 /** `>1936.1.1` style comparisons. */
@@ -630,6 +679,17 @@ const SIGNS: Record<string, string> = {
   equals: "=", not_equals: "!=", less_than: "<", less_than_or_equals: "<=", greater_than: ">", greater_than_or_equals: ">=",
 };
 
+/** What the game counts itself, where the answer is on the map. */
+function countedBy(name: string, country: SaveCountry, { save }: World): number | undefined {
+  const count = (fits: (state: SaveState) => boolean) => save.states.filter(fits).length;
+  switch (name.toLowerCase()) {
+    case "num_owned_states": return count((state) => state.owner === country.tag);
+    case "num_controlled_states": return count((state) => controllerOf(state) === country.tag);
+    case "num_owned_controlled_states": return count((state) => state.owner === country.tag && controllerOf(state) === country.tag);
+  }
+  return undefined;
+}
+
 /** A number, or what a variable holds; `x?5` is 5 while x isn't set.
  * Undefined: nobody has set it. Null: nobody can tell. */
 function variableOf(word: string, country: SaveCountry, world: World, around?: Around): number | null | undefined {
@@ -643,17 +703,20 @@ function variableOf(word: string, country: SaveCountry, world: World, around?: A
     const owner = whose === country.tag ? country : typeof whose === "string" ? world.save.countries.get(whose) : undefined;
     return owner ? variableOf(name.slice(dot + 1), owner, world, around) : null;
   }
-  const known = country.variables[name] ?? country.variables[name.toLowerCase()];
+  const known = country.variables[name] ?? country.variables[name.toLowerCase()] ?? (around && countedBy(name, country, world));
+  if (known === undefined && around && world.save.maybeSet?.has(lastName(name))) return null;
   return known ?? asNumber(otherwise) ?? (around && NOT_OURS.test(name) ? null : undefined);
 }
 
-/** `{ x > 5 }`, `{ x = other }` or `{ var = x value = 5 compare = less_than }`. */
+/** `{ x > 5 }`, `{ x = other }`, `{ x = 5 compare = less_than }` or `{ var = x
+ * value = 5 compare = less_than }`. */
 function checkVariable(test: Block, country: SaveCountry, world: World, around?: Around): Answer {
-  const [first, raw] = [...test.entries()].find(([key]) => key !== null && !/^tooltip$/i.test(key)) ?? [];
+  const [first, raw] = [...test.entries()].find(([key]) => key !== null && !/^(tooltip|compare)$/i.test(key)) ?? [];
   const isLong = test.text("var") !== undefined;
   const name = isLong ? test.text("var") : first;
   const [, short = "=", bare] = COMPARISON.exec(asText(raw) ?? "") ?? [];
-  const sign = isLong ? SIGNS[test.text("compare") ?? "equals"] : short;
+  const how = test.text("compare");
+  const sign = how !== undefined ? SIGNS[how] : isLong ? "=" : short;
   const asked = isLong ? test.text("value") : bare;
   if (!name || !asked || !sign) return null;
   const left = variableOf(name, country, world, around);

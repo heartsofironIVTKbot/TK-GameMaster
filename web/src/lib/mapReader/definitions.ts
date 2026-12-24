@@ -108,6 +108,7 @@ export interface Sprites {
 
 export async function loadSprites(files: GameFiles): Promise<Sprites> {
   const textures = new Map<string, string>();
+  const exists = (texture: string | undefined) => texture !== undefined && files.findImage(texture) !== null;
   const frames = new Map<string, number>();
   const paths = files.inLoadOrder(files.list("interface", ".gfx", true));
   for (const bytes of await files.readAll(paths)) {
@@ -124,7 +125,8 @@ export async function loadSprites(files: GameFiles): Promise<Sprites> {
           else if (lower === "texturefile") texture ??= asText(value);
           else if (lower === "noofframes") count = Number(asText(value));
         }
-        if (name && texture) textures.set(name, texture);
+        // The last one counts, unless its picture was never made.
+        if (name && texture && (!textures.has(name) || exists(texture) || !exists(textures.get(name)))) textures.set(name, texture);
         if (texture && Number.isInteger(count) && count > 1) frames.set(cleanPath(texture), count);
       }
     }

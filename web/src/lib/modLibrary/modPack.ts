@@ -60,11 +60,11 @@ const PICTURE_SPRITE = /^gfx_(idea|portrait)_/i;
 const NAMES_PICTURES = /^common\/(ideas|dynamic_modifiers|characters|scripted_effects)\//;
 const PICTURE_FIELD = /\b(?:picture|icon|large)\s*=\s*"?([^\s"{}]+)/g;
 /** `icon = GFX_x`, or `icon = { trigger = {…} value = GFX_x }`. */
-const ICON_FIELD = /\b(?:icon|value)\s*=\s*"?([^\s"{}]+)/g;
+const ICON_FIELD = /\b(?:icon|alternate_icon|alternate_icon_set|value|overlay|available|unavailable|completed)\s*=\s*"?([^\s"{}]+)/g;
 
 /** Focus icons. Every one a mod has, not only those of its own trees: other
  * mods on top of it use them too. */
-const ICON_FOLDER = /^gfx\/interface\/goals\//;
+const ICON_FOLDER = /^gfx\/interface\/(goals|focusview\/titlebar)\//;
 const ICON_SPRITE = /^gfx_(goal|focus)/i;
 
 /** What the parts of each kind of pack are called. */

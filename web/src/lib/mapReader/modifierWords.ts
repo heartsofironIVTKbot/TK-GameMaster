@@ -1,7 +1,8 @@
 // The line of a modifier for which the usual rules (effects.ts) have none.
 // The game writes one for every modifier, but its label often goes by another
 // name than the modifier itself, and mods write whole lines of their own.
-import { visibleEffects } from "./effects.ts";
+import { labelKeys, visibleEffects } from "./effects.ts";
+import { iconsInFront, withoutIcons } from "./sprites.ts";
 import { effectValue, formatNumber, type Tooltip } from "./tooltip.ts";
 
 /** Fields of a general's trait that are numbers and yet no modifiers. */
@@ -206,7 +207,8 @@ function text(key: string, value: number, tip: Tooltip): string | undefined {
   if (resource && !tip.has(`${key}_tt`)) {
     const start = /£/.test(tip.world.defs.loc.raw(key) ?? "") ? said(key) : undefined;
     const thing = tip.world.defs.resources.get(resource) ?? tip.nameFor(resource, `PRODUCTION_MATERIALS_${resource.toUpperCase()}`, key);
-    return `${start && start !== thing ? `${start} ` : ""}${thing}: ${formatNumber(value, "+=")}`;
+    const before = !start || withoutIcons(start).trim() === thing ? iconsInFront(start ?? "") : `${start} `;
+    return `${before}${thing}: ${formatNumber(value, "+=")}`;
   }
   const own = said(key) ?? said(`modifier_${key}`) ?? said(`MODIFIER_${key.toUpperCase()}`);
   // Some labels are a sentence: "We can't leave our faction right now."
@@ -217,6 +219,16 @@ function text(key: string, value: number, tip: Tooltip): string | undefined {
     if (id) return `${words.replace("~", `§Y${tip.nameFor(id, tip.knows?.nameKey(id) ?? id)}§!`)}: ${formatNumber(value, look)}`;
   }
   return undefined;
+}
+
+/** The label of a modifier with the icon the mod's text has in front of it. */
+function withIcon(label: string, key: string, tip: Tooltip): string {
+  if (iconsInFront(label)) return label;
+  for (const name of labelKeys(key, tip.world.defs.loc)) {
+    const icons = iconsInFront(tip.line(name)?.text ?? "");
+    if (icons) return icons + label;
+  }
+  return label;
 }
 
 /** `stability_factor = 0.05` as "Stability: +5%". Empty for what the game
@@ -245,7 +257,7 @@ export function modifierText(key: string, value: number, tip: Tooltip): { text: 
       const shown = share ? formatNumber(value, share) : effectValue(usual);
       // Next to nothing is still more than nothing.
       const exact = /[1-9]/.test(shown) ? shown : effectValue({ ...usual, decimals: 4 });
-      return { text: `${label.text}: ${exact}`, sure: label.sure };
+      return { text: `${withIcon(label.text, id, tip)}: ${exact}`, sure: label.sure };
     }
     if (NOT_MODIFIERS.has(id)) return nothing;
     const other = text(id, value, tip);

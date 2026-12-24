@@ -1,10 +1,11 @@
 // Effects that give or take national spirits, laws, advisors, modifiers of
 // every kind, opinions, and what happens to a country's people.
 import { asText, Block, type Value } from "./block.ts";
-import { countryName, each, number, numberOf, part, sentence, thisCountry, timeSpan, under, type Get } from "./effectParts.ts";
+import { countryName, each, number, numberOf, part, sentence, thisCountry, timeSpan, type Get } from "./effectParts.ts";
 import {
   difference, giftLines, giftsOf, ideaGifts, inside, traitGifts, traitName, traitsOf, withList, type Gift,
 } from "./ideaWords.ts";
+import { versionsOf } from "./lookups.ts";
 import { listOf, paint, type Fillings, type TipLine } from "./tooltip.ts";
 import type { Here, Kind, Words } from "./words.ts";
 
@@ -12,9 +13,15 @@ import type { Here, Kind, Words } from "./words.ts";
 
 const ideaName = (id: string, words: Words): string => words.tip.nameFor(id, words.tip.world.defs.ideas.get(id)?.block.text("name") ?? id);
 
-const personName = (token: string, words: Words): string => words.tip.nameFor(token, words.look.characters.get(token.toLowerCase())?.text("name") ?? token);
+const personName = (token: string, words: Words): string => {
+  const character = words.look.characters.get(token.toLowerCase());
+  const name = character && versionsOf(character).map((version) => version.text("name")).find((text) => text !== undefined);
+  return words.tip.nameFor(token, name ?? token);
+};
 
-const advisorLines = (role: Block, here: Here, words: Words): TipLine[] => giftLines(ideaGifts(role, words, here), words, here);
+/** The game doesn't mention more room for command power with an advisor. */
+const advisorLines = (role: Block, here: Here, words: Words): TipLine[] =>
+  giftLines(ideaGifts(role, words, here).filter(({ name }) => name !== "command_cap_increase"), words, here);
 
 /** "Gains National Spirit X, which grants:" with what it grants below. */
 function gainIdea(id: string, here: Here, words: Words): TipLine[] | null {
@@ -54,10 +61,10 @@ const eachIdea = (one: (id: string, here: Here, words: Words) => TipLine[] | nul
   each((id, here, words) => one(ideaId(id, here, words) ?? id, here, words));
 
 const showIdea = eachIdea((id, here, words) => {
-  const block = words.tip.world.defs.ideas.get(id)?.block ?? words.look.advisors.get(id)?.role;
-  if (!block) return null;
-  const lines = giftLines(ideaGifts(block, words, here), words, inside(here));
+  const idea = words.tip.world.defs.ideas.get(id)?.block;
   const advisor = words.look.advisors.get(id);
+  if (!idea && !advisor) return null;
+  const lines = idea ? giftLines(ideaGifts(idea, words, here), words, inside(here)) : advisorLines(advisor!.role, inside(here), words);
   return withList("EFFECT_SHOW_IDEA_TOOLTIP_DETAILED", "DESC", { NAME: advisor ? personName(advisor.character, words) : ideaName(id, words) }, lines, here, words);
 });
 
@@ -322,10 +329,14 @@ const firing: Kind = (value, here, words) => {
 const hire = each(gainIdea);
 const dismiss = each(loseIdea);
 
-const nameList = (title: string): Kind => (value, here, words) => {
-  const names = listOf(value).map((token) => ({ depth: here.depth + 1, text: paint(personName(token, words), "Y") }));
-  return names.length === 1 && !title ? [{ ...names[0], depth: here.depth }] : under(title, names, here);
-};
+const COMMANDS = [["field_marshal", "EFFECT_CREATE_FM_LEADER"], ["corps_commander", "EFFECT_CREATE_CC_LEADER"], ["navy_leader", "EFFECT_CREATE_NAVY_LEADER"]] as const;
+/** "X becomes a General.", for everyone in the script's list. */
+const newCommanders: Kind = each((token, here, words) => {
+  const character = words.look.characters.get(token.toLowerCase());
+  const [, key] = COMMANDS.find(([role]) => character && versionsOf(character).some((version) => version.block(role))) ?? [];
+  const name = personName(token, words);
+  return (key && words.say(key, { NAME: name, CHARACTER: name }, here)) || [{ depth: here.depth, text: paint(name, "Y") }];
+});
 
 const skill = (key: string): Kind => sentence(key, { NUM: number() });
 
@@ -457,7 +468,7 @@ export const IDEA_EFFECTS: Record<string, Kind> = {
     return name === undefined ? null : words.say("EFFECT_REMOVE_UNIT_LEADER_ROLE", { NAME: name, TYPE: "commander" }, here);
   },
   remove_unit_leader: lostCommander,
-  show_unit_leaders_tooltip: nameList(""),
+  show_unit_leaders_tooltip: newCommanders,
   gain_xp: sentence("EFFECT_GAIN_XP", { VALUE: number() }),
   add_skill_level: skill("ADD_SKILL_LEVEL"),
   add_attack: skill("ADD_ATTACK_SKILL"),

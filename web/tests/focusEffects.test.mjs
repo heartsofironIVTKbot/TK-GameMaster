@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { openMapSource, startOf } from "../src/lib/mapReader/customMap.ts";
 import { openFocusSource, readMapFocuses } from "../src/lib/mapReader/focusTexts.ts";
 import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
+import { formatNumber } from "../src/lib/mapReader/tooltip.ts";
 import { baseGame } from "./support/fakeGame.mjs";
 
 /** The game's own sentences these tests need, as the game writes them. */
@@ -25,6 +26,21 @@ const SENTENCES = `l_english:
  RANDOM_EFFECT: "§T$CHANCE|%0H$ chance of §!"
  RANDOM_LIST_EFFECT: "§TOne of $SIZE|H$ options will happen.§!\\n"
  NO_EFFECT: "Nothing happens"
+ EFFECT_CREATE_FM_LEADER: "$NAME|H$ becomes a Field Marshal.\\n"
+ EFFECT_CREATE_CC_LEADER: "$NAME|H$ becomes a General.\\n"
+ EFFECT_CREATE_NAVY_LEADER: "$NAME|H$ becomes an Admiral.\\n"
+ EFFECT_ASSIGN_ADVISOR: "$NAME|H$ joins, which grants ($DESC$)."
+ EFFECT_MIO_UNLOCK_TRAIT: "Unlock Trait $TRAIT|H$"
+ POLITICS_IDEOLOGY_POPULARITY_CHANGE: "Change in popularity of $IDEOLOGY$: $VALUE|+2%$"
+ fascism: "Fascist"
+ fascism_noun: "Fascism"
+ works_steel: "Works steel"
+ works_plain: "Works plain"
+ STAT_COMMON_RELIABILITY: "Reliability: "
+ STAT_COMMON_BUILD_COST_IC: "Production Cost: "
+ BONUS_PRODUCTION_CAPACITY_FACTOR: "Production output"
+ change_army: "Modify §YArmy§! by:"
+ army_line: " Drill: §G+5%§!"
  MODIFIER_STABILITY_FACTOR: "Stability"
  MODIFIER_WAR_SUPPORT_FACTOR: "War Support"
  TRIGGER_STATE_CORE_OF_COUNTRY: "Is a core of $COUNTRY|H$."
@@ -75,6 +91,12 @@ const SENTENCES = `l_english:
  EFFECT_SET_POPULARITIES: "Party Popularities will change:"
  AAA_jane: "Jane Doe"
  council_seat: "Council Seat"
+ EFFECT_ADD_ARMY_EXPERIENCE: "£army_experience Army Experience: $VAL|=+0$."
+ EFFECT_SHOW_IDEA_TOOLTIP_DETAILED: "$NAME|H$, which grants ($DESC$)."
+ EFFECT_MIO_COMPLETE_TRAIT: "Complete Trait $TRAIT|H$"
+ AAA_wheels: "Alpha's Wheels"
+ wheels: "Wheels"
+ tracks: "Tracks"
  drilled: "Drilled"
  modern: "Modern"
  broken: "Broken"
@@ -137,6 +159,9 @@ country_event = { id = council.2 title = council_meets hidden = yes }
 country_event = { id = council.3
 	title = { text = council_meets trigger = { FROM = { is_in_faction = yes } } } title = { text = council_alone trigger = { FROM = { is_in_faction = no } } }
 }
+country_event = { id = other.1 title = council_meets option = { name = council.5.a add_stability = -0.5 } }
+country_event = { id = council.5 title = council_meets option = { name = council.5.a add_political_power = 5 } }
+country_event = { id = other.2 title = council_meets option = { name = council.5.a add_stability = -0.5 } }
 country_event = { id = council.4 title = { text = council_meets trigger = { unheard_of = yes } } title = council_alone }`;
 
 /** What the page shows AAA for a focus that does this. */
@@ -148,7 +173,13 @@ async function effects(script) {
     "common/buildings/more.txt": "buildings = { dockyard = { level_cap = { state_max = 20 } } }",
     "common/modifier_definitions/own.txt": "pact_locked = { color_type = bad value_type = yes_no }",
     "common/factions/goals/own.txt": "southern_mandate = { name = southern_goal_name }",
-    "common/characters/own.txt": 'characters = { AAA_eomer = { name = "Éomer of Alpha" } AAA_jane = { name = AAA_jane advisor = { slot = council_seat idea_token = AAA_jane_seat } } }',
+    "common/country_leader/more.txt": "leader_traits = { drill_master = { drill = 0.05 command_cap_increase = 20 } }",
+    "common/military_industrial_organization/organizations/own.txt": `works = { name = works
+      trait = { token = works_steel equipment_bonus = { reliability = 0.05 build_cost_ic = -0.02 } production_bonus = { production_capacity_factor = 0.1 } }
+      add_trait = { token = works_plain }
+      add_trait = { token = works_wheels name = wheels } add_trait = { token = works_tracks name = tracks equipment_bonus = { reliability = 0.1 } } }
+      more_works = { include = works override_trait = { token = works_tracks position = { x = 1 y = 1 } } }`,
+    "common/characters/own.txt": 'characters = { AAA_marshal = { name = "Max Marshal" field_marshal = { skill = 3 } } AAA_general = { name = "Gus General" corps_commander = { skill = 1 } } AAA_sailor = { name = "Al Admiral" navy_leader = { skill = 1 } } AAA_drill = { name = "Dora Drill" advisor = { slot = council_seat idea_token = AAA_drill_seat traits = { drill_master } } } AAA_twice = { instance = { name = "Tom Twice" allowed = { always = no } } instance = { name = "Tom Twice" navy_leader = { skill = 1 } } } AAA_eomer = { name = "Éomer of Alpha" } AAA_jane = { name = AAA_jane advisor = { slot = council_seat idea_token = AAA_jane_seat } } }',
     "events/council.txt": EVENTS,
     "localisation/english/effects_l_english.yml": SENTENCES,
   }), []);
@@ -340,6 +371,41 @@ test("numbers of modifiers look as in the game, also where the name doesn't say 
     "Winter Attrition: §G-10%§!", "Max planning: §G+5%§!", "Daily Compliance Gain: §G+0.05%§!", "Recruitable Population: §Y1%§!",
   ]);
   assert.deepEqual((await colored("add_ideas = softer")).slice(1), ["Recruitable Population: §R-1%§!"], "yellow only above 0");
+});
+
+test("generals and admirals get their rank", async () => {
+  await does("show_unit_leaders_tooltip = AAA_general", ["Gus General becomes a General."]);
+  await does("show_unit_leaders_tooltip = { AAA_marshal AAA_sailor AAA_jane }", ["Max Marshal becomes a Field Marshal.", "Al Admiral becomes an Admiral.", "Jane Doe"], "one without a rank only by name");
+  await does("show_unit_leaders_tooltip = AAA_twice", ["Tom Twice becomes an Admiral."], "written once for each version of them");
+});
+
+test("a company's trait says what it gives", async () => {
+  await does("unlock_mio_trait_tooltip = works_steel", ["Unlock Trait Works steel (Reliability: +5%, Production Cost: -2%, Production output: +10%)"]);
+  await does("unlock_mio_trait_tooltip = { trait = works_steel show_modifiers = no }", ["Unlock Trait Works steel"]);
+  await does("unlock_mio_trait_tooltip = works_plain", ["Unlock Trait Works plain"]);
+  await does("unlock_mio_trait_tooltip = works_wheels", ["Unlock Trait Alpha's Wheels"], "its name for this nation");
+  await does("unlock_mio_trait_tooltip = works_tracks", ["Unlock Trait Tracks (Reliability: +10%)"], "one company moves it, which takes nothing away");
+});
+
+test("small things the game says its own way", async () => {
+  await does("add_popularity = { ideology = fascism popularity = 0.05 }", ["Change in popularity of Fascism: 5%"], "not of Fascist");
+  await does("add_ideas = AAA_drill_seat", ["Dora Drill joins, which grants:", "  Drill Output: +5%"], "nothing about command power with an advisor");
+  await does("custom_effect_tooltip = change_army custom_effect_tooltip = army_line custom_effect_tooltip = army_line add_political_power = 5", [
+    "Modify Army by:", "  Drill: +5%", "  Drill: +5%", "Political Power: +5.",
+  ], "lines that start with a space belong to the title above them");
+  await does("custom_effect_tooltip = army_line", ["Drill: +5%"], "without a title they don't");
+  await does("custom_effect_tooltip = change_army army_experience = 5", ["Modify Army by:", "Army Experience: +5."], "the space a picture leaves behind isn't one");
+  await does("show_ideas_tooltip = AAA_drill_seat", ["Dora Drill, which grants:", "  Drill Output: +5%"], "also when only shown");
+});
+
+test("what a choice in an event does", async () => {
+  await does("event_option_tooltip = council.5.a", ["Political Power: +5."], "of the event it is named after");
+  await does("event_option_tooltip = council.9.a", ["What a choice in an event does. (?)"], "nobody has that one");
+});
+
+test("numbers halfway between two go to the even one", () => {
+  assert.deepEqual([0.0025, 0.0035, 0.0075, 0.00251].map((value) => formatNumber(value, "%1")), ["0.2%", "0.4%", "0.8%", "0.3%"]);
+  assert.deepEqual([0.125, 0.375, 2.5, 1.005].map((value) => formatNumber(value, value === 2.5 ? "0" : "2")), ["0.12", "0.38", "2", "1"]);
 });
 
 test("how long a spirit lasts, in the units of the script", async () => {

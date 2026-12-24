@@ -19,7 +19,20 @@ export interface FocusTrees {
   standard: FocusTree | null;
   /** Every focus of the mod by its id, for names and positions. */
   all: Map<string, Block>;
+  /** The plates a focus's name can sit on, by the name a focus asks for. */
+  plates: Map<string, Plates<string>>;
 }
+
+/** One picture each for how a focus stands. */
+export interface Plates<Picture> {
+  /** Can be started now. */
+  open: Picture;
+  /** Not yet, or not at all. */
+  closed: Picture;
+  done: Picture;
+}
+/** Under this name: for every focus that asks for no other. */
+export const USUAL_PLATES = "";
 
 export interface PlacedFocus {
   id: string;
@@ -45,7 +58,10 @@ export interface NationTree {
 const words = (block: Block, key: string): string[] => block.all(key).map((value) => asText(value) ?? "").filter(Boolean);
 
 /** `prerequisite = { focus = A focus = B }`: A or B. */
-const needsOf = (focus: Block): string[][] => focus.blocks("prerequisite").map((group) => words(group, "focus")).filter((group) => group.length > 0);
+export const needsOf = (focus: Block): string[][] => focus.blocks("prerequisite").map((group) => words(group, "focus")).filter((group) => group.length > 0);
+
+/** The focuses this one names as ruling it out. */
+export const excludedBy = (focus: Block): string[] => focus.blocks("mutually_exclusive").flatMap((group) => words(group, "focus"));
 
 /** The game doesn't mind capitals in keys. */
 function inSmallLetters(block: Block): Block {
@@ -58,7 +74,7 @@ function inSmallLetters(block: Block): Block {
 const PARTS = new Set(["prerequisite", "mutually_exclusive", "offset"]);
 /** Written twice, both parts of these count. */
 const JOINED = new Set([
-  "available", "bypass", "allow_branch", "completion_reward", "complete_tooltip", "completion_reward_joint_originator", "completion_reward_joint_member",
+  "available", "bypass", "cancel", "allow_branch", "completion_reward", "complete_tooltip", "completion_reward_joint_originator", "completion_reward_joint_member",
 ]);
 
 /** A focus the way the game reads it: of a plain value written twice the last
@@ -84,6 +100,7 @@ export async function loadFocusTrees(files: GameFiles): Promise<FocusTrees> {
   const trees = new Map<string, FocusTree>();
   const all = new Map<string, Block>();
   const shared = new Map<string, Block>();
+  const plates: FocusTrees["plates"] = new Map();
   let standard: FocusTree | null = null;
   // By name, whichever mod a file is from: when two trees want a nation
   // equally the game takes the first (Persia in Road to 56).
@@ -110,6 +127,12 @@ export async function loadFocusTrees(files: GameFiles): Promise<FocusTrees> {
         }
         trees.set(id, tree);
         if (block.text("default") === "yes") standard = tree;
+      } else if (kind === "style") {
+        const block = inSmallLetters(raw);
+        const set = { open: block.text("available") ?? "", closed: block.text("unavailable") ?? "", done: block.text("completed") ?? "" };
+        const name = block.text("name");
+        if (name) plates.set(name, set);
+        if (block.text("default") === "yes") plates.set(USUAL_PLATES, set);
       }
     }
   }
@@ -128,7 +151,7 @@ export async function loadFocusTrees(files: GameFiles): Promise<FocusTrees> {
       waiting.push(...(below.get(id) ?? []));
     }
   }
-  return { trees, standard, all };
+  return { trees, standard, all, plates };
 }
 
 /** Answered for the nation that looks at its own tree. */
@@ -241,7 +264,7 @@ export function layOut(tree: FocusTree, country: SaveCountry, world: World, { al
   const excludes = new Map<string, Set<string>>();
   const ruleOut = (id: string, other: string) => excludes.set(id, (excludes.get(id) ?? new Set()).add(other));
   for (const [id, focus] of shown) {
-    for (const other of focus.blocks("mutually_exclusive").flatMap((group) => words(group, "focus"))) {
+    for (const other of excludedBy(focus)) {
       if (!visible.has(other) || other === id) continue;
       ruleOut(id, other);
       ruleOut(other, id);

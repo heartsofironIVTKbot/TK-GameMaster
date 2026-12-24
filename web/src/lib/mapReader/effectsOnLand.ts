@@ -75,11 +75,11 @@ const buildingSlots = upOrDown(
   "EFFECT_ADD_EXTRA_STATE_SHARED_BUILDING_SLOTS", "EFFECT_REMOVE_EXTRA_STATE_SHARED_BUILDING_SLOTS", "COUNT", number("level", "amount"),
 );
 
-/** The game's sentence ends in a picture of the resource; here it is named. */
+/** The game's sentence ends in a picture of the resource; here it is named too. */
 const buildingOutput: Kind = (value, here, words) => {
   if (!(value instanceof Block)) return null;
   const [building, amount, resource] = [buildingName(value, here, words), numberOf(value.get("amount"), words, here), resourceName(value.text("resource"), words)];
-  const lines = building && amount !== undefined && resource ? words.say("EFFECT_MODIFY_BUILDING_RESOURCES", { BUILDING: building, AMOUNT: amount, FRAME: 1 }, here) : null;
+  const lines = building && amount !== undefined && resource ? words.say("EFFECT_MODIFY_BUILDING_RESOURCES", { BUILDING: building, AMOUNT: amount, FRAME: words.look.resourceFrames.get(value.text("resource") ?? "") || "" }, here) : null;
   if (lines?.[0]) lines[0].text = `${lines[0].text.replace(/[\s.]+$/, "")} ${resource}.`;
   return lines;
 };

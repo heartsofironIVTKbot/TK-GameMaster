@@ -51,6 +51,34 @@ function applyHistory(state: StateDefinition, history: Block, cities: Map<number
   }
 }
 
+/** What the map files say about each state. */
+export interface Ground {
+  /** State → continent. */
+  continentOf: Map<number, string>;
+  /** Those with a beach or a port to build. */
+  coastal: Set<number>;
+}
+
+export async function loadGround(files: GameFiles, states: ReadonlyMap<number, StateDefinition>): Promise<Ground> {
+  const continents = (await files.parseFile("map/continent.txt"))?.block("continents")?.items().map(asText) ?? [];
+  const ofProvince = new Map<number, string>();
+  const coast = new Set<number>();
+  const table = await files.read("map/definition.csv");
+  for (const line of table ? new TextDecoder().decode(table).split("\n") : []) {
+    const parts = line.split(";");
+    const continent = continents[Number(parts[7]) - 1];
+    if (continent) ofProvince.set(Number(parts[0]), continent);
+    if (parts[4] === "land" && parts[5] === "true") coast.add(Number(parts[0]));
+  }
+  const ground: Ground = { continentOf: new Map(), coastal: new Set() };
+  for (const state of states.values()) {
+    const continent = state.provinces.map((province) => ofProvince.get(province)).find(Boolean);
+    if (continent) ground.continentOf.set(state.id, continent);
+    if (state.provinces.some((province) => coast.has(province))) ground.coastal.add(state.id);
+  }
+  return ground;
+}
+
 /** Every state in the stack, as it stands on `date` (YYYY.M.D). */
 export async function loadStates(files: GameFiles, date = "1936.1.1"): Promise<Map<number, StateDefinition>> {
   const states = new Map<number, StateDefinition>();

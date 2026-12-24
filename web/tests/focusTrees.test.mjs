@@ -286,6 +286,106 @@ test("names, texts, days and icons", async () => {
   assert.equal(by.AAA_planes.icon, "gfx/interface/goals/unknown.dds", "no picture of its own");
 });
 
+const STYLES = {
+  "common/national_focus/00_styles.txt": `style = { name = usual default = yes unavailable = GFX_plate_closed completed = GFX_plate_done available = GFX_plate_open current = GFX_plate_now }
+style = { name = round unavailable = GFX_round_closed completed = GFX_round_done available = GFX_round_open current = GFX_round_now }
+style = { name = never_used unavailable = GFX_plate_now completed = GFX_plate_now available = GFX_plate_now current = GFX_plate_now }`,
+  "interface/plates.gfx": `spriteTypes = { ${["plate_closed", "plate_done", "plate_open", "plate_now", "round_closed", "round_open"]
+    .map((name) => `spriteType = { name = "GFX_${name}" texturefile = "gfx/interface/focusview/${name}.dds" }`)
+    .join(" ")} spriteType = { name = "GFX_clock" texturefile = "gfx/interface/focusview/clock.dds" } }`,
+  ...Object.fromEntries(["plate_closed", "plate_done", "plate_open", "plate_now", "round_closed", "round_open", "clock"].map((name) => [`gfx/interface/focusview/${name}.dds`, tga(4, 4, [7, 7, 7])])),
+};
+
+test("plates under the names, and pictures over the icons", async () => {
+  const { nations, plates, icons } = await read([
+    baseGame({ ...only(`${focus("one", 0, 0, "text_icon = round overlay = GFX_clock")} ${focus("two", 1, 0, "text_icon = unheard_of overlay = GFX_nowhere")}`), ...STYLES }),
+  ]);
+  const [one, two] = nations.AAA.focuses;
+  const path = (name) => `gfx/interface/focusview/${name}.dds`;
+  assert.deepEqual([one.plate, one.overlay], ["round", path("clock")]);
+  assert.deepEqual([two.plate, two.overlay], [undefined, undefined], "nothing the mod doesn't have");
+  assert.deepEqual(plates, {
+    "": { open: path("plate_open"), closed: path("plate_closed"), done: path("plate_done") },
+    round: { open: path("round_open"), closed: path("round_closed"), done: null },
+  });
+  for (const name of ["plate_open", "plate_closed", "plate_done", "round_open", "round_closed", "clock"]) assert.ok(icons.includes(path(name)), name);
+  assert.ok(!icons.includes(path("plate_now")), "only what is used");
+});
+
+test("a second set of icons, with what it is called", async () => {
+  const more = {
+    "localisation/english/sets_l_english.yml": 'l_english:\n SET_HISTORY:0 "§0Key Focuses§!"\n',
+    "interface/sets.gfx": `spriteTypes = { spriteType = { name = "GFX_SET_HISTORY" texturefile = "gfx/interface/goals/army.dds" }
+      spriteType = { name = "GFX_focus_banner" texturefile = "gfx/interface/other/button.dds" } }`,
+  };
+  const text = `${focus("one", 0, 0, "alternate_icon = GFX_focus_banner")} ${focus("two", 1, 0)}`;
+  const { nations, icons } = await read([baseGame({ ...TREES, ...only(text, "alternate_icon_set = SET_HISTORY"), ...more })]);
+  assert.deepEqual(nations.AAA.alternates, { name: "Key Focuses", icon: "gfx/interface/goals/army.dds" });
+  assert.deepEqual(nations.AAA.focuses.map(({ alternate }) => alternate), ["gfx/interface/other/button.dds", undefined]);
+  assert.ok(icons.includes("gfx/interface/other/button.dds") && icons.includes("gfx/interface/goals/army.dds"));
+  const { AAA } = await nationsOf({ ...only(focus("two", 1, 0), "alternate_icon_set = SET_HISTORY"), ...more });
+  assert.equal(AAA.alternates, undefined, "nothing to switch to");
+});
+
+test("what ends a focus early, and what doesn't", async () => {
+  const text = [
+    focus("dropped", 0, 0, "cancel = { has_war = yes } cancel = { is_subject = no }"),
+    focus("stubborn", 1, 0, "available = { tag = AAA } continue_if_invalid = yes search_filters = { FILTER_A FILTER_B FILTER_A }"),
+    focus("also", 2, 0, "cancel_if_invalid = no"),
+    focus("passed", 3, 0, "cancel_if_invalid = no bypass_if_unavailable = yes"),
+  ].join(" ");
+  const { AAA } = await nationsOf(only(text));
+  const [dropped, stubborn, also, passed] = AAA.focuses;
+  assert.deepEqual(dropped.cancel.map(({ met }) => met), [false, true], "written twice, both count");
+  assert.deepEqual([dropped, stubborn, also, passed].map(({ unmet }) => unmet), [undefined, "continues", "pauses", "bypassed"]);
+  assert.equal(stubborn.cancel, undefined);
+  assert.deepEqual(stubborn.filters, ["FILTER_A", "FILTER_B"], "each filter once");
+});
+
+test("a tag that stands for whoever fits counts for starting a focus too", async () => {
+  const { AAA } = await nationsOf({
+    ...only(focus("friend", 0, 0, "available = { country_exists = BBX }") + focus("nobody", 1, 0, "available = { country_exists = CCX }")),
+    "common/country_tag_aliases/own.txt": "BBX = { original_tag = BBB } CCX = { original_tag = CCC has_war = yes }",
+  });
+  assert.deepEqual(AAA.focuses.map(({ open, available }) => [open, available[0].met]), [[true, true], [undefined, false]]);
+});
+
+test("a picture that was never made, and names in other letters", async () => {
+  const sprites = (name, file) => `spriteTypes = { spriteType = { name = "${name}" texturefile = "gfx/interface/goals/${file}.dds" } }`;
+  const { AAA } = await nationsOf({
+    ...only(`${focus("one", 0, 0)} focus = { id = two icon = GFX_Goal_Loud x = 1 y = 0 }`),
+    "interface/a.gfx": sprites("GFX_goal_one", "army"), "interface/b.gfx": sprites("GFX_goal_one", "never_made"), "interface/c.gfx": sprites("GFX_goal_LOUD", "army"),
+  });
+  assert.deepEqual(AAA.focuses.map(({ icon }) => icon), ["gfx/interface/goals/army.dds", "gfx/interface/goals/army.dds"]);
+});
+
+test("the buttons that take you to a part of the tree", async () => {
+  const go = (name, target, more = "") => `shortcut = { name = ${name} target = ${target} ${more} }`;
+  const rules = [go("WAY_one", "one", "scroll_wheel_factor = 0.6"), go("WAY_two", "two", "trigger = { tag = AAA }"), go("WAY_two", "one", "trigger = { tag = BBB }"), go("WAY_gone", "gone"), go("WAY_nameless", "one")];
+  const names = { "localisation/english/ways_l_english.yml": 'l_english:\n WAY_one:0 "§YIndustry§!"\n WAY_two:0 "The Navy"\n WAY_gone:0 "Gone"\n' };
+  const { AAA } = await nationsOf({ ...only(`${focus("one", 0, 0)} ${focus("two", 4, 0)}`, rules.join(" ")), ...names });
+  assert.deepEqual(AAA.shortcuts, [{ name: "Industry", to: "one", zoom: 0.6 }, { name: "The Navy", to: "two" }]);
+});
+
+test("which focuses can be started now", async () => {
+  const text = [
+    focus("start", 0, 0),
+    focus("met", 1, 0, "available = { tag = AAA }"),
+    focus("unmet", 2, 0, "available = { tag = BBB }"),
+    focus("unknown", 3, 0, "available = { something_new = yes }"),
+    focus("after", 0, 1, "prerequisite = { focus = start focus = met }"),
+    focus("both", 1, 1, "prerequisite = { focus = start } prerequisite = { focus = met }"),
+    focus("rival", 4, 0, "mutually_exclusive = { focus = start }"),
+  ].join(" ");
+  const open = async (save) => (await nationsOf(only(text), save)).AAA.focuses.filter((entry) => entry.open).map(({ id }) => id).sort();
+  assert.deepEqual(await open(null), ["met", "rival", "start"]);
+  assert.deepEqual(await open(saved('focus={ completed="start" }')), ["after", "met"], "finished ones can't be started again");
+  // A finished focus still counts when the tree has hidden it since.
+  const swapped = only(`${focus("old", 0, 0, "allow_branch = { has_war = yes }")} ${focus("new", 1, 0)} ${focus("next", 0, 1, "prerequisite = { focus = old focus = new }")}`);
+  const { AAA } = await nationsOf(swapped, saved('focus={ completed="old" }'));
+  assert.deepEqual(AAA.focuses.map(({ id, open: can }) => [id, can]), [["new", true], ["next", true]]);
+});
+
 test("a name or text shows where something is missing", async () => {
   const loc = (name, text) => ({ "localisation/english/x_l_english.yml": `l_english:\n one:0 "${name}"\n one_desc:0 "${text}"\n` });
   const says = async (name, text) => {
@@ -337,14 +437,15 @@ const extra = (changes = {}) =>
   });
 
 test("trees from the library are exactly those of the mods' folders", async () => {
-  const folders = [baseGame(TREES), extra()];
+  const folders = [baseGame({ ...TREES, ...STYLES }), extra({ "common/national_focus/00_styles.txt": STYLES["common/national_focus/00_styles.txt"] })];
   const copies = [];
   for (const folder of folders) copies.push(withFocuses(await (await copyOf(folder, planPack)).open(), await (await copyOf(folder, planFocusPack)).open()));
   for (const save of [null, saved('focus_tree="alpha_tree" focus={ completed="AAA_army" }')]) {
     const [plain, copied] = [await read(folders, save), await read(copies, save)];
-    assert.deepEqual([copied.nations, copied.icons], [plain.nations, plain.icons]);
+    assert.deepEqual([copied.nations, copied.icons, copied.plates], [plain.nations, plain.icons, plain.plates]);
     assert.equal(copied.nations.BBB?.tree, undefined, "the mod replaces the game's trees");
-    assert.deepEqual(copied.icons.sort(), ["army", "planes", "unknown"].map((name) => `gfx/interface/goals/${name}.dds`).concat("gfx/interface/other/tanks.dds"));
+    const usual = ["plate_closed", "plate_done", "plate_open"].map((name) => `gfx/interface/focusview/${name}.dds`);
+    assert.deepEqual(copied.icons.sort(), [...usual, ...["army", "planes", "unknown"].map((name) => `gfx/interface/goals/${name}.dds`), "gfx/interface/other/tanks.dds"]);
     for (const icon of copied.icons) assert.deepEqual(await copied.files.read(icon), await plain.files.read(icon), icon);
   }
 });

@@ -2,7 +2,39 @@
 
 A **Focus tree** button in a nation's panel opens a window that looks like
 HOI4's own: the nation's real tree, to drag and zoom, with a description box
-for every focus. Step 1, the reader, is built; players see nothing of it yet.
+for every focus. Steps 1 (the reader) and 2 (the window, Road to 56 only) are
+live since 24 Dec 2026.
+
+## Step 2 as it stands on 24 Dec 2026
+
+- **Files:** `web/scripts/build-focus-trees.mjs` writes one file per nation and
+  one small picture per icon into `web/public/maps/focus/` (41 MB in all), and
+  the list of them into `web/src/data/focusTrees/`. Run it again, from `web`,
+  when a mod updates: `node scripts/build-focus-trees.mjs road_to_56`.
+- **Window:** `web/src/components/focus/`, with the moving, drawing and
+  searching in `web/src/lib/focusTrees/`.
+- **Compared with the real game**, side by side, on Germany's tree. The hover
+  box follows the game's order and wording, with its ticks and crosses for the
+  start of the game. What nobody can know beforehand gets a dot.
+- **Compared with a real save from the first day:** about 23,000 ticks and
+  crosses of all nations. 17 were wrong; what caused them is fixed and tested.
+- **Small icons in front of modifiers and rewards.** Most are named by the
+  Roleplay sub-mod's own texts. `web/src/lib/mapReader/lineIcons.ts` picks one
+  for the rest: buildings and resources have their own, and lines written by
+  hand get that of the modifier they name. Every modifier line has one. All 451
+  are together in one picture of 124 KB, loaded once for all nations.
+- **For steps 3 and 4:** the plain game has icons for about 7 in 10 modifiers,
+  so maps without such a sub-mod show fewer. The mod library's tree packs don't
+  hold these icons yet: add them to `planFocusPack` (strips of pictures whole).
+  Screen readers hear resource icons by Road to 56's order (`ICON_WORDS` in
+  `web/src/lib/focusTrees/text.ts`); a mod with its own resources needs its own.
+- **Traffic, before any cache:** Germany, the biggest tree, takes 142 KB for the
+  tree, 124 KB for the small icons and 137 KB for the first pictures on a phone.
+  The middle nation's tree is about 42 KB. All pictures of a tree: 0.6 MB for
+  the middle nation, 1.6 MB for Germany, and only for someone who looks at every
+  corner.
+- **Still to check once it is live:** that Cloudflare keeps the trees like the
+  maps (ask for one twice; the second answer should say `HIT`).
 
 ## Step 1 as it stands on 24 Dec 2026
 
@@ -26,7 +58,7 @@ does. The same code reads mods from folders, from the library and with a save.
 - Checked: which tree 99 of 101 nations get, and the factions, against a real
   Road to 56 save from the first day; places and hidden branches against a
   separate recalculation; 166 focuses by hand against their scripts.
-- **Not checked yet: the wording against the game's own tooltips.**
+- The wording was compared with the game's own tooltips in step 2.
 - Trees are an add-on pack per mod in the library (vanilla 22 MB, Lord of the
   Rings 12 MB, nearly all icons). Mods added before need adding once more.
 - Saved custom maps don't keep their trees yet, and The Fire Rises only has

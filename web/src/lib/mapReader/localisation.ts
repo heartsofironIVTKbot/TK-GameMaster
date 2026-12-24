@@ -31,6 +31,11 @@ export class Localisation {
     return this.lines.has(key);
   }
 
+  /** Every line exactly as written. */
+  entries(): IterableIterator<[string, string]> {
+    return this.lines.entries();
+  }
+
   /** The line exactly as written in the file. */
   raw(key: string): string | undefined {
     return this.lines.get(key);

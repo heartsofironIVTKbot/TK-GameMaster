@@ -6,6 +6,7 @@
 
 import { ChevronDown, PanelRightClose, PanelRightOpen, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import FocusTreeButton from "@/components/focus/FocusTreeButton";
 import NationFacts from "@/components/NationFacts";
 import { majorTagsFor } from "@/data/nationCategories";
 import {
@@ -152,15 +153,25 @@ export default function CountryDetailsDrawer({
       </div>
 
       {/* Phones: the sheet stays short until "More about" opens the rest. */}
-      <button
-        type="button"
-        onClick={() => setExpandedFor(expanded ? null : scenario.tag)}
-        aria-expanded={expanded}
-        className="gm-btn gm-btn-quiet mx-2.5 my-1.5 h-8 self-start px-2 sm:hidden"
-      >
-        {expanded ? "Less" : `More about ${scenario.name}`}
-        <ChevronDown aria-hidden className={expanded ? "rotate-180" : ""} />
-      </button>
+      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 sm:p-0">
+        <button
+          type="button"
+          onClick={() => setExpandedFor(expanded ? null : scenario.tag)}
+          aria-expanded={expanded}
+          className="gm-btn gm-btn-quiet h-8 min-w-0 px-2 sm:hidden"
+        >
+          <span className="truncate">{expanded ? "Less" : `More about ${scenario.name}`}</span>
+          <ChevronDown aria-hidden className={expanded ? "rotate-180" : ""} />
+        </button>
+        <FocusTreeButton
+          key={`${scenarioId} ${scenario.tag}`}
+          scenarioId={scenarioId}
+          tag={selected.tag}
+          nation={scenario.name}
+          flagUrl={scenario.flagUrl || `/assets/flags/${scenario.tag}.png`}
+          className="h-8 shrink-0 px-3 sm:mx-4 sm:mt-4 sm:h-9 sm:flex-1"
+        />
+      </div>
 
       {/* Body */}
       <div className={`${expanded ? "block" : "hidden"} min-h-0 flex-1 space-y-[18px] overflow-y-auto p-4 sm:block`}>

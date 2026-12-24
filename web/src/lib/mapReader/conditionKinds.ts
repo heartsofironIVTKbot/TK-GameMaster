@@ -571,11 +571,11 @@ const customTooltip: Kind = (value, here, words) => {
   // Without its line, or with one that only counts days nobody knows, the
   // conditions themselves are the better answer.
   if (!yes || (!yes.sure && ONLY_COUNTS.test(yes.text.replace(/§./g, "")))) return words.list(value, false, here, TOOLTIP_KEYS);
-  if (!here.not) return toLines(yes, here.depth);
+  if (!here.not) return toLines(yes, here.depth, true);
   const no = say(value.get("not_tooltip")) ?? say(value.get("tooltip"), "_NOT");
   // "No member is at war" around conditions that say who may not be: the mod
   // wrote what must be the case, and not its opposite.
-  if (!no && NEGATIVE_TEXT.test(yes.text) && !hasNegation(value)) return toLines(yes, here.depth);
+  if (!no && NEGATIVE_TEXT.test(yes.text) && !hasNegation(value)) return toLines(yes, here.depth, true);
   return words.either(yes, no, here);
 };
 const TOOLTIP_KEYS: ReadonlySet<string> = new Set(["tooltip", "not_tooltip"]);
@@ -848,14 +848,15 @@ const variable: Kind = (value, here, words) => {
   return words.plain(`${paint(plainVariable, "Y")} ${compares} ${paint(against, "Y")}`, here);
 };
 
-/** `{ x > 5 }` and `{ var = x value = 5 compare = greater_than }`. */
+/** `{ x > 5 }`, `{ x = 5 compare = greater_than }` and `{ var = x value = 5
+ * compare = greater_than }`. */
 function readComparison(block: Block): [name: string, comparison: string] {
   const name = block.text("var");
-  if (name === undefined) {
-    const at = block.keys.findIndex((key) => key !== null && key !== "tooltip");
-    return [block.keys[at] ?? "", asText(block.values[at]) ?? ""];
-  }
   const sign = SIGN_OF[block.text("compare") ?? ""] ?? "";
+  if (name === undefined) {
+    const at = block.keys.findIndex((key) => key !== null && key !== "tooltip" && key !== "compare");
+    return [block.keys[at] ?? "", sign + (asText(block.values[at]) ?? "")];
+  }
   return [name, sign + (block.text("value") ?? "")];
 }
 const SIGN_OF: Record<string, string> = {

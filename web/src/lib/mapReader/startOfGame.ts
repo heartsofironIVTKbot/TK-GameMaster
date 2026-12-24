@@ -6,12 +6,12 @@
 // A save made on day one is always the better source: it holds the result
 // of every instruction, including the kinds this file steps over.
 import { asNumber, asText, Block, type Value } from "./block.ts";
-import { holds, type World } from "./conditions.ts";
+import { holds, lastName, type World } from "./conditions.ts";
 import type { Definitions } from "./definitions.ts";
 import type { GameFiles } from "./gameFiles.ts";
 import { constantsIn } from "./lookups.ts";
 import type { SaveCountry, SaveData, SaveFaction, SaveLeader } from "./saveData.ts";
-import type { StateDefinition } from "./states.ts";
+import { loadGround, type Ground, type StateDefinition } from "./states.ts";
 
 export interface StartDate {
   name: string;
@@ -109,6 +109,9 @@ class Opening {
   private readonly notes = new Map<string, Record<string, number>>();
   /** Faction template → what a faction made from it is called. */
   private readonly factionNames: Map<string, string>;
+  /** Variables and flags that skipped script may set. */
+  readonly maybeSet = new Set<string>();
+  private readonly skipped = new Set<Block>();
   /** Asked to join a faction whose leader's own file comes later. */
   private readonly joining: { leader: string; tag: string }[] = [];
   private root: Country | null = null;
@@ -123,12 +126,12 @@ class Opening {
       effects: Map<string, Block>;
       unitManpower: Map<string, number>;
       partyOf: Map<string, string>;
-      continentOf: Map<number, string>;
+      ground: Ground;
       constants: Map<string, string>;
       factionNames: Map<string, string>;
     },
   ) {
-    this.world = { save, defs, continentOf: sources.continentOf, constants: sources.constants };
+    this.world = { save, defs, ...sources.ground, constants: sources.constants };
     this.defs = defs;
     this.states = states;
     this.characters = sources.characters;
@@ -194,7 +197,7 @@ class Opening {
 
   private branch(block: Block, country: Country, depth: number, act: (key: string, value: Value) => void): boolean {
     const limit = block.block("limit") ?? block.block("LIMIT");
-    if (!limit || this.isTrue(limit, country)) {
+    if (!limit || this.isTrue(limit, country, block)) {
       this.walk(without(block, "limit"), country, depth + 1, act);
       return true;
     }
@@ -211,10 +214,30 @@ class Opening {
     return false;
   }
 
-  private isTrue(limit: Block, country: Country): boolean {
+  /** `then`: what stays undone when the answer isn't known. */
+  private isTrue(limit: Block, country: Country, then: Block): boolean {
     const answer = holds(limit, country, this.world);
-    if (answer === null) for (const key of limit.keys) if (key) this.unanswered.add(key);
+    if (answer === null) {
+      for (const key of limit.keys) if (key) this.unanswered.add(key);
+      this.skip(then);
+    }
     return answer === true;
+  }
+
+  /** Notes what script that isn't followed would have set. */
+  private skip(effects: Block): void {
+    if (this.skipped.has(effects)) return;
+    this.skipped.add(effects);
+    for (const [key, value] of effects.entries()) {
+      const inside = value instanceof Block ? value : null;
+      const lower = key?.toLowerCase() ?? "";
+      if (/^set_(country|global)_flag$/.test(lower)) this.maybeSet.add(lastName(inside?.text("flag") ?? asText(value) ?? ""));
+      else if (/^(set|add_to|subtract_from|multiply|divide|clamp|round)_variable(_to_random)?$/.test(lower)) {
+        const first = inside?.keys.find((name) => name !== null && name.toLowerCase() !== "tooltip");
+        this.maybeSet.add(lastName(inside?.text("var") ?? first ?? asText(value) ?? ""));
+      } else if (inside && lower !== "limit") this.skip(inside);
+      else if (asText(value) === "yes" && this.effects.has(key!)) this.skip(this.effects.get(key!)!);
+    }
   }
 
   private apply(key: string, lower: string, value: Value, country: Country, depth: number): void {
@@ -396,7 +419,7 @@ class Opening {
           if (lower === "every_other_country" && other === country) continue;
           if (lower !== "every_possible_country" && !this.ownsLand(other.tag)) continue;
           const limit = inside.block("limit");
-          if (!limit || this.isTrue(limit, other)) this.runFor(other, without(inside, "limit"), country, depth);
+          if (!limit || this.isTrue(limit, other, inside)) this.runFor(other, without(inside, "limit"), country, depth);
         }
         return;
     }
@@ -415,7 +438,7 @@ class Opening {
       const added = traits instanceof Block ? [traits.text("trait") ?? ""] : traits.map((trait) => asText(trait) ?? "");
       const leader = country.parties.find((party) => party.leader?.token === key)?.leader;
       if (leader) leader.traits.push(...added.filter(Boolean));
-    }
+    } else this.skip(inside);
   }
 
   runForState(id: number, effects: Block, country: Country, depth = 0): void {
@@ -441,6 +464,7 @@ class Opening {
       } else if (lower === "hidden_effect" && inside) this.runForState(id, inside, country, depth + 1);
       // Old World Blues does all it does for the whole world inside state 1.
       else if (FOR_THE_WORLD.has(lower)) this.apply(key, lower, value, country, depth);
+      else if (inside) this.skip(inside);
     });
   }
 
@@ -696,24 +720,6 @@ function* versions(character: Block): IterableIterator<Block> {
   else yield* instances;
 }
 
-/** State → continent, from the map files. */
-async function loadContinents(files: GameFiles, states: ReadonlyMap<number, StateDefinition>): Promise<Map<number, string>> {
-  const continents = (await files.parseFile("map/continent.txt"))?.block("continents")?.items().map(asText) ?? [];
-  const ofProvince = new Map<number, string>();
-  const table = await files.read("map/definition.csv");
-  for (const line of table ? new TextDecoder().decode(table).split("\n") : []) {
-    const parts = line.split(";");
-    const continent = continents[Number(parts[7]) - 1];
-    if (continent) ofProvince.set(Number(parts[0]), continent);
-  }
-  const ofState = new Map<number, string>();
-  for (const state of states.values()) {
-    const continent = state.provinces.map((province) => ofProvince.get(province)).find(Boolean);
-    if (continent) ofState.set(state.id, continent);
-  }
-  return ofState;
-}
-
 /** Resource totals: what lies in the ground, more with infrastructure, plus
  * the country's own bonuses. */
 function countResources(country: Country, states: Iterable<StateDefinition>, defs: Definitions): Record<string, number> {
@@ -788,7 +794,7 @@ export async function readStartOfGame(
     effects,
     unitManpower,
     partyOf,
-    continentOf: await loadContinents(files, states),
+    ground: await loadGround(files, states),
     constants: constantsIn(constantFiles),
     factionNames,
   });
@@ -836,5 +842,6 @@ export async function readStartOfGame(
   for (const state of states.values()) {
     for (const landmark of state.landmarks) save.landmarks.push({ ...landmark, holder: null });
   }
+  save.maybeSet = opening.maybeSet;
   return { save, unanswered: [...opening.unanswered].sort() };
 }

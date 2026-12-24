@@ -119,6 +119,9 @@ export interface SaveData {
   gameRules: Record<string, string>;
   /** Flags the mod's events set for the whole world. */
   globalFlags: Set<string>;
+  /** Names of variables and flags that day-one script may have set where it
+   * couldn't be followed. Only when the start was worked out from files. */
+  maybeSet?: ReadonlySet<string>;
   /** The mod's world-wide lists of countries. Saves write those as numbers
    * that can't be read back, so there it is null. */
   arrays: Map<string, Set<string>> | null;
