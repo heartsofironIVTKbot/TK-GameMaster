@@ -15,6 +15,14 @@ export type GameStartInterval = (typeof GAME_START_INTERVALS)[number];
 
 export type LifecycleAction = "game_start" | "game_end" | "game_cancel";
 
+/** Mirrors END_UNSTARTED_AFTER_SEC in bot.py.py. */
+const END_UNSTARTED_AFTER_SEC = 3600;
+
+/** A game played without pressing Start can be ended from an hour after its time. */
+export function mayEndUnstarted(game: { phase: GamePhase; scheduled_at: number | null }, nowSec: number): boolean {
+  return game.phase === "announced" && Boolean(game.scheduled_at) && nowSec >= game.scheduled_at! + END_UNSTARTED_AFTER_SEC;
+}
+
 /**
  * announced  open for reservations, not started
  * starting   the bot is starting it (or a start was cut off — retry after 10 min)
@@ -64,6 +72,8 @@ export interface GameControl extends GameControlSummary {
   logging_mode: string;
   add_on: string | null;
   ended_at: number | null;
+  /** Ended without ever being started, and nobody was counted. */
+  ended_unstarted: boolean;
   cancelled_at: number | null;
   cancel_reason: string | null;
   cancelled_by: string | null;
@@ -214,6 +224,8 @@ export interface GameStartPayload {
 }
 export interface GameEndPayload {
   thread_id: string;
+  /** Only for a game that was never started: log every reserved player as present. */
+  everyone_present?: boolean;
 }
 export interface GameCancelPayload {
   thread_id: string;

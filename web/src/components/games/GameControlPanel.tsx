@@ -26,7 +26,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import type { GameControl, LifecycleAction } from "@/lib/gameControlTypes";
+import { mayEndUnstarted, type GameControl, type LifecycleAction } from "@/lib/gameControlTypes";
 import type { HostProfile, ScheduleRequestStatus } from "@/lib/scheduleTypes";
 import { formatRelative } from "@/lib/timeEngine";
 import { useNow, useRefreshTick } from "@/components/attendance/labels";
@@ -155,7 +155,7 @@ export default function GameControlPanel({
   };
 
   const otherHostWorking = inFlight && !inFlight.mine;
-  const started = game.phase === "live" || game.phase === "ending" || game.phase === "ended";
+  const started = (game.phase === "live" || game.phase === "ending" || game.phase === "ended") && !game.ended_unstarted;
   const showControls = game.can_manage && !otherHostWorking;
   const open = game.phase === "announced" || game.phase === "live";
   const waitingHotJoins = game.hotjoin.filter((request) => request.status === "pending").length;
@@ -351,11 +351,17 @@ export default function GameControlPanel({
           {game.phase === "ended" && (
             <Notice tone="plain" icon={Flag} title="This game has ended">
               {game.ended_at ? `Ended ${dateTime(game.ended_at)}. ` : ""}
-              {game.present} of {game.players} player(s) were counted present. Corrections go through the{" "}
-              <Link href={`/attendance?game=${game.id}`} className="font-semibold text-brand-400 hover:underline">
-                Attendance page
-              </Link>
-              .
+              {game.ended_unstarted ? (
+                "It was never started here, so attendance wasn't taken and nobody got a no-show."
+              ) : (
+                <>
+                  {game.present} of {game.players} player(s) were counted present. Corrections go through the{" "}
+                  <Link href={`/attendance?game=${game.id}`} className="font-semibold text-brand-400 hover:underline">
+                    Attendance page
+                  </Link>
+                  .
+                </>
+              )}
               {game.rating && (
                 <span className="mt-1.5 block">
                   {game.rating.count === 0
@@ -382,6 +388,9 @@ export default function GameControlPanel({
               {game.cancelled_by ? ` by ${game.cancelled_by}` : ""}.
               {game.cancel_reason && <span className="mt-1 block text-ink-300">“{game.cancel_reason}”</span>}
             </Notice>
+          )}
+          {mayEndUnstarted(game, now / 1000) && showControls && (
+            <EndUnstartedCard game={game} busy={working} onEnd={(everyonePresent) => void submit("game_end", { everyone_present: everyonePresent })} />
           )}
           <RosterCard game={game} />
           {(game.phase === "announced" || game.phase === "starting" || game.phase === "live") && showControls && (
@@ -613,6 +622,49 @@ function Stat({ label, value, of, hint }: { label: string; value: string; of?: n
       </p>
       {hint && <p className="mt-1 text-[11.5px] text-ink-500">{hint}</p>}
     </div>
+  );
+}
+
+/** Played without pressing Start: it can still be closed as a game that ended. */
+function EndUnstartedCard({ game, busy, onEnd }: { game: GameControl; busy: boolean; onEnd: (everyonePresent: boolean) => void }) {
+  const [everyone, setEveryone] = useState(false);
+  return (
+    <section data-tour="games.end-unstarted" className="gm-plate grid gap-4 p-4 sm:p-[18px] lg:grid-cols-2">
+      <div>
+        <CardTitle icon={FlagTriangleRight} title="Played without starting it here?" />
+        <p className="text-[13px] text-ink-400">
+          Its start time has passed. End it to keep it as a game that took place. If it never happened, cancel it instead.
+        </p>
+        <label className="mt-3 flex cursor-pointer items-center gap-2 text-[13px] text-ink-100">
+          <input
+            type="checkbox"
+            checked={everyone}
+            disabled={busy}
+            onChange={(event) => setEveryone(event.target.checked)}
+            className="h-4 w-4 accent-brand-400"
+          />
+          Log all {game.players} players as present
+        </label>
+      </div>
+      <div className="space-y-3">
+        <PreviewBox
+          preview={{
+            lines: [
+              everyone
+                ? `Logs all ${game.players} players as present: it counts as a played game on their records`
+                : "Attendance isn't taken, so nobody gets a no-show",
+              "Sends no rating messages, and the hosting isn't judged",
+              "Shows as ended on the calendar and in the archive",
+              game.has_thread ? "Deletes the announcement, mods and rules posts and the reservation thread" : "Deletes the announcement, mods and rules posts",
+              "Clears the game-info channel",
+            ],
+            danger: false,
+            error: null,
+          }}
+        />
+        <SubmitButton label="End game" danger busy={busy} disabled={busy} onConfirm={() => onEnd(everyone)} />
+      </div>
+    </section>
   );
 }
 

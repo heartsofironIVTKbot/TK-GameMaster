@@ -64,6 +64,8 @@ export interface RawArchiveGame {
   ratings: Record<string, number>;
   eligible: string[] | null;
   hosting_evaluated: boolean;
+  /** Ended without ever being started: no rating, and attendance only if the host logged everyone (then `started`). */
+  ended_unstarted: boolean;
   /** The bot's archive layout: [category, [[sub or null, [nations]]]]. */
   layout: unknown;
   /** A preset game's own nation groups. */
@@ -127,6 +129,7 @@ const GAME_SELECT = `SELECT g.thread_id, g.mode, g.thread_name, g.start_timestam
       'ratings', JSON_EXTRACT(g.game_data, '$.feedback_ratings'),
       'eligible', JSON_EXTRACT(g.game_data, '$.feedback_eligible'),
       'hosting_evaluated', JSON_EXTRACT(g.game_data, '$.hosting_evaluated'),
+      'ended_unstarted', JSON_EXTRACT(g.game_data, '$.ended_unstarted'),
       'start_initiated_at', JSON_EXTRACT(g.game_data, '$.game_start_started_at'),
       'start_failed_at', JSON_EXTRACT(g.game_data, '$.game_start_failed_at'),
       'started_at', JSON_EXTRACT(g.game_data, '$.game_started_at'),
@@ -189,6 +192,7 @@ export function rawFromData(row: {
     ratings,
     eligible: Array.isArray(data.eligible) ? ids(data.eligible) : null,
     hosting_evaluated: data.hosting_evaluated === true,
+    ended_unstarted: data.ended_unstarted === true,
     layout: data.layout ?? null,
     preset_layout: data.preset_layout ?? null,
     custom_map: readGameMap(data.custom_map),
@@ -382,7 +386,7 @@ function marksOf(game: RawArchiveGame, user: string): ArchiveMarks {
 }
 
 function presenceOf(game: RawArchiveGame, slot: string, user: string, status: ArchiveStatus): ArchivePresence {
-  if (status === "cancelled") return "none";
+  if (status === "cancelled" || (game.ended_unstarted && !game.started)) return "none";
   if (game.dropped_out.includes(user)) return "told_host";
   if (game.late_join.includes(slot)) return "late";
   // A running game: in the latest attendance sample, or not counted yet.
@@ -575,6 +579,8 @@ function cardOf(game: RawArchiveGame, sections: ArchiveSection[], server: Server
     host_name: game.host_id ? (names.get(`${game.guild_id}:${game.host_id}`)?.name ?? null) : null,
     ts: game.ts || game.started_at,
     counts: countsOf(sections, status),
+    counted: !game.ended_unstarted || game.started,
+    rated: !game.ended_unstarted,
     rating: ratingOf(game),
     graded: game.graded,
   };

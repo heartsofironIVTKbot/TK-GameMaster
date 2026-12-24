@@ -299,7 +299,7 @@ function GameRow({ game }: { game: ArchiveGameCard }) {
         )}
       </span>
       <span className="col-start-3 row-start-1 justify-self-end lg:col-auto lg:row-auto lg:justify-self-start">
-        {game.status === "ended" || game.rating.count > 0 ? <RatingInline rating={game.rating} /> : null}
+        {(game.status === "ended" && game.rated) || game.rating.count > 0 ? <RatingInline rating={game.rating} /> : null}
       </span>
       <span className="col-span-2 col-start-2 lg:col-span-1 lg:col-auto">
         {game.status === "cancelled" ? (

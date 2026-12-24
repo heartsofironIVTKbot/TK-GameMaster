@@ -33,7 +33,9 @@ export function validateGameLifecycle(
   const threadId = text(body.thread_id);
   if (!SNOWFLAKE_RE.test(threadId)) return { ok: false, error: "Invalid game." };
 
-  if (action === "game_end") return { ok: true, value: { thread_id: threadId } };
+  if (action === "game_end") {
+    return { ok: true, value: { thread_id: threadId, ...(body.everyone_present === true ? { everyone_present: true } : {}) } };
+  }
 
   if (action === "game_cancel") {
     const reason = text(body.reason);

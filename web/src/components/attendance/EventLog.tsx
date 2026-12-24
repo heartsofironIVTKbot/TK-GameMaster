@@ -149,7 +149,7 @@ function describe(event: AttendanceEvent): { text: ReactNode; quote: string | nu
           <>
             Attendance finalized: <Who>{num(d.present)} present</Who>, {num(d.absent)} absent from {plural(num(d.samples), "sample")} ·{" "}
             {plural(num(d.warnings), "warning")}
-            {str(d.how) === "early" ? " · game ended early" : str(d.how) === "web" ? " · finalized from the web" : ""}
+            {str(d.how) === "early" ? " · game ended early" : str(d.how) === "web" ? " · finalized from the web" : str(d.how) === "declared" ? " · everyone logged as present by the host" : ""}
             {d.confident === false ? " · low confidence" : ""}
           </>
         ),

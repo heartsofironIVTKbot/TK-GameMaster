@@ -11,7 +11,7 @@ import { demoModerationOptions } from "@/lib/databaseDemo";
 import officialPresets from "@/data/officialPresets.json";
 import { chatLogSignature, demoChatLogFiles } from "@/lib/chatLogs";
 import { buildLobbyDraft, draftSlots, type DraftPhase, type LobbyDraft } from "@/lib/draft";
-import { ACCESS_LEVELS, type LifecycleAction } from "@/lib/gameControlTypes";
+import { ACCESS_LEVELS, mayEndUnstarted, type LifecycleAction } from "@/lib/gameControlTypes";
 import { parseHotJoin, type HotJoinEntry } from "@/lib/hotJoinTypes";
 import { demoDirectory, demoLobbies, demoLobbyState } from "@/lib/liveDemo";
 import type { LifecycleProgress, RequestState, ScheduleRequestStatus } from "@/lib/scheduleTypes";
@@ -204,7 +204,9 @@ function refusal(action: LifecycleAction, raw: RawAttendanceGame | undefined, pa
   if (action === "game_end") {
     if (status === "cancelled") return "❌ This game was cancelled.";
     if (data.game_end_completed_at) return "ℹ️ This game has already ended.";
-    if (!data.game_started) return "❌ This game hasn't started — cancel it instead.";
+    if (!data.game_started && !mayEndUnstarted({ phase: "announced", scheduled_at: Number(raw.start_timestamp) || null }, nowSec())) {
+      return "❌ This game hasn't started — cancel it instead.";
+    }
     return null;
   }
   if (status === "cancelled") return "ℹ️ This game is already cancelled.";
@@ -225,6 +227,24 @@ function apply(action: LifecycleAction, raw: RawAttendanceGame, payload: Record<
       title: "🎮 Game started",
       summary: `Voice channels are up, ${players} participation DM(s) sent, attendance samples every ${interval} min.`,
       notes: ["Players count as present if seen in 2+ of 5 samples."],
+    };
+  }
+  if (action === "game_end" && !raw.data.game_started) {
+    raw.status = "ended";
+    Object.assign(raw.data, { ended_unstarted: true, ended_at: nowSec(), game_end_completed_at: nowSec(), hosting_evaluated: true });
+    if (payload.everyone_present === true) {
+      const players = [...new Set(Object.values(raw.reservations))];
+      Object.assign(raw.data, { game_started: true, game_started_at: raw.start_timestamp, present_ids: players, snapshot_done: true });
+      return {
+        title: "🏁 Game ended",
+        summary: `${players.length} of ${players.length} player(s) logged as present.`,
+        notes: ["The hosting isn't judged, and no rating was sent out.", "Corrections go through the Attendance page."],
+      };
+    }
+    return {
+      title: "🏁 Game ended",
+      summary: `It was never started, so attendance wasn't taken: none of the ${new Set(Object.values(raw.reservations)).size} player(s) gets a no-show.`,
+      notes: ["The hosting isn't judged, and no rating was sent out."],
     };
   }
   if (action === "game_end") {

@@ -87,6 +87,7 @@ function build(): DemoState {
       ratings,
       eligible: options.status === "ended" ? [...present, me] : null,
       hosting_evaluated: options.evaluated ?? false,
+      ended_unstarted: false,
       layout: options.layout,
       preset_layout: null,
       graded: options.graded ?? false,

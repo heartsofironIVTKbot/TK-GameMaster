@@ -58,6 +58,10 @@ export interface ArchiveGameCard {
   /** When it was scheduled to start (epoch seconds). */
   ts: number;
   counts: ArchiveCounts;
+  /** False: it was ended without a start, so attendance wasn't taken. */
+  counted: boolean;
+  /** False: it was ended without a start, so nobody was asked to rate it. */
+  rated: boolean;
   rating: ArchiveRating;
   /** The AI graded its roleplay (it has a page in the roleplay archive). */
   graded: boolean;

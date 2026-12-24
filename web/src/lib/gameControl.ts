@@ -18,6 +18,7 @@ import { demoControlRaw } from "@/lib/gameControlDemo";
 import { demoLobbies } from "@/lib/liveDemo";
 import {
   ACCESS_LEVELS,
+  mayEndUnstarted,
   type AccessLevel,
   type GameAccessOp,
   type GameControl,
@@ -67,7 +68,7 @@ const ids = (value: unknown): Set<string> => new Set(Array.isArray(value) ? valu
 
 /** The players' rating of an ended game (never who gave what). */
 function ratingOf(data: Record<string, unknown>, phase: GamePhase, nowSec: number): GameRatingSummary | null {
-  if (phase !== "ended") return null;
+  if (phase !== "ended" || data.ended_unstarted) return null;
   const values = Object.values(obj(data.feedback_ratings))
     .map((value) => Math.round(num(value)))
     .filter((value) => value >= 1 && value <= 5);
@@ -248,7 +249,7 @@ export async function getGameControl(gameId: string, viewer: HostProfile): Promi
         username: member?.username ?? null,
         avatar_url: member?.avatar_url ?? null,
         slot: slots.map(slotName).join(" + "),
-        confirmed: started ? confirmed.has(userId) : null,
+        confirmed: started && !data.ended_unstarted ? confirmed.has(userId) : null,
       };
     })
     .sort((a, b) => a.slot.localeCompare(b.slot) || a.name.localeCompare(b.name));
@@ -288,6 +289,7 @@ export async function getGameControl(gameId: string, viewer: HostProfile): Promi
     logging_mode: String(data.logging_mode || "Strict"),
     add_on: typeof data.add_on === "string" && data.add_on !== "none" ? data.add_on : null,
     ended_at: num(data.ended_at) || null,
+    ended_unstarted: data.ended_unstarted === true && !data.game_started,
     cancelled_at: num(data.cancelled_at) || null,
     cancel_reason: typeof data.cancel_reason === "string" ? data.cancel_reason : null,
     cancelled_by: nameOf(names, data.cancelled_by ? String(data.cancelled_by) : null),
@@ -583,7 +585,7 @@ export function lifecycleRefusal(game: GameControl, action: LifecycleAction): st
   if (action === "game_end") {
     if (game.phase === "cancelled") return "This game was cancelled.";
     if (game.phase === "ended") return "This game has already ended.";
-    if (game.phase !== "live" && game.phase !== "ending") return "This game hasn't started — cancel it instead.";
+    if (game.phase !== "live" && game.phase !== "ending" && !mayEndUnstarted(game, Date.now() / 1000)) return "This game hasn't started — cancel it instead.";
     return null;
   }
   if (game.phase === "cancelled") return "This game is already cancelled.";

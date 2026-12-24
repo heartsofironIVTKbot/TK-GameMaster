@@ -115,14 +115,16 @@ function GameView({ game, running, onRated }: { game: ArchiveGameDetail; running
   };
 
   const span = game.ended_at && game.started_at ? `${when(game.started_at)} to ${new Date(game.ended_at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : when(card.ts);
-  const showRating = card.status === "ended" || card.rating.count > 0;
+  const showRating = (card.status === "ended" && card.rated) || card.rating.count > 0;
 
   const boxes: { value: number; of?: number; lead?: boolean; icon: typeof Check; tone: string; label: string }[] =
     card.status === "cancelled"
       ? []
       : [
-          { value: card.counts.played, of: card.counts.reserved, lead: true, ...PRESENCE.played, label: running ? "In game" : "Played" },
-          ...(running ? [] : [{ value: card.counts.no_show, ...PRESENCE.no_show }]),
+          card.counted
+            ? { value: card.counts.played, of: card.counts.reserved, lead: true, ...PRESENCE.played, label: running ? "In game" : "Played" }
+            : { value: card.counts.reserved, lead: true, ...PRESENCE.pending, label: "Reserved, attendance not taken" },
+          ...(running || !card.counted ? [] : [{ value: card.counts.no_show, ...PRESENCE.no_show }]),
           { value: card.counts.told_host, ...PRESENCE.told_host },
           { value: card.counts.late, ...PRESENCE.late },
           ...MARK_ORDER.map((key) => ({ value: card.counts[key], ...MARK[key] })),

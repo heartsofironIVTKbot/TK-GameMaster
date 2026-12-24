@@ -15564,7 +15564,7 @@ def _live_post_players(game: dict, status: str) -> str:
     the archive's count: late joiners played, players who told the host didn't)."""
     reservations = {str(k): v for k, v in (game.get("reservations") or {}).items() if v}
     reserved = len(reservations)
-    if status in ("starting", "stopped", "cancelled"):
+    if status in ("starting", "stopped", "cancelled") or (game.get("ended_unstarted") and not game.get("game_started")):
         return f"{reserved} reserved"
     dropped = _normalize_uid_set(game.get("dropped_out") or [])
     late = {str(n) for n in (game.get("late_join_nations") or [])}
@@ -15622,7 +15622,8 @@ def render_live_post(game: dict, key, now: float | None = None) -> dict | None:
     embed.add_field(name="Players", value=_live_post_players(game, status), inline=False)
     final = status == "cancelled"
     if status == "ended":
-        embed.add_field(name="Rating", value=_live_post_rating(game, now), inline=False)
+        if not game.get("ended_unstarted"):
+            embed.add_field(name="Rating", value=_live_post_rating(game, now), inline=False)
         final = not _rating_window(game, now)[0]
     digest = hashlib.sha1(json.dumps(embed.to_dict(), sort_keys=True).encode("utf-8")).hexdigest()
     return {"embed": embed, "hash": digest, "final": final}
@@ -16002,7 +16003,7 @@ def _open_game_rating(game: dict, source_id) -> None:
     game["feedback_eligible"] = participants
     game["feedback_ratings"] = dict(game.get("feedback_ratings") or {})
     game["ended_at"] = int(game.get("ended_at") or time.time())
-    game["hosting_evaluated"] = False
+    game["hosting_evaluated"] = bool(game.get("ended_unstarted"))
 
 
 class GameRatingButton(discord.ui.DynamicItem[discord.ui.Button],
@@ -16694,8 +16695,9 @@ async def _finalize_attendance_results_locked(thread_key: str, guild, delay, sam
     game["presence_hit_counts"] = {str(uid): hits for uid, hits in hit_counts.items()}
     game["snapshot_done"] = True
     game["snapshot_samples_done"] = total_samples
-    game["attendance_confident"] = confident
-    game["attendance_early_ended"] = total_samples < ATTENDANCE_SAMPLE_COUNT
+    declared = bool(game.get("present_declared_by"))
+    game["attendance_confident"] = confident or declared
+    game["attendance_early_ended"] = total_samples < ATTENDANCE_SAMPLE_COUNT and not declared
     game["attendance_finalized_at"] = int(time.time())
     game["attendance_finalized_by"] = str(by) if by else "auto"
     _attendance_meta(game, guild)
@@ -16938,9 +16940,9 @@ async def _finalize_attendance_results_locked(thread_key: str, guild, delay, sam
             "present": len(present),
             "absent": len(absent_report),
             "samples": total_samples,
-            "confident": confident,
+            "confident": confident or declared,
             "warnings": sum(int(r["amount"]) for r in automatic_warning_records),
-            "how": "web" if by else ("full" if total_samples >= ATTENDANCE_SAMPLE_COUNT else "early"),
+            "how": "declared" if declared else "web" if by else ("full" if total_samples >= ATTENDANCE_SAMPLE_COUNT else "early"),
         },
     )
 
@@ -16961,7 +16963,10 @@ async def _finalize_attendance_results_locked(thread_key: str, guild, delay, sam
             f"Took **{total_samples}/{ATTENDANCE_SAMPLE_COUNT}** samples every **{delay}** min. "
             f"Present if seen in **{required or ATTENDANCE_REQUIRED_PRESENT}+** of them."
         )
-        if not confident:
+        if declared:
+            title = "📸 Everyone Logged As Present"
+            description = f"The game was played without starting it on the website, so <@{by}> counted every player with a reservation as present."
+        elif not confident:
             description += (
                 "\n⚠️ Game ended before enough samples were taken — "
                 "no-show warnings were **not** auto-applied. Review the attendance data manually."
@@ -22435,13 +22440,15 @@ def _can_end_assigned_game(member: discord.Member, game: dict) -> bool:
         return _member_is_senior_team(member)
 
 
-async def _game_end_core(guild, actor, thread_id_str: str, *, progress) -> dict:
+async def _game_end_core(guild, actor, thread_id_str: str, *, progress, everyone_present: bool = False) -> dict:
     """End a game (formerly /game_end — now the website's Games page, via a
     "game_end" request): finalize attendance and the public log, remove the
     voice channels and Gamer Pass, DM participants (with the 1-5 star rating)
     and the host, and delete the reservation thread. The game keeps its storage
     key (there is no Host Control Center any more). Safe to repeat: an
-    interrupted end resumes."""
+    interrupted end resumes.
+    `everyone_present`: for a game that was never started, the host says it
+    was played and every player with a reservation was there."""
     thread_id_str = str(thread_id_str)
     thread = await _resolve_game_thread(guild, thread_id_str)
     lock = _game_end_locks.setdefault(thread_id_str, asyncio.Lock())
@@ -22470,7 +22477,17 @@ async def _game_end_core(guild, actor, thread_id_str: str, *, progress) -> dict:
             game["status"] = "ended"
             game["ended_at"] = int(time.time())
             game["game_end_started_at"] = game["ended_at"]
-            game["hosting_evaluated"] = False
+            if not game.get("game_started"):
+                # Nobody was counted: no rating and no hosting judgement, and no
+                # attendance either unless the host vouches for everyone.
+                game["ended_unstarted"] = True
+                game.pop("present_ids", None)
+                if everyone_present:
+                    game["game_started"] = True
+                    game["game_started_at"] = int(float(game.get("start_timestamp") or game["ended_at"]))
+                    game["present_ids"] = sorted(_feedback_reserved_ids(game))
+                    game["present_declared_by"] = str(actor.id)
+            game["hosting_evaluated"] = bool(game.get("ended_unstarted"))
             game["feedback_archived"] = False
             await save_single_game(
                 game_key or thread_id_str,
@@ -22512,7 +22529,10 @@ async def _game_end_core(guild, actor, thread_id_str: str, *, progress) -> dict:
         # ever being asked to guess "who was playing" for a game that was only
         # ever in the reservation phase (which used to wrongly credit/blame
         # people for a game they never actually joined).
-        if game.get("game_started", False):
+        if game.get("present_declared_by"):
+            # No samples to weigh and no voice scan: the host's word is the list.
+            await _finalize_attendance_results(thread_id_str, guild, "?", [], [], by=int(game["present_declared_by"]))
+        elif game.get("game_started", False):
             await _finalize_game_attendance(guild, thread_id_str)
         mark_live_post_dirty(thread_id_str, "status")
     except Exception as e:
@@ -22548,7 +22568,7 @@ async def _game_end_core(guild, actor, thread_id_str: str, *, progress) -> dict:
         f"and the dynamic Gamer Pass (Game Ended)."
     )
 
-    await progress("✅ **Channels cleaned up** — sending conclusion DMs…")
+    await progress("✅ **Channels cleaned up** — " + ("tidying up the posts…" if game.get("ended_unstarted") else "sending conclusion DMs…"))
 
     # Only players recorded present get the end-of-game DM, and it carries the
     # 1-5 star rating (docs/game-archive.md). The result shows on the live
@@ -22559,7 +22579,9 @@ async def _game_end_core(guild, actor, thread_id_str: str, *, progress) -> dict:
         _open_game_rating(game, game_ref)
     game["archive_layout"] = _archive_layout_snapshot(game)
     members_to_dm = [m for m in (guild.get_member(uid) for uid in participant_ids) if m]
-    if not game.get("conclusion_dms_sent"):
+    if game.get("ended_unstarted"):
+        await save_single_game(game_ref, game, rewrite_reservations=False)
+    elif not game.get("conclusion_dms_sent"):
         # Saved before sending: an interrupted end resumes without a second DM.
         game["conclusion_dms_sent"] = True
         await save_single_game(game_ref, game, rewrite_reservations=False)
@@ -22691,6 +22713,18 @@ async def _game_end_core(guild, actor, thread_id_str: str, *, progress) -> dict:
         str((completed_game or game).get("lobby_thread_id") or thread_id_str), "game_ended",
         actor_id=getattr(actor, "id", None), details={"present": present_count, "players": players_count},
     )
+    if (completed_game or game).get("present_declared_by"):
+        return {
+            "title": "🏁 Game ended",
+            "summary": f"{present_count} of {players_count} player(s) logged as present.",
+            "notes": ["The hosting isn't judged, and no rating was sent out.", "Corrections go through the Attendance page."],
+        }
+    if (completed_game or game).get("ended_unstarted"):
+        return {
+            "title": "🏁 Game ended",
+            "summary": f"It was never started, so attendance wasn't taken: none of the {players_count} player(s) gets a no-show.",
+            "notes": ["The hosting isn't judged, and no rating was sent out."],
+        }
     return {
         "title": "🏁 Game ended",
         "summary": f"{present_count} of {players_count} player(s) counted present.",
@@ -23176,6 +23210,19 @@ def _fail_stale_running_web_requests_mysql(max_age_sec: int) -> int:
                 pass
 
 
+# Mirrored by END_UNSTARTED_AFTER_SEC in web/src/lib/gameControlTypes.ts.
+END_UNSTARTED_AFTER_SEC = 3600
+
+
+def _may_end_unstarted(game: dict) -> bool:
+    """A game played without pressing Start can be ended from an hour after its time."""
+    try:
+        start = int(float(game.get("start_timestamp") or 0))
+    except (TypeError, ValueError):
+        return False
+    return start > 0 and time.time() >= start + END_UNSTARTED_AFTER_SEC
+
+
 async def _process_web_game_lifecycle(req: dict):
     """Check a game_start / game_end / game_cancel request, then run it in the
     background (the request stays "running" with live progress)."""
@@ -23232,8 +23279,9 @@ async def _process_web_game_lifecycle(req: dict):
             return False, None, "❌ This game was cancelled."
         if game.get("game_end_completed_at"):
             return False, None, "ℹ️ This game has already ended."
-        if not game.get("game_started") and not game.get("game_end_started_at"):
+        if not game.get("game_started") and not game.get("game_end_started_at") and not _may_end_unstarted(game):
             return False, None, "❌ This game hasn't started — cancel it instead."
+        kwargs = {"everyone_present": payload.get("everyone_present") is True}
     elif action == "game_cancel":
         reason = str(payload.get("reason") or "").strip()
         if len(reason) < 3 or len(reason) > 1000:
@@ -23296,7 +23344,7 @@ async def _run_web_game_lifecycle(request_id: str, action: str, key: str, actor,
         if action == "game_start":
             outcome = await _game_start_core(guild, actor, key, progress=progress, **kwargs)
         elif action == "game_end":
-            outcome = await _game_end_core(guild, actor, key, progress=progress)
+            outcome = await _game_end_core(guild, actor, key, progress=progress, **kwargs)
         else:
             outcome = await _game_cancel_core(guild, actor, key, progress=progress, **kwargs)
         state.update(outcome or {})
