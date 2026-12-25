@@ -78,8 +78,8 @@ interface MapViewerProps {
   /** Authenticated user, hoisted to the page (drives the nickname modal + the
       reservation roster). Falls back to null (anonymous) when not logged in. */
   authUser?: AuthUser | null;
-  /** Reports the deduped nation list (one per tag) upward for the roster. */
-  onNationsChange?: (nations: RosterNation[]) => void;
+  /** Reports the deduped nation list (one per tag) upward for the roster, and the map file it is of. */
+  onNationsChange?: (nations: RosterNation[], mapUrl: string) => void;
   /** Reports live lobby reservations upward for the roster drawer. */
   onReservationsChange?: (reservations: LobbyReservation[]) => void;
   /** Reports the active lobby's host lock state (Locked Nations section). */
@@ -100,6 +100,8 @@ interface MapViewerProps {
   hostLockedTags?: string[];
   /** The viewer is a VIP on this game's server: nations locked "except VIPs" stay reservable. */
   viewerVip?: boolean;
+  /** Only looking around (/explore): picking a nation holds nothing and starts no countdown. */
+  browse?: boolean;
 }
 
 /** Capital marker positions per map (scripts/build_capitals.py). */
@@ -860,6 +862,7 @@ export default function MapViewer({
   onJoinDraft,
   hostLockedTags,
   viewerVip = false,
+  browse = false,
 }: MapViewerProps) {
   const geoJsonUrl = scenarioOf(scenarioId).mapUrl;
   const capitals = useCapitals(scenarioId);
@@ -961,6 +964,7 @@ export default function MapViewer({
         setWorld(pixelWorld);
         setData(withWorldCopies(collection, pixelWorld));
         setLoadedUrl(geoJsonUrl);
+        setError(null);
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
@@ -1276,9 +1280,9 @@ export default function MapViewer({
   // longitude classification). The Middle East region only exists on the
   // modern-day maps.
   useEffect(() => {
-    if (!onNationsChange || !data || !world) return;
-    onNationsChange(buildRosterNations(data, world, scenarioId));
-  }, [data, world, scenarioId, onNationsChange]);
+    if (!onNationsChange || !data || !world || !loadedUrl) return;
+    onNationsChange(buildRosterNations(data, world, scenarioId), loadedUrl);
+  }, [data, world, loadedUrl, scenarioId, onNationsChange]);
 
   // Report live reservations upward for the roster drawer.
   useEffect(() => {
@@ -1361,7 +1365,7 @@ export default function MapViewer({
   // or answer the requests for your own major. Polled only while it matters.
   const viewerHoldsMajor = selfTags.some((tag) => majorTagsFor(scenarioId).has(tag));
   const [coopNotice, setCoopNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-  const coop = useCoopRequests(selectedThread || null, {
+  const coop = useCoopRequests(browse ? null : selectedThread || null, {
     loggedIn: Boolean(authUser),
     watch: viewerHoldsMajor,
     onOutcome: ({ status, nation }) =>
@@ -1453,7 +1457,7 @@ export default function MapViewer({
       ? liveSelections.find((entry) => entry.tag === selected.tag && entry.user_id !== authUser?.discord_id) ?? null
       : null;
   const sharedTag =
-    pendingFree && selected && !dropTag && !gameStarted && !lobbyLock?.draft && !otherHold && !viewerHasNation
+    !browse && pendingFree && selected && !dropTag && !gameStarted && !lobbyLock?.draft && !otherHold && !viewerHasNation
       ? selected.tag
       : null;
   const ownHold = useShareSelection(selectedThread || null, sharedTag, Boolean(authUser));
@@ -1549,7 +1553,10 @@ export default function MapViewer({
   const tutorial = useTutorialActions();
   // Nothing picked and no nation of your own yet: say how to reserve.
   const showReserveHint =
-    !selected && Boolean(selectedThread) && !gameRunning && !lobbyLock?.draft && !mySlot && !hostTools?.dragAvatars;
+    !browse && !selected && Boolean(selectedThread) && !gameRunning && !lobbyLock?.draft && !mySlot && !hostTools?.dragAvatars;
+  // Looking around a game: the way to its own map, where this nation can be reserved.
+  const reservable =
+    browse && pendingFree && !viewerHasNation && !gameRunning && !lobbyLock?.draft && !lobbyLock?.casino && !sealedPlayers;
 
   if (error) {
     return (
@@ -1759,14 +1766,32 @@ export default function MapViewer({
             otherMods={games.find((game) => game.thread_id === selectedThread)?.version?.otherMods}
             onToggleMinimized={onToggleDrawer}
             onClose={onCloseDrawer}
+            statusTag={browse && pendingFree ? (selectedThread ? OPEN_TAG : null) : undefined}
+            below={browse && !selectedThread ? "nothing" : sharedTag && authUser ? "button and timer" : "button"}
           />
+        )}
+        {browse && selected && selectedThread && (
+          <div className="absolute inset-x-4 bottom-5 z-[1010] flex flex-col items-center gap-2 sm:inset-x-auto sm:bottom-7 sm:left-1/2 sm:-translate-x-1/2">
+            {reservable ? (
+              <>
+                <a href={gameMapLink(selectedThread, selected.tag)} className="gm-btn gm-btn-primary h-12 w-full px-8 font-display text-xl font-extrabold uppercase tracking-[0.03em] sm:w-auto">
+                  Reserve nation
+                </a>
+                <p className="gm-plate bg-ink-950 px-3 py-1 text-center text-xs text-ink-300">On the game&apos;s map, where you have 30 seconds.</p>
+              </>
+            ) : (
+              <a href={gameMapLink(selectedThread, selected.tag)} className="gm-btn gm-btn-secondary h-12 w-full bg-ink-950 px-6 sm:w-auto">
+                Open the game&apos;s map
+              </a>
+            )}
+          </div>
         )}
 
         {/* Bottom-centre reserve button: appears whenever a nation is
             selected. Glowing green for a free nation, red outline for
             unreserving your own; locked / co-op show a disabled notice. */}
         {/* A running game: hot-join requests + crash reports instead of reserving. */}
-        {gameRunning && !nationLockTool && (
+        {gameRunning && !nationLockTool && !browse && (
           <HotJoinBar
             threadId={selectedThread}
             selected={selected}
@@ -1798,7 +1823,7 @@ export default function MapViewer({
           </div>
         )}
         {/* Draft games: nations are handed out by the captains, no direct reserving. */}
-        {selected && selectionKind && lobbyLock?.draft && !gameRunning && (
+        {selected && selectionKind && lobbyLock?.draft && !gameRunning && !browse && (
           <div data-tour="map.draftJoin" className="absolute inset-x-4 bottom-5 z-[1010] flex flex-col items-center gap-3 sm:inset-x-auto sm:bottom-7 sm:left-1/2 sm:-translate-x-1/2">
             <p className="gm-plate bg-ink-950 px-4 py-2 text-center text-xs font-semibold text-ink-200">
               Draft game: the team captains place players on nations.
@@ -1872,7 +1897,7 @@ export default function MapViewer({
           />
         )}
         {/* House of Secrets: nobody but the host and co-hosts sees who holds which nation until the start. */}
-        {sealedPlayers && !gameRunning && !nationLockTool && (
+        {sealedPlayers && !gameRunning && !nationLockTool && !browse && (
           <div data-tour="map.casino" className="absolute inset-x-4 bottom-5 z-[1010] flex flex-col items-center gap-2 sm:inset-x-auto sm:bottom-7 sm:left-1/2 sm:-translate-x-1/2">
             <div className="gm-plate flex w-full flex-col items-center gap-1 bg-ink-950 px-4 py-3 text-center sm:w-[380px]">
               <p className="text-xs font-bold uppercase tracking-[0.2em] text-rose-200">🗝️ House of Secrets</p>
@@ -1905,7 +1930,7 @@ export default function MapViewer({
             )}
           </div>
         )}
-        {selected && selectionKind && lobbyLock?.casino && !sealedPlayers && !lobbyLock?.draft && !gameRunning && !nationLockTool && (
+        {selected && selectionKind && lobbyLock?.casino && !sealedPlayers && !lobbyLock?.draft && !gameRunning && !nationLockTool && !browse && (
           <div data-tour="map.casino" className="absolute inset-x-4 bottom-5 z-[1010] flex flex-col items-center gap-2 sm:inset-x-auto sm:bottom-7 sm:left-1/2 sm:-translate-x-1/2">
             <p className="gm-plate bg-ink-950 px-4 py-2 text-center text-xs font-semibold text-ink-200">
               Casino game: players roll their nation at the Casino.
@@ -2058,7 +2083,7 @@ export default function MapViewer({
             )}
           </div>
         )}
-        {selected && selectionKind && !lobbyLock?.draft && !lobbyLock?.casino && !gameRunning && !nationLockTool && (
+        {selected && selectionKind && !lobbyLock?.draft && !lobbyLock?.casino && !gameRunning && !nationLockTool && !browse && (
           <div data-tour="map.reserve" className="absolute inset-x-4 bottom-5 z-[1010] flex flex-col items-center gap-2 sm:inset-x-auto sm:bottom-7 sm:left-1/2 sm:-translate-x-1/2">
             {selectedLocked && (
               <button
@@ -2121,10 +2146,18 @@ export default function MapViewer({
                     </button>
                   </ReserveGlow>
                   {ownHold?.status === "holding" && !reserving && (
-                    <p role="timer" aria-live="off" className="gm-plate max-w-[340px] bg-ink-950 px-3 py-1.5 text-center text-xs text-ink-300">
-                      You have <b className="tabular-nums text-yellow-200">{secondsLeft(ownHold.until)}</b>{" "}
-                      {secondsLeft(ownHold.until) === 1 ? "second" : "seconds"} left. If you don&apos;t reserve in time, someone else will get a chance.
-                    </p>
+                    <div className="gm-plate max-w-[340px] bg-ink-950 px-3 py-1.5 text-center text-xs text-ink-300">
+                      <p role="timer" aria-live="off">
+                        You have <b className="tabular-nums text-yellow-200">{secondsLeft(ownHold.until)}</b>{" "}
+                        {secondsLeft(ownHold.until) === 1 ? "second" : "seconds"} left. If you don&apos;t reserve in time, someone else will get a chance.
+                      </p>
+                      <a
+                        href={`/explore?game=${encodeURIComponent(selectedThread)}&nation=${encodeURIComponent(selected.tag)}`}
+                        className="mt-1 inline-block font-semibold text-brand-400 underline underline-offset-2 hover:text-brand-300"
+                      >
+                        Just looking? Explore without the timer
+                      </a>
+                    </div>
                   )}
                 </>
               ) : (
@@ -2302,6 +2335,13 @@ export default function MapViewer({
     </div>
   );
 }
+
+/** A game's own map with this nation picked. These links load the page anew:
+ * Next keeps a page left behind as it was, with the game it showed then. */
+const gameMapLink = (thread: string, tag: string) => `/map?game=${encodeURIComponent(thread)}&nation=${encodeURIComponent(tag)}`;
+
+/** Looking around: a free nation is just open, nobody is claiming it. */
+const OPEN_TAG = { label: "Open", className: "bg-emerald-950/80 text-emerald-300" };
 
 /** The big reserve button's look (inside ReserveGlow). Full width on phones. */
 const RESERVE_BUTTON =

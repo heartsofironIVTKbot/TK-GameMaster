@@ -1,11 +1,21 @@
 /* eslint-disable @next/next/no-img-element -- small game pictures, already WebP */
-import { useEffect, useRef } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type CSSProperties, type Ref } from "react";
+import { besideFocus, DETAILS_WIDTH } from "@/lib/focusTrees/beside";
+import type { Camera, Size } from "@/lib/focusTrees/camera";
 import type { FocusEntry } from "@/lib/focusTrees/types";
 import { Abandoned, Effects, Names, Part, Requirements, stateOf, type Neighbors } from "./FocusFacts";
 import { BAR, LOOK, PANEL, TYPEWRITER } from "./look";
 import { TipLines, TipText } from "./TipText";
 
+export interface FocusDetailsHandle {
+  /** The tree was moved or zoomed. */
+  follow: (camera: Camera, size: Size) => void;
+}
+
 interface FocusDetailsProps extends Neighbors {
+  ref: Ref<FocusDetailsHandle>;
+  /** Where the tree is right now; null before it is drawn. */
+  view: () => { camera: Camera; size: Size } | null;
   focus: FocusEntry;
   icon: string | null;
   kinds: readonly string[];
@@ -23,9 +33,25 @@ function standing(focus: FocusEntry): { text: string; color: string } {
   return { text: "Not available yet", color: "#ff7a7a" };
 }
 
-/** The clicked focus: beside the tree, or over its lower half on phones. */
-export default function FocusDetails({ focus, icon, kinds, leadsTo, onClose, ...neighbors }: FocusDetailsProps) {
+/** The tree starts this far from the edges of what holds it. */
+const FRAME = 12;
+
+/** The clicked focus: right next to it, or over the lower half on phones. */
+export default function FocusDetails({ ref, view, focus, icon, kinds, leadsTo, onClose, ...neighbors }: FocusDetailsProps) {
+  const box = useRef<HTMLElement | null>(null);
   const body = useRef<HTMLDivElement | null>(null);
+  const follow = (camera: Camera, size: Size) => {
+    if (!box.current) return;
+    const { offsetWidth: width, offsetHeight: height } = box.current;
+    const { x, y } = besideFocus(focus, camera, { width, height }, size);
+    // Phones leave this out (max-sm:transform-none).
+    box.current.style.transform = `translate(${x + FRAME}px, ${y + FRAME}px)`;
+  };
+  useImperativeHandle(ref, () => ({ follow }));
+  useLayoutEffect(() => {
+    const now = view();
+    if (now) follow(now.camera, now.size);
+  });
   useEffect(() => {
     body.current?.scrollTo({ top: 0 });
     // A link that led here is gone now, and the keyboard with it.
@@ -34,9 +60,10 @@ export default function FocusDetails({ focus, icon, kinds, leadsTo, onClose, ...
   const { text, color } = standing(focus);
   return (
     <section
+      ref={box}
       aria-label={focus.name}
-      className="absolute inset-x-0 bottom-0 z-20 flex max-h-[56%] flex-col p-1.5 text-[13.5px] leading-[1.4] text-[#efe9dc] sm:inset-x-auto sm:bottom-auto sm:right-5 sm:top-5 sm:max-h-[calc(100%-2.5rem)] sm:w-[400px]"
-      style={PANEL}
+      className="absolute inset-x-0 bottom-0 z-20 flex max-h-[56%] flex-col p-1.5 text-[13.5px] leading-[1.4] text-[#efe9dc] max-sm:transform-none! sm:inset-x-auto sm:bottom-auto sm:left-0 sm:top-0 sm:max-h-[min(calc(100%-2.5rem),680px)] sm:w-(--wide)"
+      style={{ ...PANEL, "--wide": `${DETAILS_WIDTH}px` } as CSSProperties}
     >
       <header className="flex shrink-0 items-center gap-2 border-b border-black/50 bg-black/25 py-1 pl-3 pr-1 sm:pl-12">
         <h3 className="min-w-0 flex-1 text-balance text-[19px] leading-tight sm:text-center sm:text-[21px]" style={TYPEWRITER} aria-live="polite">

@@ -35,6 +35,7 @@ import {
 } from "@/components/live/hostTypes";
 import { useHostTools } from "@/components/live/useHostTools";
 import { boardDisplayName, canonicalName, majorTagsFor, nationMatchKeys } from "@/data/nationCategories";
+import { formatSessionTime } from "@/lib/sessionTime";
 import type { RosterAssignPayload } from "@/lib/scheduleTypes";
 import type { ResourceEntry } from "@/lib/presetTypes";
 import {
@@ -66,24 +67,6 @@ const MapViewer = dynamic(() => import("@/components/MapViewer"), {
   ),
 });
 
-/** Human-readable "Session Start: <weekday> <HH:MM> UTC" from epoch seconds. */
-function formatSessionTime(timestamp?: number | null): string {
-  if (!timestamp) return "";
-  const date = new Date(timestamp * 1000);
-  if (Number.isNaN(date.getTime())) return "";
-  const weekday = date.toLocaleDateString("en-US", {
-    weekday: "long",
-    timeZone: "UTC",
-  });
-  const time = date.toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "UTC",
-  });
-  return `Starts ${weekday} ${time} UTC`;
-}
-
 export default function Home() {
   // Hoisted lobby state: shared by the top bar (server/mod/session display)
   // and the map viewer (reservation picker). Falls back gracefully when the
@@ -96,6 +79,8 @@ export default function Home() {
   const [selectedThread, setSelectedThread] = useState("");
   // The game named by ?game=<thread> (announcement / reminder links).
   const [linkedGame, setLinkedGame] = useState<string | null>(null);
+  // The nation named by ?nation=<tag> (/explore's Reserve button): picked once its map is here.
+  const [linkedNation, setLinkedNation] = useState<string | null>(null);
 
   // Active scenario (Vanilla / Road to 56). Auto-syncs once from the
   // lobby's mode field when it names a known scenario; otherwise the user
@@ -117,6 +102,8 @@ export default function Home() {
 
   // Roster data reported up by the map (nations + live reservations).
   const [nations, setNations] = useState<RosterNation[]>([]);
+  /** The map file those nations are on. */
+  const [nationsMap, setNationsMap] = useState<string | null>(null);
   const [reservations, setReservations] = useState<LobbyReservation[]>([]);
   const [gameLock, setGameLock] = useState<LobbyGameLock | null>(null);
   // null: open on wide screens, collapsed on phones, until the viewer toggles it.
@@ -172,7 +159,8 @@ export default function Home() {
     let cancelled = false;
     // ?game=<thread id> (the bot's announcement / reminder links) opens that
     // game — and lists the games of its server (multi-server).
-    const wanted = new URLSearchParams(window.location.search).get("game");
+    const query = new URLSearchParams(window.location.search);
+    const wanted = query.get("game");
     fetch(wanted ? `/api/games?game=${encodeURIComponent(wanted)}` : "/api/games", { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) {
@@ -190,6 +178,7 @@ export default function Home() {
         if (result.games.length > 0) {
           setLinkedGame(wanted);
           const initial = result.games.find((game) => game.thread_id === wanted) ?? result.games[0];
+          if (initial.thread_id === wanted) setLinkedNation(query.get("nation"));
           setSelectedThread((current) => current || initial.thread_id);
           // A lobby running Road to 56 auto-selects that scenario once.
           const detected = scenarioIdOf(initial);
@@ -269,9 +258,18 @@ export default function Home() {
     }
   }
 
-  const handleNationsChange = useCallback((next: RosterNation[]) => {
+  const handleNationsChange = useCallback((next: RosterNation[], mapUrl: string) => {
     setNations(next);
+    setNationsMap(mapUrl);
   }, []);
+  if (linkedNation && selectedThread === linkedGame && nationsMap === scenarioOf(scenarioId).mapUrl) {
+    setLinkedNation(null);
+    const nation = nations.find((entry) => entry.tag === linkedNation);
+    if (nation) {
+      setSelected(nation);
+      setFocusRequest({ tag: nation.tag, nonce: 0 });
+    }
+  }
 
   const handleReservationsChange = useCallback(
     (next: LobbyReservation[]) => {

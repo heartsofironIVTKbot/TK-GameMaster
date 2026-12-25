@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useDeferredValue, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import { preload } from "react-dom";
 import { addUp } from "@/lib/focusTrees/addUp";
+import { roomBeside } from "@/lib/focusTrees/beside";
 import { drawnPart, lookAt, NO_COVER, sameBox, type Cover, type Size } from "@/lib/focusTrees/camera";
 import { dateAfter, firstChoices, spanOf } from "@/lib/focusTrees/compare";
 import { boundsOf, boxOf, cornerOf, ICON, linesOf, nextTo, rivalsOf, touches, type Box, type Direction } from "@/lib/focusTrees/layout";
@@ -15,7 +16,7 @@ import { focusesIn, mainPiece, type Section } from "@/lib/focusTrees/sections";
 import { Stage } from "@/lib/focusTrees/stage";
 import type { FocusEntry, FocusTree } from "@/lib/focusTrees/types";
 import FocusCompare, { useFocusGains, type Side } from "./FocusCompare";
-import FocusDetails from "./FocusDetails";
+import FocusDetails, { type FocusDetailsHandle } from "./FocusDetails";
 import { stateOf } from "./FocusFacts";
 import FocusFilters, { FilterIcon } from "./FocusFilters";
 import FocusLines from "./FocusLines";
@@ -50,9 +51,9 @@ const middleOf = (focus: { x: number; y: number }) => {
 };
 const ARROWS: Record<string, Direction> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
 /** On a narrow window the details lie over the lower half (Tailwind's `sm`),
- * otherwise beside the tree. */
+ * otherwise next to their focus. */
 const isNarrow = () => window.innerWidth < 640;
-const coverIn = ({ height }: Size): Cover => (isNarrow() ? { right: 0, bottom: height * 0.56 } : { right: 430, bottom: 0 });
+const coverIn = (size: Size): Cover => (isNarrow() ? { right: 0, bottom: size.height * 0.56 } : roomBeside(size));
 /** What the list of sections takes on the left, in screen pixels. */
 const SECTIONS_WIDTH = 256;
 /** So many filters have a button of their own in the title bar. */
@@ -95,6 +96,7 @@ export default function FocusTreeView({ tree, file, picture, nation, note, flagU
   const world = useRef<HTMLDivElement | null>(null);
   const stage = useRef<Stage | null>(null);
   const miniMap = useRef<MiniMapHandle | null>(null);
+  const details = useRef<FocusDetailsHandle | null>(null);
   const [drawn, setDrawn] = useState<Box | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
@@ -139,6 +141,7 @@ export default function FocusTreeView({ tree, file, picture, nation, note, flagU
         setDrawn((now) => (sameBox(now, next) ? now : next));
         setPointed(null);
         miniMap.current?.follow(camera, size);
+        details.current?.follow(camera, size);
       },
     );
     stage.current = made;
@@ -560,7 +563,7 @@ export default function FocusTreeView({ tree, file, picture, nation, note, flagU
         )}
         {open && (
           <IconsInTexts value={textIcons}>
-            <FocusDetails focus={open} icon={iconOf(open)} kinds={kindsOf(open)} leadsTo={leadsTo.get(open.id) ?? []} nameOf={nameOf} isDone={isDone} onGo={(id) => select(id, true)} onClose={closeDetails} />
+            <FocusDetails ref={details} view={() => stage.current} focus={open} icon={iconOf(open)} kinds={kindsOf(open)} leadsTo={leadsTo.get(open.id) ?? []} nameOf={nameOf} isDone={isDone} onGo={(id) => select(id, true)} onClose={closeDetails} />
           </IconsInTexts>
         )}
       </div>

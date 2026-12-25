@@ -1,9 +1,11 @@
 "use client";
 
-import { Network } from "lucide-react";
+/* eslint-disable @next/next/no-img-element -- a small game picture, already WebP */
+
 import { useState, type ComponentType } from "react";
 import type { ScenarioId } from "@/data/scenarioData";
 import { useFocusFile } from "@/lib/focusTrees/source";
+import { FOCUS_BUTTON, LOOK, TYPEWRITER } from "./look";
 
 interface FocusTreeButtonProps {
   scenarioId: ScenarioId;
@@ -30,7 +32,8 @@ function noteFor(scenarioId: ScenarioId, otherMods: string[]): string {
   return `${note}. This game also has ${names}, which can change it.`;
 }
 
-/** Opens the nation's focus tree. Nothing on maps and nations without one. */
+/** Opens the nation's focus tree, looking like the game's own button for it.
+ * Nothing on maps and nations without one. */
 export default function FocusTreeButton({ scenarioId, tag, nation, flagUrl, otherMods = [], className = "" }: FocusTreeButtonProps) {
   const file = useFocusFile(scenarioId, tag);
   // The window's code comes with the first click: most visitors never need it.
@@ -53,9 +56,25 @@ export default function FocusTreeButton({ scenarioId, tag, nation, flagUrl, othe
   };
   return (
     <>
-      <button type="button" className={`gm-btn gm-btn-secondary ${className}`} aria-haspopup="dialog" aria-busy={open && !Window} onClick={show}>
-        <Network aria-hidden />
-        {failed ? "Try the focus tree again" : "Focus tree"}
+      <button
+        type="button"
+        className={`flex h-[83px] w-full cursor-pointer items-center text-left transition-[filter] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ffbd00] active:brightness-90 ${className}`}
+        style={FOCUS_BUTTON}
+        aria-haspopup="dialog"
+        aria-busy={open && !Window}
+        onClick={show}
+      >
+        <span className="flex w-[100px] shrink-0 justify-center">
+          <img src={LOOK.unity} alt="" width={84} height={77} className="drop-shadow-[0_2px_3px_#000a]" />
+        </span>
+        <span className="min-w-0 flex-1 pr-3">
+          <span className="block text-[27px] leading-none" style={TYPEWRITER}>
+            Focus tree
+          </span>
+          <span className="mt-1.5 block text-[12.5px] leading-tight text-[#f3e8d6] [text-shadow:0_1px_2px_#000]">
+            {failed ? "It didn't open. Try again" : "Every focus, path and reward"}
+          </span>
+        </span>
       </button>
       {open && Window && <Window key={file} file={file} nation={nation} note={noteFor(scenarioId, otherMods)} flagUrl={flagUrl} onClose={() => setOpen(false)} />}
     </>

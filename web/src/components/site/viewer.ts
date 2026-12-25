@@ -49,6 +49,33 @@ async function loadViewer(): Promise<Viewer> {
   };
 }
 
+let mapsAnswer: Promise<boolean> | null = null;
+
+/**
+ * Whether the menu lists the Custom maps page. Hosts have it. Anyone else is
+ * looked up once, when they open the menu: they may have a Developer role, or
+ * host on another server than the one they're on.
+ */
+export function useMayMakeMaps(viewer: Viewer | null): boolean {
+  const [allowed, setAllowed] = useState(false);
+  const ask = Boolean(viewer?.loggedIn && !viewer.isHost);
+  useEffect(() => {
+    if (!ask) return undefined;
+    let cancelled = false;
+    mapsAnswer ??= fetch("/api/custom-maps/access", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { allowed?: boolean } | null) => body?.allowed === true)
+      .catch(() => false);
+    void mapsAnswer.then((value) => {
+      if (!cancelled) setAllowed(value);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ask]);
+  return Boolean(viewer?.isHost) || allowed;
+}
+
 /** The viewer (null while it loads). */
 export function useViewer(): Viewer | null {
   const [viewer, setViewer] = useState<Viewer | null>(null);

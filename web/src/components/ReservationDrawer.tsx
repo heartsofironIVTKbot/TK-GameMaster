@@ -88,6 +88,8 @@ interface ReservationDrawerProps {
   wantedRatings?: ReadonlyMap<string, { rating: number; left: number; bounty: number }> | null;
   /** Reports the host-locked nations' tags (the map greys them like taken ones). */
   onHostLockedChange?: (tags: string[]) => void;
+  /** Only looking around (/explore): the picked nation is not a claim, and a map without a game is just its nations. */
+  browse?: boolean;
 }
 
 /** What the roster needs from the page's host tools. */
@@ -166,7 +168,10 @@ export default function ReservationDrawer({
   wantedPanel = null,
   wantedRatings = null,
   onHostLockedChange,
+  browse = false,
 }: ReservationDrawerProps) {
+  const justNations = browse && !selectedThread;
+  const title = justNations ? "Nations" : "Reservations";
   // Flags come from the scenario's own nation data, loaded on demand.
   const nationData = useScenarioNations(scenarioId);
   // Whose profile popover is open: "self", a reservation's Discord id, or
@@ -209,8 +214,8 @@ export default function ReservationDrawer({
         ? "self"
         : "reserved";
     }
-    if (selected?.tag === nation.tag) return "pending";
-    if (!selectedThread || gameLock?.lockdown) return "locked";
+    if (selected?.tag === nation.tag && !browse) return "pending";
+    if ((!selectedThread && !browse) || gameLock?.lockdown) return "locked";
     return "available";
   };
 
@@ -396,7 +401,7 @@ export default function ReservationDrawer({
     }
     return { sections: ordered, lockedRows, notPlayableTags: [] as string[] };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nations, reservationsOf, selected, authUser, selectedThread, gameLock, scenarioId]);
+  }, [nations, reservationsOf, selected, authUser, selectedThread, gameLock, scenarioId, browse]);
 
   // Tell the map which nations to grey out: the host's locks (same list as
   // "Locked Nations") and a preset's not-playable nations.
@@ -512,26 +517,26 @@ export default function ReservationDrawer({
       <button
         type="button"
         onClick={onToggle}
-        aria-label="Open the reservations"
+        aria-label={`Open the ${title.toLowerCase()}`}
         data-tour="map.roster"
         className={`gm-cut absolute left-0 top-1/2 z-[950] hidden -translate-y-1/2 items-center gap-1.5 bg-ink-950 px-2 py-4 text-xs font-semibold text-ink-300 transition-colors [--cut:6px] hover:bg-ink-900 hover:text-ink-100 ${
           open === null ? "" : "sm:flex"
         }`}
         style={{ writingMode: "vertical-rl" }}
       >
-        Reservations
+        {title}
         <ChevronRight aria-hidden className="h-4 w-4" />
       </button>
       <button
         type="button"
         onClick={onToggle}
-        aria-label="Open the reservations"
+        aria-label={`Open the ${title.toLowerCase()}`}
         data-tour="map.roster"
         className="absolute inset-x-0 bottom-0 z-[950] flex h-16 items-center gap-3 border-t border-ink-800 bg-ink-950 px-4 text-left sm:hidden"
       >
-        <span className="gm-title text-xl">Reservations</span>
+        <span className="gm-title text-xl">{title}</span>
         <span className="text-xs text-ink-400">
-          {stats.totalClaimed} of {stats.totalNations} taken
+          {justNations ? stats.totalNations : `${stats.totalClaimed} of ${stats.totalNations} taken`}
         </span>
         <span className="gm-btn gm-btn-secondary ml-auto w-9 px-0" aria-hidden>
           <ChevronRight className="-rotate-90" />
@@ -573,7 +578,7 @@ export default function ReservationDrawer({
         <div
           role="button"
           tabIndex={isFiller ? -1 : 0}
-          aria-label={`${nation.name}: ${tag ?? meta.badge}`}
+          aria-label={justNations ? nation.name : `${nation.name}: ${tag ?? meta.badge}`}
           onClick={(event) => {
             if (isFiller) return;
             if (hostTools?.heldPlayer) {
@@ -696,7 +701,7 @@ export default function ReservationDrawer({
               >
                 <span className="truncate">{isSelf ? "You" : tag}</span>
               </button>
-            ) : (
+            ) : justNations ? null : (
               <span className={meta.tagClass}>
                 {status === "locked" && <Lock aria-hidden className="h-3 w-3" />}
                 {meta.badge}
@@ -789,7 +794,7 @@ export default function ReservationDrawer({
     <>
     {open === null && tab}
     <aside
-      aria-label="Reservations"
+      aria-label={title}
       data-tour="map.roster"
       className={`absolute bottom-0 left-0 top-24 z-[950] w-full flex-col border-r border-ink-800 bg-ink-950 sm:top-14 sm:w-[340px] ${
         open === null ? "hidden sm:flex" : "flex"
@@ -798,28 +803,33 @@ export default function ReservationDrawer({
       {/* Header: the title, the counts, and the IronLegion notice when it applies. */}
       <div className="border-b border-ink-800 p-3.5">
         <div className="flex items-center justify-between">
-          <h2 className="gm-title text-[26px]">Reservations</h2>
+          <h2 className="gm-title text-[26px]">
+            {title}
+            {justNations && <span className="ml-2 text-lg text-ink-500">{stats.totalNations}</span>}
+          </h2>
           <button
             type="button"
             onClick={onToggle}
-            aria-label="Fold the reservations"
+            aria-label={`Fold the ${title.toLowerCase()}`}
             title="Fold the list"
             className="gm-btn gm-btn-quiet h-8 w-8 p-0"
           >
             <PanelLeftClose aria-hidden />
           </button>
         </div>
-        <div className="gm-plate mt-3 grid grid-cols-[1.25fr_1fr_1fr_1fr_1fr] bg-ink-950 [--cut:10px]">
-          {counts.map((count, index) => (
-            <div key={count.label} className={`px-1 pb-1.5 pt-2 text-center ${index > 0 ? "border-l border-ink-800" : ""}`}>
-              <strong className={`block font-display text-xl font-extrabold leading-none ${count.lead ? "text-brand-400" : "text-ink-100"}`}>
-                {count.value}
-                {count.of !== undefined && <small className="text-sm text-ink-500">/{count.of}</small>}
-              </strong>
-              <span className="mt-1 block text-[11px] text-ink-400">{count.label}</span>
-            </div>
-          ))}
-        </div>
+        {!justNations && (
+          <div className="gm-plate mt-3 grid grid-cols-[1.25fr_1fr_1fr_1fr_1fr] bg-ink-950 [--cut:10px]">
+            {counts.map((count, index) => (
+              <div key={count.label} className={`px-1 pb-1.5 pt-2 text-center ${index > 0 ? "border-l border-ink-800" : ""}`}>
+                <strong className={`block font-display text-xl font-extrabold leading-none ${count.lead ? "text-brand-400" : "text-ink-100"}`}>
+                  {count.value}
+                  {count.of !== undefined && <small className="text-sm text-ink-500">/{count.of}</small>}
+                </strong>
+                <span className="mt-1 block text-[11px] text-ink-400">{count.label}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {showIronLegion && gameLock?.ironlegion && (
           <details
             data-tour="map.ironlegion"

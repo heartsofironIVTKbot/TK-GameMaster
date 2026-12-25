@@ -326,12 +326,15 @@ export default function NationFacts({
   scenario,
   ideologies,
   resources = USUAL_RESOURCES,
+  belowSpirits,
 }: {
   scenario: CountryScenarioData;
   /** The map's own parties. Absent: the four vanilla families. */
   ideologies?: Record<string, IdeologyInfo>;
   /** The map's own resources. Absent: the game's usual seven. */
   resources?: Record<string, ResourceInfo>;
+  /** Shown right below the national spirits. */
+  belowSpirits?: ReactNode;
 }) {
   const [hoveredSpiritId, setHoveredSpiritId] = useState<string | null>(null);
 
@@ -424,6 +427,8 @@ export default function NationFacts({
           </>
         )}
       </section>
+
+      {belowSpirits}
 
       {/* Industrial capacity */}
       <section>

@@ -17,6 +17,9 @@ const INDEXES: Partial<Record<string, () => Promise<{ default: TreeIndex }>>> = 
   road_to_56_tk: () => import("@/data/focusTrees/road_to_56_tk.json"),
 };
 
+/** Whether any nation of this map has a tree. */
+export const mapHasTrees = (scenario: ScenarioId) => scenario in INDEXES;
+
 const indexes = new Map<string, TreeIndex>();
 const loaded = new Map<string, Promise<unknown>>();
 

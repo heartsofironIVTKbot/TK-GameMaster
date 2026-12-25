@@ -6,6 +6,7 @@ import {
   Activity,
   Globe,
   CalendarDays,
+  Compass,
   ClipboardCheck,
   Crosshair,
   Database,
@@ -29,7 +30,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useViewer, type Viewer } from "./viewer";
+import { useMayMakeMaps, useViewer, type Viewer } from "./viewer";
 
 /**
  * The one site menu (every page): the pages this viewer can use, grouped, in
@@ -39,6 +40,7 @@ import { useViewer, type Viewer } from "./viewer";
 
 export type SitePage =
   | "map"
+  | "explore"
   | "archive"
   | "roleplay"
   | "wanted"
@@ -62,6 +64,7 @@ export type SitePage =
 /** Every page's icon: one line-icon set, one colour (green on the page you're on). */
 export const PAGE_ICONS: Record<SitePage, LucideIcon> = {
   map: MapIcon,
+  explore: Compass,
   archive: Archive,
   roleplay: ScrollText,
   wanted: Crosshair,
@@ -92,6 +95,7 @@ export interface SiteLink {
 
 const PLAYER_LINKS: SiteLink[] = [
   { page: "map", href: "/map", label: "Map", hint: "Reserve your nation" },
+  { page: "explore", href: "/explore", label: "Explore maps", hint: "Look at any map or game, no timer" },
   { page: "archive", href: "/archive", label: "Archive", hint: "Every game, its players and its roleplay" },
   { page: "wanted", href: "/wanted", label: "Wanted", hint: "The Hall of Fame: bounties, kills and the Most Wanted" },
   { page: "profile", href: "/profile", label: "My profile", hint: "Your games, commends and roles" },
@@ -105,6 +109,9 @@ const HOST_LINKS: SiteLink[] = [
   { page: "database", href: "/database", label: "Database", hint: "Player records" },
   { page: "presets", href: "/presets", label: "Presets", hint: "Saved game setups" },
 ];
+
+/** For hosts, and for mod developers who don't host. */
+const MAPS_LINK: SiteLink = { page: "maps", href: "/custom-maps", label: "Custom maps", hint: "Upload mods and make live maps" };
 
 const STAFF_LINKS: SiteLink[] = [{ page: "audit", href: "/audit", label: "Audit log", hint: "Everything that happened" }];
 
@@ -120,9 +127,10 @@ const SERVER_LINKS: SiteLink[] = [
 const SYSTEM_LINKS: SiteLink[] = [{ page: "system", href: "/system", label: "All servers", hint: "Every server using GameMaster" }];
 
 /** The menu's groups for this viewer. */
-export function menuGroups(viewer: Viewer | null): { title: string; links: SiteLink[] }[] {
+export function menuGroups(viewer: Viewer | null, mayMakeMaps: boolean): { title: string; links: SiteLink[] }[] {
   const groups = [{ title: "Play", links: PLAYER_LINKS }];
-  if (viewer?.isHost) groups.push({ title: "Host", links: [...HOST_LINKS, ...(viewer.isStaff ? STAFF_LINKS : [])] });
+  if (viewer?.isHost) groups.push({ title: "Host", links: [...HOST_LINKS, MAPS_LINK, ...(viewer.isStaff ? STAFF_LINKS : [])] });
+  else if (mayMakeMaps) groups.push({ title: "Mod developers", links: [MAPS_LINK] });
   groups.push({ title: "Servers", links: [...(viewer?.isSystemAdmin ? SYSTEM_LINKS : []), ...SERVER_LINKS] });
   return groups;
 }
@@ -132,7 +140,7 @@ export function headerLinks(viewer: Viewer | null): SiteLink[] {
   const byPage = (page: SitePage) => [...PLAYER_LINKS, ...HOST_LINKS].find((link) => link.page === page) as SiteLink;
   return viewer?.isHost
     ? [byPage("map"), byPage("calendar"), byPage("games"), byPage("database"), byPage("archive")]
-    : [byPage("map"), byPage("archive"), byPage("profile")];
+    : [byPage("map"), byPage("explore"), byPage("archive"), byPage("profile")];
 }
 
 export function MenuButton({
@@ -169,6 +177,7 @@ export function MenuButton({
 
 function MenuPanel({ current, onClose }: { current: SitePage | null; onClose: () => void }) {
   const viewer = useViewer();
+  const mayMakeMaps = useMayMakeMaps(viewer);
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -206,7 +215,7 @@ function MenuPanel({ current, onClose }: { current: SitePage | null; onClose: ()
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-3" aria-label="Site">
-          {menuGroups(viewer).map((group) => (
+          {menuGroups(viewer, mayMakeMaps).map((group) => (
             <div key={group.title} className="mb-4">
               <p className="px-2.5 pb-1 text-xs font-semibold text-ink-500">{group.title}</p>
               <ul className="space-y-0.5">

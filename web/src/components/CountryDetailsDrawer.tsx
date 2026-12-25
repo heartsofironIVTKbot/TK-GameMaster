@@ -38,6 +38,8 @@ interface CountryDetailsDrawerProps {
   onClose: () => void;
   /** Replaces the status chip in the header (null: no chip). Used by pages with their own status, e.g. the Great Game. */
   statusTag?: { label: string; className: string } | null;
+  /** Phones: what the page shows over the bottom of the panel, which leaves room for it. */
+  below?: "nothing" | "button" | "button and timer";
 }
 
 /** How the selected nation stands for the viewer: the tag in the panel's header. */
@@ -64,6 +66,7 @@ export default function CountryDetailsDrawer({
   onToggleMinimized,
   onClose,
   statusTag,
+  below = "button",
 }: CountryDetailsDrawerProps) {
   // The scenario's nations load on demand; until then the panel shows the
   // name and a short loading line instead of placeholder numbers.
@@ -122,11 +125,22 @@ export default function CountryDetailsDrawer({
   }
 
   const expanded = expandedFor === scenario.tag;
+  const focusTree = (className = "") => (
+    <FocusTreeButton
+      key={`${scenarioId} ${scenario.tag}`}
+      scenarioId={scenarioId}
+      tag={selected.tag}
+      nation={scenario.name}
+      flagUrl={scenario.flagUrl || `/assets/flags/${scenario.tag}.png`}
+      otherMods={otherMods}
+      className={className}
+    />
+  );
 
   return (
     <aside
       data-tour="map.details"
-      className={`country-drawer absolute inset-x-0 bottom-0 z-[1000] flex max-h-[calc(100%-9.5rem)] flex-col border-t border-ink-800 bg-ink-950 pb-28 text-ink-100 sm:inset-x-auto sm:right-0 sm:top-14 sm:max-h-none sm:w-[380px] sm:border-l sm:border-t-0 sm:pb-0`}
+      className={`country-drawer absolute inset-x-0 bottom-0 z-[1000] flex max-h-[calc(100%-9.5rem)] flex-col border-t border-ink-800 bg-ink-950 ${below === "nothing" ? "pb-3" : below === "button" ? "pb-28" : "pb-[172px]"} text-ink-100 sm:inset-x-auto sm:right-0 sm:top-14 sm:max-h-none sm:w-[380px] sm:border-l sm:border-t-0 sm:pb-0`}
     >
       {/* Header: flag, name, Major / Minor and how this nation stands for
           you; fold (wide screens) and close. */}
@@ -156,25 +170,17 @@ export default function CountryDetailsDrawer({
       </div>
 
       {/* Phones: the sheet stays short until "More about" opens the rest. */}
-      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 sm:p-0">
+      <div className="px-2.5 py-1.5 sm:hidden">
         <button
           type="button"
           onClick={() => setExpandedFor(expanded ? null : scenario.tag)}
           aria-expanded={expanded}
-          className="gm-btn gm-btn-quiet h-8 min-w-0 px-2 sm:hidden"
+          className="gm-btn gm-btn-quiet h-8 max-w-full px-2"
         >
           <span className="truncate">{expanded ? "Less" : `More about ${scenario.name}`}</span>
           <ChevronDown aria-hidden className={expanded ? "rotate-180" : ""} />
         </button>
-        <FocusTreeButton
-          key={`${scenarioId} ${scenario.tag}`}
-          scenarioId={scenarioId}
-          tag={selected.tag}
-          nation={scenario.name}
-          flagUrl={scenario.flagUrl || `/assets/flags/${scenario.tag}.png`}
-          otherMods={otherMods}
-          className="h-8 shrink-0 px-3 sm:mx-4 sm:mt-4 sm:h-9 sm:flex-1"
-        />
+        {!expanded && focusTree("mb-1.5")}
       </div>
 
       {/* Body */}
@@ -182,7 +188,7 @@ export default function CountryDetailsDrawer({
         {loading ? (
           <p className="text-xs text-ink-500">Loading nation details…</p>
         ) : (
-          <NationFacts scenario={scenario} ideologies={nations?.ideologies} resources={nations?.resources} />
+          <NationFacts scenario={scenario} ideologies={nations?.ideologies} resources={nations?.resources} belowSpirits={focusTree()} />
         )}
 
         {/* Locked / Co-Op notices */}

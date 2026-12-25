@@ -43,6 +43,7 @@ const LOOK = {
   fascism: "ideologies/fascism_group",
   nonAligned: "ideologies/neutrality_group",
   undecided: "ideologies/unknown",
+  unity: "goals/goal_generic_national_unity",
 };
 /** Big and faint, or a film strip of which one picture will do. */
 const LOOK_OPTIONS = { corners: { width: 499, quality: 45, alphaQuality: 30 }, glow: { frames: 3, quality: 70, alphaQuality: 60 } };
@@ -214,8 +215,26 @@ async function buildLook() {
     const webp = await toWebp(new Uint8Array(fs.readFileSync(`${STEAM}/common/Hearts of Iron IV/gfx/interface/${texture}.dds`)), { quality: 85, alphaQuality: 90, ...LOOK_OPTIONS[name] });
     fs.writeFileSync(path.join(folder, `${name}.webp`), webp);
   }
+  fs.writeFileSync(path.join(folder, "button.webp"), await buttonPicture());
 }
 
-for (const map of chosenMaps()) await build(map);
-tidy();
+/** The game's "choose a national focus" button, with its wreath on the left
+ * instead of in the middle: that leaves room for words. */
+async function buttonPicture() {
+  const bytes = new Uint8Array(fs.readFileSync(`${STEAM}/common/Hearts of Iron IV/gfx/interface/add_national_goal_button.dds`));
+  const whole = await toWebp(bytes, { frames: 3, lossless: true });
+  const { width, height } = await sharp(whole).metadata();
+  const [edge, wreath] = [7, 84];
+  const piece = (left, wide) => sharp(whole).extract({ left, top: 0, width: wide, height }).png().toBuffer();
+  return sharp({ create: { width: edge + width - wreath, height, channels: 4, background: "#0000" } })
+    .composite([{ input: await piece(0, edge), left: 0, top: 0 }, { input: await piece(wreath, width - wreath), left: edge, top: 0 }])
+    .webp({ effort: 6, quality: 85, alphaQuality: 90 })
+    .toBuffer();
+}
+
+// `look`: only the window's own pictures.
+if (process.argv[2] !== "look") {
+  for (const map of chosenMaps()) await build(map);
+  tidy();
+}
 await buildLook();

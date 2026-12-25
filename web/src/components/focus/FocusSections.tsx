@@ -121,7 +121,7 @@ export default function FocusSections({ tree, chosen, iconOf, onChoose, covered 
   return (
     <nav
       aria-label="Sections of the tree"
-      className={`absolute z-10 max-w-[calc(100%-2rem)] flex-col gap-1 max-sm:bottom-5 max-sm:left-4 sm:left-5 sm:top-5 sm:max-h-[calc(100%-2.5rem)] sm:w-[248px] ${covered ? "hidden sm:[@media(min-height:500px)]:flex" : "flex"}`}
+      className={`absolute z-10 max-w-[calc(100%-2rem)] flex-col gap-1 max-sm:bottom-5 max-sm:left-4 sm:left-5 sm:top-5 sm:max-h-[calc(100%-2.5rem)] sm:w-[248px] ${covered ? "hidden lg:[@media(min-height:500px)]:flex" : "flex"}`}
     >
       {open && shown && <div className="overflow-x-auto [scrollbar-width:none] sm:hidden">{paths(shown)}</div>}
       <div className="flex min-h-0 gap-1 [scrollbar-color:#5b554b_transparent] max-sm:overflow-x-auto max-sm:[scrollbar-width:none] sm:flex-col sm:overflow-y-auto sm:overscroll-contain sm:[scrollbar-width:thin]">

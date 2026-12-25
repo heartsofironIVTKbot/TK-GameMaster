@@ -26,7 +26,7 @@ const SITE_SKY: Partial<SkyOptions> = {
 
 // The Great Game draft room is a full-screen map too: a hidden sky redrawn
 // every frame under it took GPU time from the map and made drags stutter.
-const COVERED = [/^\/map(\/|$)/, /^\/greatgame(\/|$)/, /^\/schedule\/(new|edit)(\/|$)/, /^\/presets\/(new|edit)(\/|$)/, /^\/custom-maps(\/|$)/, /^\/lab\//];
+const COVERED = [/^\/map(\/|$)/, /^\/explore(\/|$)/, /^\/greatgame(\/|$)/, /^\/schedule\/(new|edit)(\/|$)/, /^\/presets\/(new|edit)(\/|$)/, /^\/custom-maps(\/|$)/, /^\/lab\//];
 
 export default function SkyBackground() {
   const pathname = usePathname() ?? "/";

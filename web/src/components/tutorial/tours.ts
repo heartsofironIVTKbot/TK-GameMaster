@@ -60,7 +60,7 @@ const MAP_PLAYER: Tour = {
       padding: 0,
       waitFor: { fact: "nationSelected" },
       title: "Step 2: click your nation",
-      body: "**Click the country you want to play** on the map.\nDrag to move around, scroll to zoom. The roster on the left works too.",
+      body: "**Click the country you want to play** on the map.\nDrag to move around, scroll to zoom. The roster on the left works too.\n\nOnly looking around? **Explore maps** in the menu has no timer.",
     },
     {
       target: "map.reserve",
@@ -263,7 +263,7 @@ const MAP_HOST: Tour = {
       body:
         "They're in **☰ Menu**, on every page. **Calendar**: schedule games. **Games**: start, end and manage games. " +
         "**Attendance**: who showed up. **Database**: player records, commends, warnings, bans. " +
-        "**Presets**: saved game setups. Server setup and the audit log are there too.",
+        "**Presets**: saved game setups. **Custom maps**: upload mods and make live maps. Server setup and the audit log are there too.",
     },
     {
       target: "map.hostTool",
@@ -425,7 +425,8 @@ const CALENDAR: Tour = {
       title: "The other host pages",
       body:
         "**☰ Menu** (top right, on every page) has them all. **Games**: start, end and manage games. " +
-        "**Presets**: saved setups for a game mode. **Database**: player records. **Attendance**: who showed up.",
+        "**Presets**: saved setups for a game mode. **Custom maps**: upload mods and make live maps. **Database**: player records. " +
+        "**Attendance**: who showed up.",
     },
   ],
 };

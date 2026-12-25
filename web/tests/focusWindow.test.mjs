@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { besideFocus, DETAILS_WIDTH, roomBeside } from "../src/lib/focusTrees/beside.ts";
 import { drawnPart, keepInside, lookAt, sameBox, viewOf, ZOOM, zoomAt } from "../src/lib/focusTrees/camera.ts";
 import { Stage } from "../src/lib/focusTrees/stage.ts";
 import { boundsOf, boxOf, linesOf, nextTo, rivalsOf, touches } from "../src/lib/focusTrees/layout.ts";
@@ -170,6 +171,33 @@ test("what the details lie over can be moved out from under them", () => {
     stage.setCover(nothing);
     assert.ok(onScreen() > 1100, "and back when they close");
   });
+});
+
+test("a description opens right next to its focus and goes along with it", () => {
+  const box = { width: DETAILS_WIDTH, height: 500 };
+  const plate = { left: 5, right: 169, top: -24, bottom: 90 };
+  // The focus "0, 0" is drawn with the tree's corner at x, y.
+  const at = (x, y, screen = { width: 1400, height: 800 }, zoom = 1, size = box) => besideFocus({ x: 0, y: 0 }, { x, y, zoom }, size, screen);
+  assert.deepEqual(at(300, 200), { x: 300 + plate.right + 8, y: 200 + plate.top }, "on its right, as high as the focus");
+  assert.deepEqual(at(1000, 200), { x: 1000 + plate.left - 8 - box.width, y: 176 }, "on its left when the right has no room");
+  assert.equal(at(300, 600).y, 800 - 8 - box.height, "all of it on the screen");
+  assert.equal(at(300, 10).y, 8);
+  assert.equal(at(300, 100, { width: 1400, height: 300 }).y, 8, "higher than the screen: from its top");
+  assert.ok(at(-900, 200).x + box.width < 0, "gone to the left with its focus");
+  assert.ok(at(2300, 200).x > 1400, "gone to the right");
+  assert.ok(at(300, -700).y + box.height < 0 && at(300, 1500).y > 800, "gone up and down");
+  assert.deepEqual(at(300, 200, undefined, 0.5), { x: 300 + plate.right / 2 + 8, y: 200 + plate.top / 2 }, "also from further away");
+
+  // Never over its own focus, wherever that is on the part kept free.
+  for (const width of [640, 768, 1000, 1010, 1024, 1280, 1920]) {
+    const screen = { width, height: 700 };
+    const free = width - roomBeside(screen).right;
+    for (let x = 0; x + plate.right <= free; x += 7) {
+      const { x: left } = at(x, 200, screen);
+      assert.ok(left >= x + plate.right || left + box.width <= x + plate.left, `${width} wide, focus at ${x}`);
+      assert.ok(left >= 0 && left + box.width <= width, `${width} wide, focus at ${x}: on the screen`);
+    }
+  }
 });
 
 test("the details open and close without the tree jumping", () => {
