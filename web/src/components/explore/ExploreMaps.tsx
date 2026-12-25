@@ -95,45 +95,49 @@ export default function ExploreMaps() {
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0f1d21]">
-      {scenarioId ? (
-        <>
-          <MapViewer
-            browse
-            scenarioId={scenarioId}
-            games={games}
-            selectedThread={thread}
-            selected={selected}
-            onSelectNation={select}
-            drawerMinimized={panelFolded}
-            onToggleDrawer={() => setPanelFolded((folded) => !folded)}
-            onCloseDrawer={() => setTag(null)}
-            authUser={authUser}
-            onNationsChange={nationsChanged}
-            onReservationsChange={setReservations}
-            onGameLockChange={setGameLock}
-            focusRequest={flyTo}
-            hostLockedTags={lockedTags}
-          />
-          <ReservationDrawer
-            browse
-            open={listOpen}
-            onToggle={() => setListOpen((open) => !(open ?? window.matchMedia("(min-width: 640px)").matches))}
-            nations={here ?? []}
-            reservations={reservations}
-            selected={selected}
-            selectedThread={thread}
-            scenarioId={scenarioId}
-            authUser={authUser}
-            hostId={game?.host_id ?? null}
-            gameLock={gameLock}
-            onSelectNation={select}
-            onFocusNation={(wanted) => setFlyTo((last) => ({ tag: wanted, nonce: (last?.nonce ?? 0) + 1 }))}
-            onHostLockedChange={setLockedTags}
-          />
-        </>
-      ) : (
-        <div className="flex h-full items-center justify-center text-zinc-400">Loading map…</div>
-      )}
+      {/* The bar is taller than the reservation map's, which the panels leave room for. */}
+      <div className="absolute inset-x-0 bottom-0 top-8 sm:top-10">
+        {scenarioId ? (
+          <>
+            <MapViewer
+              browse
+              className="relative h-full w-full overflow-hidden bg-[#0f1d21]"
+              scenarioId={scenarioId}
+              games={games}
+              selectedThread={thread}
+              selected={selected}
+              onSelectNation={select}
+              drawerMinimized={panelFolded}
+              onToggleDrawer={() => setPanelFolded((folded) => !folded)}
+              onCloseDrawer={() => setTag(null)}
+              authUser={authUser}
+              onNationsChange={nationsChanged}
+              onReservationsChange={setReservations}
+              onGameLockChange={setGameLock}
+              focusRequest={flyTo}
+              hostLockedTags={lockedTags}
+            />
+            <ReservationDrawer
+              browse
+              open={listOpen}
+              onToggle={() => setListOpen((open) => !(open ?? window.matchMedia("(min-width: 640px)").matches))}
+              nations={here ?? []}
+              reservations={reservations}
+              selected={selected}
+              selectedThread={thread}
+              scenarioId={scenarioId}
+              authUser={authUser}
+              hostId={game?.host_id ?? null}
+              gameLock={gameLock}
+              onSelectNation={select}
+              onFocusNation={(wanted) => setFlyTo((last) => ({ tag: wanted, nonce: (last?.nonce ?? 0) + 1 }))}
+              onHostLockedChange={setLockedTags}
+            />
+          </>
+        ) : (
+          <div className="flex h-full items-center justify-center text-zinc-400">Loading map…</div>
+        )}
+      </div>
       <ExploreBar view={view} game={game} announced={announced} views={viewsOf(games)} picking={picking} onPicking={setPicking} onShow={show} />
     </div>
   );

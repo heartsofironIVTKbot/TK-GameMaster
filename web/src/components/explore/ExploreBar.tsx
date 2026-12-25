@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronDown, ChevronLeft, ChevronRight, Compass } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, Compass, Map as MapIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { BrandMark, MenuButton, ViewerAvatar } from "@/components/site/SiteMenu";
 import { useViewer } from "@/components/site/viewer";
 import { SCENARIO_OPTIONS, scenarioIdOf, scenarioOf, type ScenarioId } from "@/data/scenarioData";
@@ -28,8 +28,15 @@ const mapOf = (game: GameLobby) => scenarioOf(scenarioIdOf(game) ?? "vanilla_193
 const treesOf = (map: ScenarioId) => (mapHasTrees(map) ? "With focus trees" : "No focus trees yet");
 const whenOf = (game: GameLobby) => (game.game_started ? "In progress" : formatSessionTime(game.start_timestamp) || "Start time to be announced");
 
-/** The page's top bar: which map this is, the arrows to the next one, and the
- * list of everything there is. Phones get it on a strip of its own. */
+const aboutGame = (game: GameLobby) => `${mapOf(game)}, ${whenOf(game)[0].toLowerCase()}${whenOf(game).slice(1)}`;
+function nameOf(view: View, announced: AnnouncedGames): string {
+  if (view.kind === "map") return scenarioOf(view.id).label;
+  const game = announced.status === "ready" ? announced.games.find(({ thread_id }) => thread_id === view.thread) : null;
+  return game ? gameName(game) : "Loading…";
+}
+
+/** The page's top bar: one big green button with the map's name, which opens
+ * the list of everything there is, between arrows to the previous and next. */
 export default function ExploreBar({ view, game, announced, views, picking, onPicking, onShow }: ExploreBarProps) {
   const viewer = useViewer();
   const root = useRef<HTMLElement | null>(null);
@@ -49,12 +56,21 @@ export default function ExploreBar({ view, game, announced, views, picking, onPi
     };
   }, [picking, onPicking]);
 
-  const name = view.kind === "map" ? scenarioOf(view.id).label : game ? gameName(game) : "Loading…";
-  const hint = game ? `${mapOf(game)}, ${whenOf(game)[0].toLowerCase()}${whenOf(game).slice(1)}` : view.kind === "map" ? treesOf(view.id) : "Loading…";
+  const [seen, setSeen] = useState(false);
+  const show = (next: View) => {
+    setSeen(true);
+    onShow(next);
+  };
+  const [before, after] = [stepFrom(views, view, -1), stepFrom(views, view, 1)];
+  const hint = game ? aboutGame(game) : view.kind === "map" ? treesOf(view.id) : "Loading…";
+  const arrow = "gm-btn gm-btn-secondary h-full w-10 shrink-0 gap-2 bg-ink-950 px-0 text-[13px] text-ink-300 hover:text-ink-100 sm:w-14 xl:w-[184px] xl:px-3";
 
   return (
-    <header ref={root} className="absolute inset-x-0 top-0 z-[1100] border-b border-ink-800 bg-ink-950">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[56px_40px] items-center gap-x-2 px-2 sm:grid-cols-[1fr_minmax(0,auto)_1fr] sm:grid-rows-[56px] sm:px-3">
+    <header
+      ref={root}
+      className="absolute inset-x-0 top-0 z-[1100] border-b border-brand-400/40 bg-ink-950 bg-[radial-gradient(44rem_9rem_at_50%_60%,color-mix(in_oklab,var(--color-brand-400)_20%,transparent),transparent)]"
+    >
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[56px_72px] items-center gap-x-2 px-2 sm:grid-cols-[1fr_auto_1fr] sm:grid-rows-[96px] sm:gap-x-4 sm:px-3">
         <div className="flex min-w-0 items-center gap-1.5">
           <Link href="/" aria-label="GameMaster: home" className="mr-0.5">
             <BrandMark size={30} />
@@ -65,28 +81,45 @@ export default function ExploreBar({ view, game, announced, views, picking, onPi
             Explore maps
           </span>
         </div>
-        {/* On phones the second row of this grid, across all of it. */}
-        <div className="order-3 col-span-2 -mx-2 flex h-10 items-center border-t border-ink-800 px-1 sm:order-none sm:col-span-1 sm:mx-0 sm:h-auto sm:border-0 sm:px-0">
-          <button type="button" className="gm-btn gm-btn-quiet h-9 w-10 shrink-0 p-0" aria-label="Previous map" title="Previous map" onClick={() => onShow(stepFrom(views, view, -1))}>
-            <ChevronLeft aria-hidden />
+        {/* The page's one big control. On phones the second row of this grid. */}
+        <div className="order-3 col-span-2 flex h-[60px] min-w-0 items-stretch gap-1.5 self-start sm:gap-2 sm:order-none sm:col-span-1 sm:h-[68px] sm:self-center">
+          <button type="button" className={`${arrow} xl:justify-start`} aria-label={`Previous: ${nameOf(before, announced)}`} title={nameOf(before, announced)} onClick={() => show(before)}>
+            <ChevronLeft aria-hidden className="h-7 w-7 text-brand-400" strokeWidth={2.5} />
+            <span className="hidden min-w-0 truncate py-1 xl:inline">{nameOf(before, announced)}</span>
           </button>
-          <button
-            type="button"
-            className="gm-cut flex min-w-0 flex-1 flex-col items-center px-3 py-1 transition-colors hover:bg-ink-900 sm:w-[clamp(220px,34vw,460px)] sm:flex-none"
-            aria-expanded={picking}
-            aria-controls="explore-choice"
-            onClick={() => onPicking(!picking)}
-          >
-            <span className="flex max-w-full items-center gap-1.5">
-              <span className="gm-title truncate text-lg sm:text-[22px]" aria-live="polite">
-                {name}
+          <div className="gm-reserve min-w-0 flex-1 [--cut:12px] sm:w-[clamp(270px,42vw,560px)] sm:flex-none">
+            {/* Until it was used once: everything else on the page starts here. */}
+            {!seen && (
+              <>
+                <span aria-hidden className="gm-reserve-halo" />
+                <span aria-hidden className="gm-reserve-halo" />
+              </>
+            )}
+            <button
+              type="button"
+              className={`gm-btn gm-btn-primary h-full w-full justify-start gap-3 px-3 text-left sm:px-4 ${seen ? "animate-none!" : ""}`}
+              aria-expanded={picking}
+              aria-controls="explore-choice"
+              onClick={() => onPicking(!picking)}
+            >
+              <MapIcon aria-hidden className="hidden h-8 w-8 lg:block" strokeWidth={1.75} />
+              <span className="min-w-0 flex-1">
+                <span className={`gm-title py-px text-brand-950 ${game ? "line-clamp-2 whitespace-normal text-[17px] leading-none lg:text-[21px] min-[1400px]:text-[25px]" : "block truncate text-[21px] sm:text-[25px] lg:text-[28px] xl:text-[32px]"}`} aria-live="polite">
+                  {nameOf(view, announced)}
+                </span>
+                <span className="mt-0.5 block truncate text-xs leading-tight">{hint}</span>
               </span>
-              <ChevronDown aria-hidden className={`h-4 w-4 shrink-0 text-brand-400 transition-transform ${picking ? "rotate-180" : ""}`} />
-            </span>
-            <span className="mt-1 hidden max-w-full truncate text-xs text-ink-400 sm:block">{hint}</span>
-          </button>
-          <button type="button" className="gm-btn gm-btn-quiet h-9 w-10 shrink-0 p-0" aria-label="Next map" title="Next map" onClick={() => onShow(stepFrom(views, view, 1))}>
-            <ChevronRight aria-hidden />
+              <span className="gm-cut flex h-9 shrink-0 items-center gap-1.5 bg-brand-950 px-2.5 text-[13px] text-brand-300 [--cut:7px] sm:px-3">
+                <span className="hidden min-[380px]:inline sm:hidden md:inline">
+                  Change<span className="hidden lg:inline"> map</span>
+                </span>
+                <ChevronDown aria-hidden className={`transition-transform ${picking ? "rotate-180" : ""}`} strokeWidth={2.5} />
+              </span>
+            </button>
+          </div>
+          <button type="button" className={`${arrow} xl:justify-end`} aria-label={`Next: ${nameOf(after, announced)}`} title={nameOf(after, announced)} onClick={() => show(after)}>
+            <span className="hidden min-w-0 truncate py-1 xl:inline">{nameOf(after, announced)}</span>
+            <ChevronRight aria-hidden className="h-7 w-7 text-brand-400" strokeWidth={2.5} />
           </button>
         </div>
         <div className="flex min-w-0 items-center gap-2 justify-self-end">
@@ -107,16 +140,16 @@ export default function ExploreBar({ view, game, announced, views, picking, onPi
       {picking && (
         <div
           id="explore-choice"
-          className="gm-plate absolute inset-x-2 top-[calc(100%+8px)] mx-auto max-h-[calc(100dvh-120px)] max-w-[620px] overflow-y-auto bg-ink-950 p-4 [--cut:14px]"
+          className="gm-plate absolute inset-x-2 top-[calc(100%+8px)] mx-auto max-h-[calc(100dvh-150px)] max-w-[720px] overflow-y-auto bg-ink-950 p-4 [--cut:14px]"
         >
           <h2 className="text-sm font-semibold text-ink-300">Announced games</h2>
           <div className="mt-2 flex flex-col gap-1">
-            <Announced announced={announced} view={view} onShow={onShow} />
+            <Announced announced={announced} view={view} onShow={show} />
           </div>
           <h2 className="mt-4 text-sm font-semibold text-ink-300">Maps</h2>
           <div className="mt-2 grid gap-1 sm:grid-cols-2">
             {SCENARIO_OPTIONS.map(({ id, label }) => (
-              <Choice key={id} view={{ kind: "map", id }} current={view} name={label} hint={treesOf(id)} onShow={onShow} />
+              <Choice key={id} view={{ kind: "map", id }} current={view} name={label} hint={treesOf(id)} onShow={show} />
             ))}
           </div>
         </div>
@@ -146,7 +179,7 @@ function Announced({ announced, view, onShow }: { announced: AnnouncedGames; vie
       view={{ kind: "game", thread: game.thread_id }}
       current={view}
       name={gameName(game)}
-      hint={game.sealed_map ? "Sealed until the host starts it" : `${mapOf(game)}, ${whenOf(game)[0].toLowerCase()}${whenOf(game).slice(1)}`}
+      hint={game.sealed_map ? "Sealed until the host starts it" : aboutGame(game)}
       closed={isClosed(game)}
       onShow={onShow}
     />
