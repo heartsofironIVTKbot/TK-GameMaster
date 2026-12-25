@@ -10,7 +10,7 @@ import { Bucket, readBucketSettings, type BucketEntry } from "../modLibrary/buck
 import { ByteCache } from "../modLibrary/byteCache.ts";
 import { DiskCache } from "../modLibrary/diskCache.ts";
 import { MAP_ID, type GameMap } from "./gameMap.ts";
-import { findPicture, findTree, PICTURES_NAME, type MapContents, type Piece, type SavedMap, type SavedScenario } from "./savedMap.ts";
+import { findPicture, findTree, PICTURES_NAME, shownPicture, type MapContents, type Piece, type SavedMap, type SavedScenario } from "./savedMap.ts";
 import { TREES_NAME } from "./savedTrees.ts";
 
 const unpack = promisify(gunzip);
@@ -62,28 +62,55 @@ export interface StoredFile {
 const LIST_FOR = 10 * 60 * 1000;
 /** For a map this server hasn't heard of, a little sooner. */
 const ASK_AGAIN = 30 * 1000;
+/** After it couldn't be had. */
+const TRY_AGAIN = 60 * 1000;
 /** Players open a game's map together: it is read from storage once. */
 const IN_MEMORY = 48e6;
 /** And then kept on the server's disk, which is free. */
 const ON_DISK = 300e6;
+
+interface Known {
+  etag: string;
+  saved: SavedMap;
+}
 
 export class SavedMapStore {
   private readonly shelf: Shelf;
   private readonly disk: DiskCache | null;
   private readonly files = new ByteCache(IN_MEMORY);
   private readonly flagLists = new Map<string, Record<string, string>>();
-  private known = new Map<string, { etag: string; saved: SavedMap }>();
+  private known = new Map<string, Known>();
+  /** What was saved or removed here while the list was being read. */
+  private readonly meanwhile = new Map<string, Known | null>();
   private listing: Promise<void> | null = null;
   private listedAt = -Infinity;
+  /** The list was read at least once. */
+  private isRead = false;
 
   constructor(shelf: Shelf, disk: DiskCache | null = null) {
     this.shelf = shelf;
     this.disk = disk;
   }
 
-  /** Also those taken off the list. */
+  /** Also those taken off the list. Players never wait for a newer list, and
+   * don't notice when the storage is slow or used up for today: what this
+   * server knows is right until another one saves a map. */
   async all(now = Date.now()): Promise<SavedMap[]> {
-    if (now - this.listedAt > LIST_FOR) await this.relist(now);
+    if (now - this.listedAt > LIST_FOR) {
+      const listing = this.relist(now);
+      if (this.isRead) listing.catch(() => {}); // Said in the log, and tried again.
+      else await listing;
+    }
+    return this.maps();
+  }
+
+  /** The same as the storage has it now, for deciding what can go. */
+  async allNow(now = Date.now()): Promise<SavedMap[]> {
+    await this.relist(now);
+    return this.maps();
+  }
+
+  private maps(): SavedMap[] {
     return [...this.known.values()].map(({ saved }) => saved);
   }
 
@@ -104,7 +131,9 @@ export class SavedMapStore {
   /** Change what is known about a map; its files stay as they are. */
   async relabel(saved: SavedMap): Promise<void> {
     await this.shelf.put(this.listKey(saved.id), new TextEncoder().encode(JSON.stringify(saved)));
-    this.known.set(this.listKey(saved.id), { etag: "", saved });
+    const entry = { etag: "", saved };
+    this.known.set(this.listKey(saved.id), entry);
+    this.meanwhile.set(this.listKey(saved.id), entry);
   }
 
   /** Pictures or focus trees, before the map itself. */
@@ -143,7 +172,7 @@ export class SavedMapStore {
     if (before) return before;
     const scenario = (await this.find(id)) && (await this.scenario(id));
     if (!scenario) return {};
-    const flags = Object.fromEntries(Object.entries(scenario.nations).map(([tag, nation]) => [tag, nation.flagUrl]));
+    const flags = Object.fromEntries(Object.entries(scenario.nations).map(([tag, nation]) => [tag, shownPicture(nation.flagUrl)]));
     this.flagLists.set(id, flags);
     return flags;
   }
@@ -165,6 +194,7 @@ export class SavedMapStore {
   async remove(id: string): Promise<void> {
     await this.shelf.remove(this.listKey(id));
     this.known.delete(this.listKey(id));
+    this.meanwhile.set(this.listKey(id), null);
     this.flagLists.delete(id);
     for (const file of await this.shelf.list(this.fileKey(id, ""))) await this.shelf.remove(file.key);
     await this.disk?.forget(`${id}-`);
@@ -178,9 +208,17 @@ export class SavedMapStore {
 
   private relist(now: number): Promise<void> {
     this.listing ??= this.readList()
-      .then(() => {
-        this.listedAt = now;
-      })
+      .then(
+        () => {
+          this.listedAt = now;
+          this.isRead = true;
+        },
+        (error: unknown) => {
+          if (this.isRead) this.listedAt = now - LIST_FOR + TRY_AGAIN;
+          console.error("[custom-maps] the list could not be read:", error);
+          throw error;
+        },
+      )
       .finally(() => {
         this.listing = null;
       });
@@ -188,6 +226,7 @@ export class SavedMapStore {
   }
 
   private async readList(): Promise<void> {
+    this.meanwhile.clear();
     const entries = await this.shelf.list("map-list/");
     const read = await Promise.all(
       entries.map(async ({ key, etag }) => {
@@ -197,7 +236,12 @@ export class SavedMapStore {
         return bytes && ([key, { etag, saved: JSON.parse(new TextDecoder().decode(bytes)) as SavedMap }] as const);
       }),
     );
-    this.known = new Map(read.filter((entry) => entry !== null));
+    const known = new Map(read.filter((entry) => entry !== null));
+    for (const [key, entry] of this.meanwhile) {
+      if (entry) known.set(key, entry);
+      else known.delete(key);
+    }
+    this.known = known;
   }
 
   private listKey(id: string): string {

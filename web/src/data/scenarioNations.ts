@@ -25,7 +25,8 @@ import {
   type ScenarioId,
 } from "./scenarioData";
 import { loadShipped, type ScenarioNations } from "./scenarioFiles";
-import { mapAddress, type SavedScenario } from "@/lib/customMaps/savedMap";
+import { shownAddress, shownPicture, type SavedScenario } from "@/lib/customMaps/savedMap";
+import { fetchSoon } from "@/lib/fetchSoon";
 import { editionOf } from "@/lib/mapEditions/editionOf";
 
 export type { ScenarioNations };
@@ -34,15 +35,19 @@ const loaded = new Map<ScenarioId, ScenarioNations>();
 const pending = new Map<ScenarioId, Promise<ScenarioNations>>();
 const listeners = new Set<() => void>();
 
+/** Milliseconds until the map as it came with the site will do. */
+const PATIENCE = 6000;
+
 /** A host's own map, or an edition of a built-in one. Pictures its mods don't
  * have get a stand-in. */
-async function loadSaved(id: string): Promise<ScenarioNations> {
-  const answer = await fetch(`${mapAddress(id)}/nations`);
+async function loadSaved(id: string, ask: (address: string) => Promise<Response> = fetch): Promise<ScenarioNations> {
+  const answer = await ask(`${shownAddress(id)}/nations`);
   if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
   const data = (await answer.json()) as SavedScenario;
   for (const nation of Object.values(data.nations)) {
-    nation.flagUrl ||= placeholderFlag(nation.tag);
-    nation.leader.portraitUrl ||= placeholderPortrait(nation.leader.name, nation.tag);
+    nation.flagUrl = shownPicture(nation.flagUrl) || placeholderFlag(nation.tag);
+    nation.leader.portraitUrl = shownPicture(nation.leader.portraitUrl) || placeholderPortrait(nation.leader.name, nation.tag);
+    for (const spirit of nation.nationalSpirits) if (spirit.iconUrl) spirit.iconUrl = shownPicture(spirit.iconUrl);
   }
   return { ...data, savedId: id };
 }
@@ -53,7 +58,7 @@ async function loadBuiltIn(id: ModeScenarioId): Promise<ScenarioNations> {
   const edition = await editionOf(id);
   if (edition) {
     try {
-      return await loadSaved(edition);
+      return await loadSaved(edition, (address) => fetchSoon(address, PATIENCE));
     } catch (error) {
       console.warn(`Could not load the newest ${id} nations`, error);
     }

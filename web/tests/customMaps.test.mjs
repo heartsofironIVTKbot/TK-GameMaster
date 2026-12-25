@@ -11,7 +11,7 @@ import { canonicalName, nationMatchKeys } from "../src/data/nationMatching.ts";
 import { finishMap, packPictures, suggestNations } from "../src/lib/customMaps/finishMap.ts";
 import { canPlayCustomMaps, drawnMap, nationLists, readGameMap, slotOnMap } from "../src/lib/customMaps/gameMap.ts";
 import { nameClashes, uniqueNames } from "../src/lib/customMaps/nationNames.ts";
-import { copiesOf, newerMods, forGame, MAX_NATIONS, pictureAddress } from "../src/lib/customMaps/savedMap.ts";
+import { copiesOf, newerMods, forGame, MAX_NATIONS, pictureAddress, shownPicture } from "../src/lib/customMaps/savedMap.ts";
 import { acceptMap, acceptPart, mapsFor, retireMap, tidyMaps } from "../src/lib/customMaps/savedMapRequests.ts";
 import { LocalShelf, SavedMapStore } from "../src/lib/customMaps/savedMapStore.ts";
 import { buildCustomMap, openMapSource } from "../src/lib/mapReader/customMap.ts";
@@ -112,7 +112,7 @@ test("a map is saved, and players get exactly what was on the host's screen", ()
     for (const wrong of ["pictures-0:0:99999999", "pictures-1:0:10", "../x", "pictures-0:0:0"]) assert.equal(await fresh.picture(saved, wrong), null, wrong);
 
     const flags = await fresh.flags(ID);
-    assert.deepEqual(flags, Object.fromEntries(Object.entries(made.sent.scenario.nations).map(([tag, nation]) => [tag, nation.flagUrl])));
+    assert.deepEqual(flags, Object.fromEntries(Object.entries(made.sent.scenario.nations).map(([tag, nation]) => [tag, shownPicture(nation.flagUrl)])), "from where Cloudflare keeps them");
     assert.deepEqual(await fresh.flags("cd".repeat(16)), {}, "a map that is gone has no flags");
 
     asked.length = 0;
@@ -210,14 +210,14 @@ test("tidying keeps what games need", () =>
   withStore(async (store, { shelf, reopen }) => {
     await save(store, await finished());
     await shelf.put(`maps/${"cd".repeat(16)}/pictures-0`, webp(20));
-    await tidyMaps(store);
+    await tidyMaps(store, async () => []);
     assert.equal((await store.stored()).length, 4, "someone may still be sending these");
-    await tidyMaps(store, Date.now() + 2 * DAY);
+    await tidyMaps(store, async () => [], Date.now() + 2 * DAY);
     assert.deepEqual([...new Set((await store.stored()).map((file) => file.id))], [ID]);
     await retireMap(store, here(HOST), ID);
-    await tidyMaps(store, Date.now() + 30 * DAY);
+    await tidyMaps(store, async () => [], Date.now() + 30 * DAY);
     assert.equal((await store.stored()).length, 3);
-    await tidyMaps(store, Date.now() + 61 * DAY);
+    await tidyMaps(store, async () => [], Date.now() + 61 * DAY);
     assert.deepEqual(await store.stored(), []);
     assert.deepEqual(await reopen().all(), []);
   }));

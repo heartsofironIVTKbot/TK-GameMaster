@@ -23,6 +23,14 @@ export function useBuiltInMaps() {
   const [problems, setProblems] = useState<Partial<Record<MapWithTrees, string>>>({});
   const reader = useRef<MapReader | null>(null);
   useEffect(() => () => reader.current?.stop(), []);
+  /** Closing the page now would stop it halfway: the browser asks first. */
+  const isWorking = work !== null;
+  useEffect(() => {
+    if (!isWorking) return undefined;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [isWorking]);
 
   const update = async (maps: readonly MapState[], library: readonly LibraryMod[], refresh: Refresh) => {
     if (maps.length === 0) return;
@@ -33,14 +41,15 @@ export function useBuiltInMaps() {
       const say = (step: string, done?: number, total?: number) => setWork({ text: `${title}: ${step.charAt(0).toLowerCase()}${step.slice(1)}`, done, total });
       say("Starting");
       // A new one for each: what a big mod took stays with the old one.
-      reader.current = new MapReader(say);
+      const own = new MapReader(say);
+      reader.current = own;
       try {
-        await makeEdition(reader.current, map, label, library, say);
+        await makeEdition(own, map, label, library, say);
       } catch (error) {
         setProblems((all) => ({ ...all, [map]: wordsOf(error) }));
       } finally {
-        reader.current.stop();
-        reader.current = null;
+        own.stop();
+        if (reader.current === own) reader.current = null;
       }
       await refresh().catch(() => {});
     }

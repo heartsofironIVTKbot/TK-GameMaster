@@ -117,7 +117,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
   const [changes, setChanges] = useState<Changes | null>(null);
   const [saved, setSaved] = useState<SavedMaps | null>(null);
   /** The last map saved, until something about it changes again. */
-  const [justSaved, setJustSaved] = useState<(SavedResult & { name: string }) | null>(null);
+  const [justSaved, setJustSaved] = useState<(SavedResult & { name: string; /** So is the map it should have replaced. */ kept: boolean }) | null>(null);
   /** Fingerprints the reader has open, so another save opens nothing again. */
   const opened = useRef("");
   /** What the host changed on this save's map. It outlives making the map again. */
@@ -222,10 +222,16 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     setMade({ number: (made?.number ?? 0) + 1, map, ...draw(map, suggested), pictures: new PictureShelf(current), inputs: inputsOf(from, mods),
       recipe: from ? null : { mods: mods.slice(1).map((mod) => mod.key), copies: copiesOf(mods.map(newest)) }, replaces });
     setNations(suggested);
-    if (replaces) setName(replaces.name);
-    else if (!same || !name.trim()) setName(suggestName(from?.name ?? null, map.mods, map.date).slice(0, MAX_NAME));
+    const before = made?.replaces ?? null;
+    if (replaces && replaces !== before) setName(replaces.name);
+    // Another map by now: the older one's name isn't its own.
+    else if (!same || !name.trim() || (!replaces && name === before?.name)) setName(suggestName(from?.name ?? null, map.mods, map.date).slice(0, MAX_NAME));
     setJustSaved(null);
   };
+
+  /** The same map, made once more after a change, still takes the older one's
+   * place; with other mods or a save it is another map. */
+  const replacing = () => (save || made?.replaces?.recipe?.mods.join() !== chosenMods.map((mod) => mod.key).join() ? null : made.replaces);
 
   /** Resolves to whether there is a new map on the screen. */
   const make = async (): Promise<boolean> => {
@@ -233,8 +239,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     await run("Opening the mods", async (current) => {
       await open(current, stack, newest);
       setWork({ text: "Drawing the map", done: 3, total: 4 });
-      // The same map, made again after a change, still takes the older one's place.
-      show(current, await current.build(), stack, save, save || made?.replaces?.recipe?.mods.join() !== chosenMods.map((mod) => mod.key).join() ? null : made.replaces);
+      show(current, await current.build(), stack, save, replacing());
       setChanges(null);
       done = true;
       return null;
@@ -255,13 +260,20 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
       await open(current, mods, newest);
       setWork({ text: "Drawing the map", done: 3, total: 4 });
       const map = await current.build();
-      chosen.current = { save: null, nations: new Map(old.nations.map(({ tag, playable, major }) => [tag, { playable, major }])) };
+      const before = new Set(old.nations.map((nation) => nation.tag));
+      const added = suggestNations(map).filter((nation) => !before.has(nation.tag));
+      const playable = old.nations.every((nation) => nation.playable);
+      chosen.current = { save: null, nations: new Map([...old.nations, ...added.map(({ tag }) => ({ tag, playable, major: false }))].map((nation) => [nation.tag, { playable: nation.playable, major: nation.major }])) };
       show(current, map, mods, null, old);
       setChanges(null);
       done = true;
       const now = new Set(Object.keys(map.nations));
       const gone = old.nations.filter((nation) => !now.has(nation.tag)).map((nation) => nation.name);
-      return { tone: "good", text: `Made again with the newest mods. ${gone.length > 0 ? `No longer on it: ${gone.join(", ")}. ` : ""}Look it over, then save it.` };
+      const news = [
+        ...(gone.length > 0 ? [`No longer on it: ${gone.join(", ")}.`] : []),
+        ...(added.length > 0 ? [`New on it${playable ? "" : ", and not playable until you say so"}: ${added.map((nation) => nation.name).join(", ")}.`] : []),
+      ];
+      return { tone: "good", text: ["Made again with the newest mods.", ...news, "Look it over, then save it."].join(" ") };
     });
     return done;
   };
@@ -276,7 +288,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
       await open(current, stack, newest);
       setWork({ text: "Drawing the newer version" });
       const after = await current.build();
-      show(current, after, stack, save, made?.replaces ?? null);
+      show(current, after, stack, save, replacing());
       const lines = describeChanges(compareMaps(before, after));
       setChanges({
         key: mod.key,
@@ -311,10 +323,12 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     void run("Making the focus trees", async (current) => {
       const title = name.trim();
       const result = await saveMap(current, made.map, title, nations, treesNote(made.map.date, made.map.mods), (text, done, total) => setWork({ text, done, total }), { recipe: made.recipe });
-      if (made.replaces?.removable) await removeMap(made.replaces.id).catch(() => {}); // Someone may have removed it already.
+      // Without focus trees it isn't as good as the older one: both stay.
+      const kept = made.replaces !== null && typeof result.trees !== "number";
+      if (made.replaces?.removable && !kept) await removeMap(made.replaces.id).catch(() => {}); // Someone may have removed it already.
       setMade({ ...made, replaces: null });
       await showSaved();
-      setJustSaved({ ...result, name: title });
+      setJustSaved({ ...result, name: title, kept });
       return null;
     });
   };

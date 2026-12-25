@@ -226,7 +226,7 @@ export default function ModsApp({ start }: { start: LibraryView }) {
                 />
               </div>
             )}
-            <ModUpdatesPanel updates={updates} kind={kind} />
+            <ModUpdatesPanel updates={updates} kind={kind} makingMaps={builtIn.work !== null} />
           </SectionCard>
           <BuiltInMaps view={view} builtIn={builtIn} busy={busy || acting} refresh={refresh} />
           {problem && (

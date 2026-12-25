@@ -6,7 +6,7 @@ import { DRAWING_SIZE, tidyMaps } from "@/lib/customMaps/savedMapRequests";
 import { getSavedMaps, type SavedMapStore } from "@/lib/customMaps/savedMapStore";
 import { acceptEdition, checkMaker, undoEdition, type ShippedMap } from "@/lib/mapEditions/editions";
 import { isBuiltIn } from "@/lib/mapEditions/editionTypes";
-import { editionsChanged, leases } from "@/lib/mapEditions/liveEditions";
+import { editionsChanged, idsInUse, leases } from "@/lib/mapEditions/liveEditions";
 import type { MapWithTrees } from "@/lib/mapVersions";
 import { LibraryRequestError } from "@/lib/modLibrary/libraryRequests";
 import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
@@ -40,8 +40,8 @@ const log = (user: LibraryUser, map: MapWithTrees, action: string, what: string,
   });
 
 export async function POST(_request: Request, context: Context) {
-  return answer(context, async (map, _store, _library, user) => {
-    checkMaker(user);
+  return answer(context, async (map, store, library, user) => {
+    await checkMaker(store, library, user, map);
     const other = leases.take(map, user);
     if (other) throw new LibraryRequestError(409, `${other} is updating this map right now.`);
   });
@@ -53,11 +53,10 @@ export async function PUT(request: Request, context: Context) {
     if (!(size <= DRAWING_SIZE)) throw new LibraryRequestError(413, "This map is too big to save");
     const [{ default: names }, shipped] = await Promise.all([import("@/data/nationNames.json"), loadShipped(map)]);
     const facts = { label: scenarioOf(map).label, names: names[map] as Record<string, string>, shipped: shipped as ShippedMap };
-    const { id, edition } = await acceptEdition(store, library, user, map, facts, new Uint8Array(await request.arrayBuffer()));
-    leases.drop(map);
+    const { id, edition } = await acceptEdition(store, library, user, map, facts, new Uint8Array(await request.arrayBuffer())).finally(() => leases.drop(map, user));
     editionsChanged();
     await log(user, map, "map_updated", "updated the map", { map_id: id, ...(edition.gone.length > 0 && { gone: edition.gone }) });
-    after(() => tidyMaps(store).catch((error: unknown) => console.error("[map-editions] tidying failed:", error)));
+    after(() => tidyMaps(store, idsInUse).catch((error: unknown) => console.error("[map-editions] tidying failed:", error)));
   });
 }
 

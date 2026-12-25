@@ -102,10 +102,12 @@ function Row({ entry, updates }: { entry: ModEntry; updates: ModUpdates }) {
 }
 
 /** Dropping a folder, seeing what is new, and the one Update button. */
-export default function ModUpdatesPanel({ updates, kind = "mods", showWork = true }: {
+export default function ModUpdatesPanel({ updates, kind = "mods", showWork = true, makingMaps = false }: {
   updates: ModUpdates; kind?: UploadKind; /** Off where the page shows it already. */ showWork?: boolean;
+  /** The built-in maps are being made from what was sent. */ makingMaps?: boolean;
 }) {
-  const { entries, work, error, busy, checkEverything, send, view, clear } = updates;
+  const { entries, work, error, checkEverything, send, view, clear } = updates;
+  const busy = updates.busy || makingMaps;
   const ready = entries.filter(({ state }) => state === "ready");
   const looked = entries.filter(({ state }) => !["same", "unknown"].includes(state));
   const rest = entries.filter(({ state }) => state === "same");
@@ -113,7 +115,7 @@ export default function ModUpdatesPanel({ updates, kind = "mods", showWork = tru
   const isNew = ready.length > 0 && ready.every(({ checked }) => !checked?.mod);
   const big = !view.owner && ready.some(({ checked, onlyHere }) => !onlyHere && ((checked?.news?.big.length ?? 0) > 0 || !checked?.mod));
   const finished = !busy && entries.length > 0 && ready.length === 0;
-  const allSent = finished && looked.length > 0 && looked.every(({ state }) => state === "sent");
+  const allSent = !updates.busy && looked.length > 0 && looked.every(({ state }) => state === "sent");
   return (
     <div className="space-y-3">
       {entries.length === 0 && <FolderSteps kind={kind} updates={updates} />}
@@ -139,7 +141,12 @@ export default function ModUpdatesPanel({ updates, kind = "mods", showWork = tru
           {big && <p className="text-xs text-ink-400">This is a big change or a new mod: your server gets it at once, the others after GameMaster&apos;s owner has looked at it.</p>}
         </div>
       )}
-      {allSent && (
+      {allSent && makingMaps && (
+        <p className="flex items-center gap-2 text-[13px] font-semibold text-ink-100">
+          <Spinner className="h-4 w-4 shrink-0" /> Your mods are sent. Keep this page open while the maps below are updated with them.
+        </p>
+      )}
+      {allSent && !makingMaps && (
         <p className="flex items-center gap-2 text-[13px] font-semibold text-emerald-200">
           <CircleCheck aria-hidden className="h-4 w-4 shrink-0 text-emerald-300" strokeWidth={1.75} /> All done. You can close this page.
         </p>

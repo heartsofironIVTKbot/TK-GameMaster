@@ -7,7 +7,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { isCustomScenario, scenarioOf, type ScenarioId } from "@/data/scenarioData";
 import { loadScenarioNations, peekScenarioNations } from "@/data/scenarioNations";
-import { pictureAddress, treeAddress } from "@/lib/customMaps/savedMap";
+import { pictureAddress, shownPicture, treeAddress } from "@/lib/customMaps/savedMap";
+import { fetchSoon } from "@/lib/fetchSoon";
 import type { FocusGains, FocusTree } from "./types";
 
 /** Tag → the name of its file. */
@@ -45,12 +46,15 @@ const indexes = new Map<ScenarioId, Trees>();
 const listeners = new Set<() => void>();
 const loaded = new Map<string, Promise<unknown>>();
 
-const SAVED_TREE = /^\/api\/custom-maps\/([^/]+)\/tree\//;
+/** Milliseconds: after that the trees that came with the site, or "try again". */
+const PATIENCE = 10_000;
+
+const SAVED_TREE = /^\/maps\/saved\/([^/]+)\/tree\//;
 
 /** Where the pictures of the tree in `file` are. */
 export function focusPictures(file: string): (name: string) => string {
   const id = SAVED_TREE.exec(file)?.[1];
-  return id ? (name) => pictureAddress(id, name) : (name) => `${FOLDER}/icons/${name}.webp`;
+  return id ? (name) => shownPicture(pictureAddress(id, name)) : (name) => `${FOLDER}/icons/${name}.webp`;
 }
 
 function setTrees(scenario: ScenarioId, trees: Trees): void {
@@ -110,7 +114,7 @@ export const loadFocusGains = (file: string, name: string) => load<FocusGains>(f
 function load<T>(file: string): Promise<T> {
   const known = loaded.get(file);
   if (known) return known as Promise<T>;
-  const loading = fetch(file).then((response) => {
+  const loading = (SAVED_TREE.test(file) ? fetchSoon(file, PATIENCE) : fetch(file)).then((response) => {
     if (response.status === 404) throw new TreeIsGone("This page is older than the site's focus trees.");
     if (!response.ok) throw new Error(`The focus tree could not be loaded (${response.status}).`);
     return response.json() as Promise<T>;

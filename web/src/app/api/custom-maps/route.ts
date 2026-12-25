@@ -4,6 +4,7 @@ import { hostServersOf } from "@/lib/currentGuild";
 import { canPlayCustomMaps } from "@/lib/customMaps/gameMap";
 import { isStaffHere } from "@/lib/customMaps/staff";
 import { acceptMap, DRAWING_SIZE, mapsFor, tidyMaps } from "@/lib/customMaps/savedMapRequests";
+import { idsInUse } from "@/lib/mapEditions/liveEditions";
 import { getSavedMaps } from "@/lib/customMaps/savedMapStore";
 import { LibraryRequestError } from "@/lib/modLibrary/libraryRequests";
 import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
@@ -34,7 +35,7 @@ export async function POST(request: Request) {
       summary: `${user.name} saved the map ${saved.name} (${saved.nations.filter((nation) => nation.playable).length} playable nations)`,
       details: { map_id: saved.id },
     });
-    after(() => tidyMaps(store).catch((error: unknown) => console.error("[custom-maps] tidying failed:", error)));
+    after(() => tidyMaps(store, idsInUse).catch((error: unknown) => console.error("[custom-maps] tidying failed:", error)));
     return Response.json({ id: saved.id });
   });
 }

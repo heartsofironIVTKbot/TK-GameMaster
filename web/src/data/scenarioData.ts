@@ -27,7 +27,7 @@
 
 import { NV_TAG_ALIASES, TFR_TAG_ALIASES } from "./tagAliases";
 import type { DrawnMap } from "@/lib/customMaps/gameMap";
-import { mapAddress } from "@/lib/customMaps/savedMap";
+import { shownAddress } from "@/lib/customMaps/savedMap";
 import type { MapVersion } from "@/lib/mapVersions";
 import { modeOption } from "@/lib/scheduleOptions";
 
@@ -304,7 +304,7 @@ export const isCustomScenario = (id: ScenarioId): id is CustomScenarioId => id.s
 export function customScenario(map: DrawnMap): CustomScenarioId {
   const id: CustomScenarioId = `custom:${map.id}`;
   // A saved map never changes.
-  if (!customScenarios.has(id)) customScenarios.set(id, { id, label: map.name, mapUrl: `${mapAddress(map.id)}/map`, majorTags: new Set(map.majorTags) });
+  if (!customScenarios.has(id)) customScenarios.set(id, { id, label: map.name, mapUrl: `${shownAddress(map.id)}/map`, majorTags: new Set(map.majorTags) });
   return id;
 }
 

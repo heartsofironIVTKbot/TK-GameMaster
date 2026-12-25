@@ -185,11 +185,14 @@ export interface Accepted {
   waiting: Waiting | null;
 }
 
+export const isBlocked = async (store: Pick<LibraryStore, "blocked">, { id, isOwner }: Pick<Sender, "id" | "isOwner">) =>
+  !isOwner && (await store.blocked()).some((person) => person.id === id);
+
 /** List a copy whose files are all there. Whether it counts for everyone at
  * once, waits for the owner, or is for one server only, is decided here. */
 export function acceptVersion(store: LibraryStore, sender: Sender, body: unknown, steam: SteamAnswer, now = Date.now()): Promise<Accepted> {
   return inTurn(async () => {
-    if (!sender.isOwner && (await store.blocked()).some(({ id }) => id === sender.id)) refuse(403, "You can't add mods any more. Ask the GameMaster team if that is a mistake.");
+    if (await isBlocked(store, sender)) refuse(403, "You can't add mods any more. Ask the GameMaster team if that is a mistake.");
     const all = await store.versions();
     const { version: sent, size, big, onlyHere } = readVersion(body, sender, all, now);
     // Everything else stands on it, and only a copy with every DLC is whole.

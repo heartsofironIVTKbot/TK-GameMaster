@@ -279,17 +279,26 @@ nation the mod no longer has keeps what it showed before.
 
 - Only a server GameMaster knows may do it. A big change (over 10% of the
   nations missing, or over 40% with another leader) is for the owner.
-- One person at a time per map. The owner can undo a map on `/mods`.
+- One person at a time per map. The owner can undo a map on `/mods`, and then
+  only the owner can make that one again.
 - Undoing a mod brings back the map that was made from its older copy.
-- If the storage doesn't answer, players get the map that came with the website.
+- If the storage doesn't answer, or not soon enough, players get the map that
+  came with the website.
+- **Players get saved maps from `/maps/saved/<id>/…`**, never from `/api/…`:
+  Cloudflare keeps what is under `/maps/`, so the server sends each file about
+  once. One player opening a map asks for about 100 flags, and a focus tree for
+  60 icons more. `web/next.config.ts` leads there; `shownAddress` and
+  `shownPicture` in `savedMap.ts` make the addresses.
 
-**Presets and new games** warn when a nation is playable there but gone from the
-newest version of the mod, with a button that takes it out or locks it.
+**Presets and new games** warn when a nation is playable there but not in the
+game when it starts with the newest version of the mod, with a button that takes
+it out or locks it.
 
 **Custom maps** made from the start of the game remember their mods. When one is
 updated, the saved map offers "Make it again": the same nations stay playable,
-the host looks it over and saves, and it takes the older one's place. Games that
-are already scheduled keep the older one. A map made from a save needs that save
+the host looks it over and saves, and it takes the older one's place. Nations the
+update added are named, and stay not playable if the host had chosen nations
+before. Games that are already scheduled keep the older one. A map made from a save needs that save
 again, because GameMaster doesn't keep saves.
 
 Code: `web/src/lib/mapEditions/`, `makeEdition.ts`, `useBuiltInMaps.ts` and

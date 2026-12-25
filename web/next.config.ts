@@ -31,11 +31,21 @@ const nextConfig: NextConfig = {
       permanent: false,
     }));
   },
+  // Saved maps, for players (shownAddress in lib/customMaps/savedMap.ts).
+  // Cloudflare keeps what is under /maps/ and nothing under /api/.
+  async rewrites() {
+    const id = ":id([0-9a-f]{32})";
+    return ["map", "nations", "picture/:place", "tree/:place"].map((file) => ({
+      source: `/maps/saved/${id}/${file}`,
+      destination: `/api/custom-maps/:id/${file}`,
+    }));
+  },
   async headers() {
     return [
       {
         // Fetched as /maps/<name>.geojson?v=<map version>: a new version is a new URL.
-        source: "/maps/:file*",
+        // Saved maps say themselves how long: an error must not be kept.
+        source: "/maps/:file((?!saved/).*)",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
       {

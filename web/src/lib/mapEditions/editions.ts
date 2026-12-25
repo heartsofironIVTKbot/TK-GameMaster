@@ -7,10 +7,10 @@ import { readSavedMap, readScenario, type SavedMap, type SavedScenario } from ".
 import { checkArrived, openSent, refused } from "../customMaps/savedMapRequests.ts";
 import type { SavedMapStore } from "../customMaps/savedMapStore.ts";
 import type { MapWithTrees } from "../mapVersions.ts";
-import { LibraryRequestError } from "../modLibrary/libraryRequests.ts";
+import { isBlocked, LibraryRequestError } from "../modLibrary/libraryRequests.ts";
 import type { Sender } from "../modLibrary/libraryReview.ts";
 import type { LibraryStore } from "../modLibrary/libraryStore.ts";
-import { isEveryones, liveCopy, packsOf, printOf, type LibraryVersion } from "../modLibrary/libraryTypes.ts";
+import { isEveryones, liveCopy, printOf, type LibraryVersion } from "../modLibrary/libraryTypes.ts";
 import { BUILT_IN, isSameSources, sourcesOf, type Edition, type MapState } from "./editionTypes.ts";
 
 export type SavedEdition = SavedMap & { edition: Edition };
@@ -39,13 +39,15 @@ export const editionsOf = (maps: readonly SavedMap[], map: MapWithTrees): SavedE
 
 const wantedFor = (map: MapWithTrees, versions: readonly LibraryVersion[]) => sourcesOf(map, (key) => liveCopy(versions, key));
 
+/** What a copy holds and held, also after its files went to make room. */
+const printsOf = ({ focuses, earlier = [], ...pack }: LibraryVersion) => [pack, ...(focuses ? [focuses] : []), ...earlier].map(printOf);
+
 /** The one made from what the library has now, or else the last one. Null: the
  * map as it came with the site. An update that was taken back takes the
  * editions made with it along. */
 export function liveEdition(map: MapWithTrees, maps: readonly SavedMap[], versions: readonly LibraryVersion[]): SavedEdition | null {
-  const printsOf = (copies: readonly LibraryVersion[]) => copies.flatMap(packsOf).map(printOf);
-  const good = new Set(printsOf(versions.filter(isEveryones)));
-  const bad = new Set(printsOf(versions.filter((version) => version.declinedAt)).filter((print) => !good.has(print)));
+  const good = new Set(versions.filter(isEveryones).flatMap(printsOf));
+  const bad = new Set(versions.filter((version) => version.declinedAt).flatMap(printsOf).filter((print) => !good.has(print)));
   const usable = editionsOf(maps, map).filter(({ removedAt, edition }) => !removedAt && !edition.madeFrom.some((print) => bad.has(print)));
   const wanted = wantedFor(map, versions);
   return usable.find(({ edition }) => wanted && isSameSources(edition.madeFrom, wanted.madeFrom)) ?? usable[0] ?? null;
@@ -59,14 +61,15 @@ export const liveIds = (maps: readonly SavedMap[], versions: readonly LibraryVer
   }));
 
 /** One person at a time makes a map: each has to read its mods from the
- * storage, which only sends so much a day. */
+ * storage, which only sends so much a day. GameMaster's owner needn't wait:
+ * some maps only they can send. */
 export class Leases {
   private readonly held = new Map<MapWithTrees, { id: string; name: string; until: number }>();
 
   /** Who else is at it; null: it is this person's now. */
-  take(map: MapWithTrees, person: { id: string; name: string }, now = Date.now()): string | null {
+  take(map: MapWithTrees, person: { id: string; name: string; isOwner?: boolean }, now = Date.now()): string | null {
     const other = this.held.get(map);
-    if (other && other.id !== person.id && other.until > now) return other.name;
+    if (other && other.id !== person.id && !person.isOwner && other.until > now) return other.name;
     this.held.set(map, { id: person.id, name: person.name, until: now + LEASE });
     return null;
   }
@@ -76,19 +79,35 @@ export class Leases {
     return held && held.until > now ? held.name : null;
   }
 
-  drop(map: MapWithTrees): void {
-    this.held.delete(map);
+  /** This person is done with it, or was refused. */
+  drop(map: MapWithTrees, { id }: { id: string }): void {
+    if (this.held.get(map)?.id === id) this.held.delete(map);
   }
 }
 
-export function statesOf(maps: readonly SavedMap[], versions: readonly LibraryVersion[], leases: Leases): MapState[] {
-  return BUILT_IN.map((map) => {
-    const live = liveEdition(map, maps, versions);
-    const wanted = wantedFor(map, versions);
-    const isWanted = ({ edition }: SavedEdition) => wanted !== null && isSameSources(edition.madeFrom, wanted.madeFrom);
-    const state = !wanted ? "lacking" : live && isWanted(live) ? "current" : editionsOf(maps, map).some((saved) => saved.removedAt && isWanted(saved)) ? "kept" : "old";
+function stateOf(map: MapWithTrees, maps: readonly SavedMap[], versions: readonly LibraryVersion[]): { state: MapState["state"]; live: SavedEdition | null } {
+  const live = liveEdition(map, maps, versions);
+  const wanted = wantedFor(map, versions);
+  const isWanted = ({ edition }: SavedEdition) => wanted !== null && isSameSources(edition.madeFrom, wanted.madeFrom);
+  const state = !wanted ? "lacking" : live && isWanted(live) ? "current" : editionsOf(maps, map).some((saved) => saved.removedAt && isWanted(saved)) ? "kept" : "old";
+  return { state, live };
+}
+
+export const statesOf = (maps: readonly SavedMap[], versions: readonly LibraryVersion[], leases: Leases): MapState[] =>
+  BUILT_IN.map((map) => {
+    const { state, live } = stateOf(map, maps, versions);
     return { map, state, made: live && { at: live.addedAt, by: live.addedBy.name, gone: live.edition.gone }, maker: leases.holder(map) };
   });
+
+/** Whether this person can update this map now. The page only offers what it
+ * can, but it may have been open for a while. */
+export async function checkMaker(store: SavedMapStore, library: Pick<LibraryStore, "versions" | "blocked">, sender: Sender, map: MapWithTrees): Promise<void> {
+  if (sender.doubt) refuse(403, `${sender.doubt} A host of another server or GameMaster's owner can update this map.`);
+  if (await isBlocked(library, sender)) refuse(403, "You can't update maps any more. Ask the GameMaster team if that is a mistake.");
+  const { state } = stateOf(map, await store.all(), await library.versions());
+  if (state === "lacking") refuse(409, "The library doesn't have all mods of this map yet.");
+  if (state === "current") refuse(409, "This map is up to date already. Reload this page.");
+  if (state === "kept" && !sender.isOwner) refuse(403, "GameMaster's owner took this update of the map back.");
 }
 
 /** What is known about a map from before anyone sends anything. */
@@ -102,9 +121,9 @@ export interface MapFacts {
 
 /** `body`: { about, scenario } as gzipped JSON, after its other parts. */
 export async function acceptEdition(
-  store: SavedMapStore, library: Pick<LibraryStore, "versions">, sender: Sender, map: MapWithTrees, { label, names, shipped }: MapFacts, body: Uint8Array, now = Date.now(),
+  store: SavedMapStore, library: Pick<LibraryStore, "versions" | "blocked">, sender: Sender, map: MapWithTrees, { label, names, shipped }: MapFacts, body: Uint8Array, now = Date.now(),
 ): Promise<SavedEdition> {
-  checkMaker(sender);
+  await checkMaker(store, library, sender, map);
   const sent = await openSent(body);
   const versions = await library.versions();
   const { madeFrom } = (sent.about ?? {}) as { madeFrom?: unknown };
@@ -128,11 +147,6 @@ export async function acceptEdition(
     await store.save(edition, { nations: { ...read, capitals: shipped.capitals, nations: withShipped(read, nations, shipped), ...(gone.length > 0 && { gone: gone.map(({ tag }) => tag) }) } });
     return edition;
   });
-}
-
-/** Whoever makes a map for all servers must be known. */
-export function checkMaker({ doubt }: Sender): void {
-  if (doubt) refuse(403, `${doubt} A host of another server or GameMaster's owner can update this map.`);
 }
 
 /** A nation always has a panel, and a leader when it had one: some mods only

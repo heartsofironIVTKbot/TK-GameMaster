@@ -46,7 +46,7 @@ export default function FinishStep({
           {saved?.playable ? "Every host on this server can now pick it under Map when they schedule a game." : "Games on this server can't be played on custom maps yet: they are still being tested."}
         </p>
         <p className="mt-2 text-[13px] text-ink-300">
-          {typeof justSaved.trees === "number" ? `Players can open the focus trees of ${count(justSaved.trees, "nation")} on it.` : `It has no focus trees. ${justSaved.trees}`}
+          {typeof justSaved.trees === "number" ? `Players can open the focus trees of ${count(justSaved.trees, "nation")} on it.` : `It has no focus trees. ${justSaved.trees}${justSaved.kept ? " The older map is still there too." : ""}`}
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           {saved?.playable && (

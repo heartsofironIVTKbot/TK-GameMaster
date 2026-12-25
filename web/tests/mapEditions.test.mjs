@@ -11,12 +11,12 @@ import { makeTrees } from "../src/lib/customMaps/makeTrees.ts";
 import { saveMap } from "../src/lib/customMaps/saveMap.ts";
 import { acceptPart, mapsFor, retireMap, tidyMaps } from "../src/lib/customMaps/savedMapRequests.ts";
 import { LocalShelf, SavedMapStore } from "../src/lib/customMaps/savedMapStore.ts";
-import { acceptEdition, Leases, liveEdition, liveIds, statesOf, undoEdition } from "../src/lib/mapEditions/editions.ts";
+import { acceptEdition, checkMaker, Leases, liveEdition, liveIds, statesOf, undoEdition } from "../src/lib/mapEditions/editions.ts";
 import { BUILT_IN, onlyNations, sourcesOf } from "../src/lib/mapEditions/editionTypes.ts";
 import { buildCustomMap, openMapSource, startOf } from "../src/lib/mapReader/customMap.ts";
 import { openFocusSource } from "../src/lib/mapReader/focusTexts.ts";
 import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
-import { UploadMeter } from "../src/lib/modLibrary/libraryRequests.ts";
+import { setBlocked, UploadMeter } from "../src/lib/modLibrary/libraryRequests.ts";
 import { LocalLibraryStore } from "../src/lib/modLibrary/libraryStore.ts";
 import { liveCopy } from "../src/lib/modLibrary/libraryTypes.ts";
 import { NV_TAG_ALIASES, TFR_TAG_ALIASES } from "../src/data/tagAliases.ts";
@@ -112,11 +112,31 @@ test("a nation keeps its leader when the mod names none", async (t) => {
 });
 
 test("only a known server's host sends one, made from what the library has now", async (t) => {
-  const { store, make, add } = await world(t);
+  const { store, library, make, add } = await world(t);
   const copy = await add(game(), 1);
   await assert.rejects(make({ ...host, doubt: "Club is a small server (12 members)." }, copy), /Club is a small server/);
   await assert.rejects(make(host, copy, { madeFrom: ["1", "x", "y"] }), /updated in the meantime/);
+  await setBlocked(library, host, true);
+  await assert.rejects(make(host, copy), /can't update maps any more/);
   assert.deepEqual(await store.all(), []);
+  await setBlocked(library, host, false);
+  assert.ok(await make(host, copy));
+});
+
+test("a page that was open for a while can't undo what happened since", async (t) => {
+  const { store, library, make, add } = await world(t);
+  const may = (user) => checkMaker(store, library, user, MAP);
+  await assert.rejects(may(host), /doesn't have all mods/);
+  const copy = await add(game(), 1);
+  await may(host);
+  await make(host, copy);
+  await assert.rejects(may(host), /up to date already/);
+  await assert.rejects(make(host, copy), /up to date already/);
+  await undoEdition(store, MAP, await library.versions());
+  await assert.rejects(may(host), /owner took this update of the map back/);
+  await assert.rejects(make(host, copy), /owner took this update of the map back/);
+  await may(owner);
+  assert.ok(await make(owner, copy), "the owner can change their mind");
 });
 
 test("a map that would change a lot is the owner's to send", async (t) => {
@@ -144,6 +164,9 @@ test("taking an update back takes its map along", async (t) => {
   await library.saveVersion({ ...undone, liveAt: undefined, declinedAt: 3 });
   assert.equal((await live()).id, first.id);
   assert.equal((await state()).state, "current");
+  // Also once its files went to make room.
+  await library.saveVersion({ ...undone, liveAt: undefined, declinedAt: 3, files: [], focuses: { ...undone.focuses, files: [] } });
+  assert.equal((await live()).id, first.id);
   await library.saveVersion(undone);
   assert.equal((await live()).id, second.id);
 
@@ -158,23 +181,90 @@ test("taking an update back takes its map along", async (t) => {
 
 test("older editions go, but not those a page may still show", async (t) => {
   const { store, make, add } = await world(t);
-  const copy = await add(game(), 1);
-  const ids = [];
-  for (let i = 0; i < 5; i++) ids.push((await make(host, copy, { now: i + 1 })).id);
-  await tidyMaps(store, 5);
-  assert.equal((await store.all(5)).length, 5);
-  await tidyMaps(store, 4 * DAY);
-  assert.deepEqual((await store.all()).map(({ id }) => id).sort(), ids.slice(2).sort());
+  const first = await make(host, await add(game(), 1), { now: 1 });
+  const like = async (letter, more) => {
+    const saved = { ...first, id: letter.repeat(32), ...more };
+    await store.save(saved, { nations: {} });
+    return saved.id;
+  };
+  const left = async () => (await store.all()).map(({ id }) => id[0]).sort().join("");
+  await store.remove(first.id);
+  for (const [index, letter] of [..."abcde"].entries()) await like(letter, { addedAt: (index + 1) * DAY });
+  const none = async () => [];
+  await tidyMaps(store, none, 5 * DAY);
+  assert.equal(await left(), "abcde", "b was only replaced two days ago");
+  await tidyMaps(store, none, 5.5 * DAY);
+  assert.equal(await left(), "bcde");
+  await tidyMaps(store, async () => ["b".repeat(32)], 99 * DAY);
+  assert.equal(await left(), "bcde", "what players see stays, however old");
+
+  // Taken back one after the other: those that weren't are what is left to go back to.
+  for (const letter of "cde") await like(letter, { addedAt: 9 * DAY, removedAt: 10 * DAY });
+  await tidyMaps(store, none, 99 * DAY);
+  assert.equal((await left()).length, 2);
+  assert.match(await left(), /^b/);
+});
+
+test("players don't notice when the storage is slow or used up", async (t) => {
+  const { store: { shelf }, make, add } = await world(t);
+  const saved = await make(host, await add(game(), 1));
+  let asked = 0;
+  let list = (prefix) => shelf.list(prefix);
+  const store = new SavedMapStore({ put: (...file) => shelf.put(...file), get: (key) => shelf.get(key), remove: (key) => shelf.remove(key), list: (prefix) => (asked++, list(prefix)) });
+  const HOUR = DAY / 24;
+  assert.equal((await store.find(saved.id, 0)).id, saved.id);
+
+  list = () => new Promise(() => {});
+  assert.equal((await store.find(saved.id, HOUR)).id, saved.id, "nobody waits for a storage that hangs");
+
+  const other = new SavedMapStore({ get: (key) => shelf.get(key), list: (prefix) => (asked++, list(prefix)) });
+  list = (prefix) => shelf.list(prefix);
+  await other.all(0);
+  list = async () => { throw new Error("used up"); };
+  t.mock.method(console, "error", () => {});
+  asked = 0;
+  for (let i = 0; i < 20; i++) {
+    assert.equal((await other.find(saved.id, HOUR + i)).id, saved.id);
+    await new Promise(setImmediate);
+  }
+  assert.equal(asked, 1, "and it isn't asked again for every player");
+  await assert.rejects(other.allNow(HOUR), /used up/, "nothing is tidied up on old knowledge");
+});
+
+test("a map saved while the list is being read stays on it", async (t) => {
+  const { store: { shelf }, make, add } = await world(t);
+  const saved = await make(host, await add(game(), 1));
+  let finish = null;
+  const store = new SavedMapStore({
+    put: async () => {}, get: (key) => shelf.get(key),
+    list: async (prefix) => {
+      const found = await shelf.list(prefix);
+      if (finish) await new Promise((resolve) => (finish = resolve));
+      return found;
+    },
+  });
+  await store.all(0);
+  finish = () => {};
+  await store.all(DAY);
+  const id = "f".repeat(32);
+  await store.relabel({ ...saved, id });
+  while (finish.length === 0) await new Promise(setImmediate);
+  finish();
+  await new Promise(setImmediate);
+  assert.deepEqual((await store.all(DAY)).map((map) => map.id).sort(), [saved.id, id].sort());
 });
 
 test("one person at a time makes a map", () => {
   const leases = new Leases();
   assert.equal(leases.take(MAP, host, 0), null);
-  assert.equal(leases.take(MAP, owner, 1), "Host");
+  assert.equal(leases.take(MAP, { id: "3", name: "Another" }, 1), "Host");
   assert.equal(leases.take(MAP, host, 2), null, "the same one may start again");
   assert.equal(leases.holder(MAP, 3), "Host");
-  assert.equal(leases.take(MAP, owner, DAY), null, "whoever closed the page holds nobody up");
-  leases.drop(MAP);
+  assert.equal(leases.take(MAP, owner, 4), null, "some maps only the owner can send");
+  leases.drop(MAP, host);
+  assert.equal(leases.holder(MAP, 5), "Niko", "the one before is only done with their own");
+  assert.equal(leases.take(MAP, host, DAY), null, "whoever closed the page holds nobody up");
+  leases.drop(MAP, host);
   assert.equal(leases.holder(MAP, DAY), null);
 });
 

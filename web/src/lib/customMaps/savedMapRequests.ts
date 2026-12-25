@@ -21,9 +21,11 @@ const UNPACKED_SIZE = 80e6;
 const TREES_SIZE = 24e6;
 /** A removed map stays this long for the games that are played on it. */
 const KEEP_REMOVED = 60 * DAY;
-/** Of each built-in map: the one in use and what an undo goes back to. */
+/** Of each built-in map: the newest, and what an undo goes back to. */
 const KEEP_EDITIONS = 3;
-/** Someone may still look at an older one. */
+/** The last one taken back says not to make that one again. */
+const KEEP_UNDONE = 1;
+/** Someone may still look at one that was replaced. */
 const OPEN_PAGES = 3 * DAY;
 
 export interface MapUser {
@@ -149,12 +151,19 @@ export async function retireMap(store: SavedMapStore, person: MapUser, id: strin
 }
 
 /** Drop maps removed long ago, older editions of the built-in ones, and
- * pictures of maps that were never finished. */
-export async function tidyMaps(store: SavedMapStore, now = Date.now()): Promise<void> {
-  const maps = await store.all(now);
+ * pictures of maps that were never finished. `inUse`: of these maps, those
+ * players see now, however old they are. */
+export async function tidyMaps(store: SavedMapStore, inUse: (maps: readonly SavedMap[]) => Promise<Iterable<string>>, now = Date.now()): Promise<void> {
+  const maps = await store.allNow(now);
   const known = new Set(maps.map((saved) => saved.id));
-  const editions = [...maps].filter((saved) => saved.edition).sort((a, b) => b.addedAt - a.addedAt);
-  const isOldEdition = (saved: SavedMap) => editions.filter((other) => other.edition!.map === saved.edition!.map).indexOf(saved) >= KEEP_EDITIONS && now - saved.addedAt > OPEN_PAGES;
+  const shown = new Set(await inUse(maps));
+  const editions = maps.filter((saved) => saved.edition).sort((a, b) => b.addedAt - a.addedAt);
+  const isOldEdition = (saved: SavedMap) => {
+    const alike = editions.filter((other) => other.edition!.map === saved.edition!.map && !other.removedAt === !saved.removedAt);
+    const place = alike.indexOf(saved);
+    if (shown.has(saved.id) || place < (saved.removedAt ? KEEP_UNDONE : KEEP_EDITIONS)) return false;
+    return now - (saved.removedAt ?? alike[place - 1].addedAt) > OPEN_PAGES;
+  };
   const old = maps.filter((saved) => (saved.edition ? isOldEdition(saved) : saved.removedAt && now - saved.removedAt > KEEP_REMOVED)).map((saved) => saved.id);
   const left = (await store.stored()).filter((file) => !known.has(file.id) && now - file.putAt > DAY).map((file) => file.id);
   for (const id of new Set([...old, ...left])) await store.remove(id);

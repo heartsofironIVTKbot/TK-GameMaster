@@ -125,4 +125,5 @@ export const TFR_TAG_ALIASES: Record<string, string> = {
   CNG: "RCG", // Republic of the Congo
   DRC: "COG", // DR Congo
   GAH: "GHA", // Ghana
+  POL: "PLD", // Poland (TFR's POL has no land)
 };

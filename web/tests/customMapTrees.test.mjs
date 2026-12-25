@@ -194,7 +194,7 @@ test("the library keeps the icons of saved maps, whatever else has to go", () =>
     await assert.rejects(acceptFile(library, HOST, new UploadMeter(), fingerprint, "icons-0", bytes, hash, new Set([placeOf(HOST.guildId, fingerprint)])), { status: 410 });
     // Once the map is gone, so are they.
     await store.relabel({ ...saved, removedAt: 1 });
-    await tidyMaps(store);
+    await tidyMaps(store, async () => []);
     assert.deepEqual(await store.stored(), []);
     await tidyLibrary(library, await store.iconsInUse(), Date.now() + 2 * DAY);
     assert.deepEqual((await real()).filter((part) => part.fingerprint === fingerprint), []);

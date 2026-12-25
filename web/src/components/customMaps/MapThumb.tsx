@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { mapAddress, type ListedMap } from "@/lib/customMaps/savedMap";
+import { shownAddress, type ListedMap } from "@/lib/customMaps/savedMap";
 import type { MapCollection } from "@/lib/mapReader/customMap";
 import { versionedMapUrl } from "@/lib/mapVersion";
 
@@ -55,7 +55,7 @@ export default function MapThumb({ map }: { map: ListedMap }) {
       if (!entries.some((entry) => entry.isIntersecting)) return;
       watch.disconnect();
       // The same address the live map uses, so it is only ever fetched once.
-      fetch(versionedMapUrl(`${mapAddress(map.id)}/map`), { signal: stop.signal })
+      fetch(versionedMapUrl(`${shownAddress(map.id)}/map`), { signal: stop.signal })
         .then((answer) => (answer.ok ? (answer.json() as Promise<MapCollection>) : Promise.reject(new Error(`HTTP ${answer.status}`))))
         .then((collection) => {
           paint(element, collection, new Set(map.nations.filter((nation) => !nation.playable).map((nation) => nation.tag)));

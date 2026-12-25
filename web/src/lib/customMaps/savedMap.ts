@@ -94,9 +94,15 @@ export const MAX_NAME = 60;
 const MAX_PACKS = 60;
 
 export const mapAddress = (id: string) => `/api/custom-maps/${id}`;
+/** The same files, for players: next.config.ts leads there. Cloudflare keeps
+ * these, so the server sends each about once and not once per player. */
+export const shownAddress = (id: string) => `/maps/saved/${id}`;
 /** Of a nation's focus tree, or of what its focuses add up to. */
-export const treeAddress = (id: string, place: string) => `${mapAddress(id)}/tree/${place}.json`;
+export const treeAddress = (id: string, place: string) => `${shownAddress(id)}/tree/${place}.json`;
+/** As it is written into a map's nations file. */
 export const pictureAddress = (id: string, place: string) => `${mapAddress(id)}/picture/${place}`;
+/** That one, for a page to show. */
+export const shownPicture = (address: string) => address.replace(/^\/api\/custom-maps\//, "/maps/saved/");
 
 const refuse = (message: string): never => {
   throw new SavedMapError(message);

@@ -31,7 +31,7 @@ function Row({ state, problem, children }: { state: MapState; problem?: string; 
         <span className={`gm-tag ${tag.look}`} title={tag.title}>{tag.text}</span>
         {children}
       </div>
-      {made && made.gone.length > 0 && <p className="mt-1 text-xs text-ink-300">No longer in its mods, so shown as before: {made.gone.join(", ")}.</p>}
+      {made && made.gone.length > 0 && <p className="mt-1 text-xs text-ink-300">Not there when a game starts with its newest mods, so shown as before: {made.gone.join(", ")}.</p>}
       {problem && <p className="mt-1 text-xs text-rose-200">{problem}</p>}
     </li>
   );
@@ -52,14 +52,14 @@ export default function BuiltInMaps({ view, builtIn, busy, refresh }: { view: Li
         {work ? (
           <>
             <WorkBar work={work} />
-            <p className="text-xs text-ink-400">About a minute for each map. Those that are done are live already, so you can close this page at any time.</p>
+            <p className="text-xs text-ink-400">About a minute for each map. Keep this page open until the last one is done.</p>
           </>
         ) : old.length === 0 ? null : view.mayMake ? (
           <button type="button" disabled={busy} onClick={() => update(old, view.mods, refresh)} className="gm-btn gm-btn-primary">
             <RefreshCw aria-hidden strokeWidth={1.75} /> Update {count(old.length, "map")}
           </button>
         ) : (
-          <p className="text-xs text-ink-400">Your server is still new or small here, so a host of another server updates these.</p>
+          <p className="text-xs text-ink-400">A host of another server or GameMaster&apos;s owner updates these.</p>
         )}
         <ul id="built-in-maps">
           {shown.map((state) => (
