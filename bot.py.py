@@ -2614,9 +2614,7 @@ MODE_CONFIG = {
         "trusted_role_id": ROLE_IDS["HOI4_MP_TRUSTED"],
         "verified_role_id": ROLE_IDS["HOI4_VERIFIED"],
         "banned_role_id": ROLE_IDS["HOI4_MP_BANNED"],
-        "mod_links": [
-            "[Vanilla Mod](https://steamcommunity.com/sharedfiles/filedetails/?id=1827273767)"
-        ],
+        "mod_links": [],
         "rule_links": [
             "[Historical Ruleset](https://docs.google.com/document/d/1lstrrv8anR71-eaFWZP39Fg3dYK-c9MYLMvlZIBy2eM/edit?usp=sharing)"
         ]
@@ -2849,7 +2847,7 @@ def _slot_resource_entries(slot: dict, mode: str, resource_type: str, casino: bo
     rules."""
     raw = (slot or {}).get("mods" if resource_type == "mods" else "rules")
     if isinstance(raw, list):
-        entries = [dict(e) for e in raw if isinstance(e, dict) and e.get("name") and e.get("link")]
+        entries = [dict(e) for e in raw if isinstance(e, dict) and e.get("name") and e.get("link") and not _is_vanilla_mod(e)]
     else:
         entries = _default_resource_entries(mode, resource_type)
     if casino and resource_type == "rules" and not any(e.get("link") == CASINO_RULES_ENTRY["link"] for e in entries):
@@ -37016,6 +37014,36 @@ def _home_modes_to_add(stored) -> list[str]:
 RETIRED_MOD_IDS: set[str] = set()
 
 
+def _is_vanilla_mod(entry) -> bool:
+    """The "Vanilla Mod" the Historical (Vanilla) mode listed until 2026-12-25:
+    its link led to Novum Vexillum, and the base game needs no mod."""
+    entry = entry or {}
+    return str(entry.get("name") or "").strip().lower() == "vanilla mod" and _workshop_id(entry) == "1827273767"
+
+
+async def _drop_vanilla_mod() -> None:
+    """Startup: take that entry out of every server's standard mod lists.
+    Scheduled games on their mode's list follow it; announced games keep what
+    they have. Does nothing once no saved list has it."""
+    for gid, rt in list(_RUNTIMES.items()):
+        if not rt.settings:
+            continue
+        try:
+            merged = json.loads(json.dumps(rt.settings))
+            hit = []
+            for key, mode in (merged.get("modes") or {}).items():
+                links = (mode.get("mod_links") or []) if isinstance(mode, dict) else []
+                if any(_is_vanilla_mod(e) for e in links):
+                    mode["mod_links"] = [e for e in links if not _is_vanilla_mod(e)]
+                    hit.append(key)
+            if hit and await _save_bot_settings(gid, merged, summary='Standard mods: removed "Vanilla Mod", whose link led to Novum Vexillum'):
+                rt.settings = merged
+                _apply_settings(rt, merged)
+                print(f"⚙️ {gid}: wrong Vanilla Mod link removed from {', '.join(hit)}.")
+        except Exception as e:
+            print(f"⚠️ Removing the Vanilla Mod link for {gid} failed: {e}")
+
+
 def _is_retired_mod(entry) -> bool:
     match = re.search(r"[?&]id=(\d+)", str((entry or {}).get("link") or ""))
     return bool(match and match.group(1) in RETIRED_MOD_IDS)
@@ -37195,6 +37223,7 @@ async def _bootstrap_server_settings() -> None:
     if settings_read:
         await _retire_mods()
         await _replace_home_mods()
+        await _drop_vanilla_mod()
 
     if home is not None:
         try:
