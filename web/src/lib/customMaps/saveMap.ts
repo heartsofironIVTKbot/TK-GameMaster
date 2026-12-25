@@ -18,7 +18,7 @@ export interface SavedResult {
  * nothing without its trees. */
 export async function saveMap(
   reader: MapReader, map: CustomMap, name: string, nations: SavedNation[], note: string,
-  progress: (step: string, done?: number, total?: number) => void, { recipe, edition }: { recipe?: Recipe | null; edition?: { map: string; madeFrom: string[] } } = {},
+  progress: (step: string, done?: number, total?: number) => void, { recipe, edition, water }: { recipe?: Recipe | null; water?: string | null; edition?: { map: string; madeFrom: string[] } } = {},
 ): Promise<SavedResult> {
   const id = crypto.randomUUID().replaceAll("-", "");
   // A map without focus trees is still a map: whatever goes wrong with them, it is saved.
@@ -61,7 +61,7 @@ export async function saveMap(
   progress("Saving the map");
   const about = {
     id, name, date: map.date, mods: map.mods, nations, pictures: [...files].map(([file, blob]) => ({ name: file, size: blob.size })),
-    ...(trees && { trees: stored, packs: trees.packs }), ...(recipe && { recipe }),
+    ...(trees && { trees: stored, packs: trees.packs }), ...(recipe && { recipe }), ...(water && { water }),
   };
   const finished = finishMap(map, about, places);
   const onMap = new Set(nations.map(({ tag }) => tag));

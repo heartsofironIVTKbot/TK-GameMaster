@@ -50,6 +50,7 @@ export interface LobbyGame {
   nation_layout: LobbyGameLock["nation_layout"];
   /** Single nations the preset gives another colour. */
   nation_colors: LobbyGameLock["nation_colors"];
+  water: LobbyGameLock["water"];
   /** The host's note from the announcement. */
   note: string | null;
   /** Nations the preset leaves out (not playable). */
@@ -325,6 +326,7 @@ async function buildSnapshot(threadId: string): Promise<LobbySnapshot> {
             ...marks[index],
           })) ?? null,
           nation_colors: looks?.nations ?? null,
+          water: looks?.water ?? null,
           note: plainNote(typeof gameData.description === "string" ? gameData.description : null) || null,
           layout_disabled_nations: Array.isArray(gameData.layout_disabled_nations)
             ? gameData.layout_disabled_nations.map(String)

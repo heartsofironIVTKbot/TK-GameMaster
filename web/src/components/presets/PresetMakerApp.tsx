@@ -12,7 +12,7 @@ import { HostAvatar, Spinner } from "@/components/schedule/ui";
 import { useTutorialFacts } from "@/components/tutorial/TutorialProvider";
 import { canonicalName, nationMatchKeys } from "@/data/nationCategories";
 import { getCountryData, useScenarioNations } from "@/data/scenarioNations";
-import { colorName, paintNations, type ColorId } from "@/lib/nationColors";
+import { colorName, paintNations } from "@/lib/nationColors";
 import { PRESET_LIMITS, notPlayableNations, type GamePreset } from "@/lib/presetTypes";
 import { validateLayout, validatePresetInput, validateResourceList } from "@/lib/presetValidation";
 import { SCHEDULE_MODE_VALUES, modeOption } from "@/lib/scheduleOptions";
@@ -90,7 +90,7 @@ export default function PresetMakerApp({
   /** Red borders on the not-playable nations (players see them greyed out and locked). */
   const [showExcluded, setShowExcluded] = useState(false);
   /** The Colours step: what a click on the map gives (null: the normal colour back). */
-  const [brush, setBrush] = useState<ColorId | null>("navy");
+  const [brush, setBrush] = useState<string | null>("#30437E");
   const [toast, setToast] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -336,6 +336,7 @@ export default function PresetMakerApp({
     const hadContent =
       state.layout !== null ||
       Object.keys(state.colors).length > 0 ||
+      state.water !== null ||
       state.locks.some((group) => group.nations.length > 0) ||
       state.rules !== null ||
       state.mods !== null;
@@ -448,7 +449,7 @@ export default function PresetMakerApp({
       if (hidden.has(slot)) return { name, status: "not playable" };
       const now = state.colors[slot];
       if (!brush) return { name, status: now ? "click for its normal colour" : "" };
-      return { name, status: now === brush ? "click for its normal colour" : `click to colour it ${colorName(brush).toLowerCase()}` };
+      return { name, status: now === brush ? "click for its normal colour" : `click to colour it ${colorName(brush)}` };
     }
     if (!state.layout) return { name, status: "whole map" };
     const owner = owners.get(slot);
@@ -480,6 +481,7 @@ export default function PresetMakerApp({
             excludedTags={showExcluded ? excludedTags : NO_TAGS}
             greyTags={tab === "colors" && !showExcluded ? excludedTags : NO_TAGS}
             paint={paint}
+            water={state.water}
             onNationClick={handleMapClick}
             onNationsChange={setMapNations}
             onHoverChange={handleHover}

@@ -51,7 +51,7 @@ const layout = [{ name: "Axis", tiers: [{ label: "Leaders", nations: ["Germany"]
 const game = (data) => ({ thread_id: "1", guild_id: GUILD, mode: "Roleplay", status: "open", game_started: 0, host_id: "2", thread_name: "Game", co_hosts_raw: null, game_data: JSON.stringify({ preset_id: ID, nation_layout: layout, ...data }) });
 const preset = (data, more) => ({
   guild_id: GUILD, shared: 0, ...more,
-  data: JSON.stringify({ layout: [{ id: "a", name: "axis", enabled: true, builtin: false, color: "navy", icon: "swords", tiers: [{ label: null, nations: ["Germany"] }] }], nation_locks: [], major_lock_level: "Trusted", minor_lock_level: "All Users", ...data }),
+  data: JSON.stringify({ layout: [{ id: "a", name: "axis", enabled: true, builtin: false, color: "#30437E", icon: "swords", tiers: [{ label: null, nations: ["Germany"] }] }], nation_locks: [], major_lock_level: "Trusted", minor_lock_level: "All Users", ...data }),
 });
 let build = 0;
 /** Every look on the map asks again: another server, so nothing is remembered. */
@@ -62,9 +62,10 @@ async function seen(gameData, row, guild = GUILD) {
 }
 
 test("groups keep what the game was scheduled with, and look like the preset", async () => {
-  const shown = await seen({ description: "**Bring** mods" }, preset({ colors: { Hungary: "sand" } }));
-  assert.deepEqual(shown.nation_layout, [{ ...layout[0], color: "navy", icon: "swords" }, layout[1]]);
-  assert.deepEqual(shown.nation_colors, { Hungary: "sand" });
+  const shown = await seen({ description: "**Bring** mods" }, preset({ colors: { Hungary: "#D3BC8C" }, water: "#1b3a5c" }));
+  assert.deepEqual(shown.nation_layout, [{ ...layout[0], color: "#30437E", icon: "swords" }, layout[1]]);
+  assert.deepEqual(shown.nation_colors, { Hungary: "#D3BC8C" });
+  assert.equal(shown.water, "#1B3A5C");
   assert.equal(shown.note, "Bring mods");
   assert.deepEqual(db.asked.filter((sql) => sql.includes("game_presets")).map((sql) => sql.split(" ")[0]), ["SELECT"], "the live map never waits for table checks");
 });
@@ -72,7 +73,7 @@ test("groups keep what the game was scheduled with, and look like the preset", a
 test("a renamed group keeps its colour in the game", async () => {
   const row = preset({}, { guild_id: "10" });
   const shown = await seen({}, { ...row, data: row.data.replace('"axis"', '"The Axis powers"').replace('["Germany"]', '["Germany","Hungary"]') }, "10");
-  assert.deepEqual(shown.nation_layout, [{ ...layout[0], color: "navy", icon: "swords" }, layout[1]], "under the name players know");
+  assert.deepEqual(shown.nation_layout, [{ ...layout[0], color: "#30437E", icon: "swords" }, layout[1]], "under the name players know");
 });
 
 test("a database that doesn't answer leaves the colours as they were", async () => {
@@ -83,7 +84,7 @@ test("a database that doesn't answer leaves the colours as they were", async () 
   console.error = () => {};
   try {
     const shown = await seen({}, null);
-    assert.equal(shown.nation_layout[0].color, "navy");
+    assert.equal(shown.nation_layout[0].color, "#30437E");
     assert.equal(shown.note, null);
   } finally {
     [db.down, console.error, Date.now] = [false, log, now];
@@ -95,12 +96,20 @@ test("no colours: no preset, a deleted or another server's own one, a custom map
     ["deleted", {}, null, "11"],
     ["another server's own", {}, preset({}, { guild_id: "99" }), "12"],
     ["no preset", { preset_id: null }, preset({}, { guild_id: "13" }), "13"],
-    ["a custom map", { custom_map: { id: ID } }, preset({}, { guild_id: "14" }), "14"],
+    ["a custom map", { custom_map: { id: ID } }, preset({ water: "#1B3A5C" }, { guild_id: "14" }), "14"],
   ]) {
     const shown = await seen(gameData, row, guild);
     assert.deepEqual(shown.nation_layout, layout, why);
     assert.equal(shown.nation_colors, null, why);
+    assert.equal(shown.water, null, why);
   }
   const shared = await seen({}, preset({}, { guild_id: "99", shared: 1 }), "15");
-  assert.equal(shared.nation_layout[0].color, "navy", "a shared one from another server counts");
+  assert.equal(shared.nation_layout[0].color, "#30437E", "a shared one from another server counts");
+});
+
+test("a preset with only another water has looks too", async () => {
+  db.game = null;
+  const row = preset({ water: "#1B3A5C" }, { guild_id: "16" });
+  const shown = await seen({ nation_layout: null }, { ...row, data: row.data.replace('"color":"#30437E","icon":"swords",', "") }, "16");
+  assert.deepEqual([shown.nation_layout, shown.water], [null, "#1B3A5C"]);
 });

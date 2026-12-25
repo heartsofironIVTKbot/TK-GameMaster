@@ -8,7 +8,7 @@ import {
   type PresetInput,
   type ResourceEntry,
 } from "@/lib/presetTypes";
-import { readColors, type ColorId } from "@/lib/nationColors";
+import { readColors } from "@/lib/nationColors";
 import type { LockLevel } from "@/lib/scheduleOptions";
 
 /** Form state of the preset maker and how it becomes a saved preset. */
@@ -36,7 +36,9 @@ export interface MakerState {
   /** …and the sub-group of it. */
   activeTier: number;
   /** Nations with a colour of their own. */
-  colors: Record<string, ColorId>;
+  colors: Record<string, string>;
+  /** Null: the normal water. */
+  water: string | null;
   majorLevel: LockLevel;
   minorLevel: LockLevel;
   /** Require IronLegion in games made from it; null = the server's setting. */
@@ -58,6 +60,7 @@ export function emptyMaker(mode: string): MakerState {
     activeGroupId: null,
     activeTier: 0,
     colors: {},
+    water: null,
     majorLevel: "Trusted",
     minorLevel: "All Users",
     ironlegion: null,
@@ -76,6 +79,7 @@ export function makerFromInput(input: PresetInput): MakerState {
   state.layout = input.data.layout ? structuredClone(input.data.layout) : null;
   state.activeGroupId = state.layout?.[0]?.id ?? null;
   state.colors = { ...input.data.colors };
+  state.water = input.data.water ?? null;
   state.majorLevel = input.data.major_lock_level;
   state.minorLevel = input.data.minor_lock_level;
   state.ironlegion = input.data.require_ironlegion ?? null;
@@ -115,12 +119,13 @@ export function makerToInput(state: MakerState): PresetInput {
       require_ironlegion: state.ironlegion,
       // Always in the same order: taking a colour off and putting it back is no change.
       ...(Object.keys(state.colors).length > 0 && { colors: readColors(state.colors) }),
+      ...(state.water && { water: state.water }),
     },
   };
 }
 
 /** Give nations a colour of their own, or (null) their normal one back. */
-export function colorNations(colors: Record<string, ColorId>, nations: readonly string[], color: ColorId | null): Record<string, ColorId> {
+export function colorNations(colors: Record<string, string>, nations: readonly string[], color: string | null): Record<string, string> {
   const next = { ...colors };
   for (const nation of nations) {
     if (color) next[nation] = color;
@@ -128,6 +133,10 @@ export function colorNations(colors: Record<string, ColorId>, nations: readonly 
   }
   return next;
 }
+
+/** Every colour picked for this preset's nations, once each. */
+export const usedColors = ({ layout, colors }: MakerState): string[] =>
+  [...new Set([...(layout ?? []).flatMap((group) => group.color ?? []), ...Object.values(colors)])].slice(0, 24);
 
 /** Where each nation sits in a custom layout. */
 export function nationOwners(layout: PresetGroup[] | null): Map<string, { group: PresetGroup; tier: number }> {

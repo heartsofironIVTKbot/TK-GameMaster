@@ -7,7 +7,7 @@ import { versionedMapUrl } from "@/lib/mapVersion";
 
 const NOT_PLAYABLE = "#39443d";
 
-function paint(canvas: HTMLCanvasElement, { features }: MapCollection, off: ReadonlySet<string>) {
+function paint(canvas: HTMLCanvasElement, { features, water }: MapCollection, off: ReadonlySet<string>) {
   let [left, right, bottom, top] = [Infinity, -Infinity, Infinity, -Infinity];
   for (const { properties, geometry } of features) {
     if (properties.slot_key === null) continue; // Some worlds are mostly empty land.
@@ -27,6 +27,10 @@ function paint(canvas: HTMLCanvasElement, { features }: MapCollection, off: Read
   const [across, down] = [canvas.width / (right - left), canvas.height / (top - bottom)];
   const scale = Math.min(Math.max(across, down), Math.min(across, down) / 0.75);
   const [shiftX, shiftY] = [(canvas.width - (right - left) * scale) / 2, (canvas.height - (top - bottom) * scale) / 2];
+  if (water) {
+    context.fillStyle = water;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  }
   context.lineWidth = 0.5;
   context.strokeStyle = "#101827";
   for (const { properties, geometry } of features) {

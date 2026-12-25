@@ -16,8 +16,9 @@ import {
 
 export interface MapFeature {
   type: "Feature";
-  /** `region`: the part of the mod's world its capital is in. */
-  properties: { tag: string; name: string; slot_key: string | null; color: string; region?: string };
+  /** `region`: the part of the mod's world its capital is in. `painted`: the
+   * host picked its color, so it is drawn exactly like that. */
+  properties: { tag: string; name: string; slot_key: string | null; color: string; painted?: true; region?: string };
   geometry: { type: "MultiPolygon"; coordinates: [number, number][][][] };
 }
 
@@ -27,6 +28,8 @@ export interface MapCollection {
   world_bounds?: [number, number, number, number];
   /** Where to open it, when that isn't the middle. */
   open_at?: [number, number];
+  /** The water's color, when the host picked another one. */
+  water?: string;
   features: MapFeature[];
 }
 

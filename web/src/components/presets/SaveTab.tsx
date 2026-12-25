@@ -38,11 +38,12 @@ export default function SaveTab({
 }) {
   const locks = state.locks.filter((group) => group.nations.length > 0);
   const looks = (state.layout ?? []).flatMap((group) => {
-    const look = [group.color && colorName(group.color).toLowerCase(), group.icon && `${iconName(group.icon).toLowerCase()} icon`].filter(Boolean).join(", ");
+    const look = [group.color && colorName(group.color), group.icon && `${iconName(group.icon).toLowerCase()} icon`].filter(Boolean).join(", ");
     return group.enabled && look ? [`${group.name} (${look})`] : [];
   });
   const ownColors = Object.keys(state.colors).length;
   if (ownColors > 0) looks.push(`${ownColors} nation${ownColors === 1 ? "" : "s"} with a colour of ${ownColors === 1 ? "its" : "their"} own`);
+  if (state.water) looks.push(`${colorName(state.water)} water`);
   const rules = state.rules ?? defaults?.rules ?? [];
   const mods = state.mods ?? defaults?.mods ?? [];
   const row = (tab: MakerTab, label: string, value: ReactNode) => (

@@ -557,7 +557,7 @@ const CUSTOM_MAPS: Tour = {
       title: "Nations",
       body:
         "Who can be reserved, and who is a **major**. Click a nation to see everything players will see.\n\n" +
-        "For many at once, use the buttons at the top left of the map: they make every click switch **Playable** or **Major**, or give the nation a **Colour**.",
+        "For many at once, use the buttons at the top left of the map: they make every click switch **Playable** or **Major**, or give the nation a **Colour**. That one can also change the water.",
     },
     {
       target: "maps.step.check",
@@ -792,7 +792,7 @@ const PRESET_EDITOR: Tour = {
       body:
         "**Basics**: mode, name and sharing.\n" +
         "**Groups**: which nations are playable, and how the list groups them.\n" +
-        "**Colours**: colours and icons for groups and nations.\n" +
+        "**Colours**: colours for groups, nations and the water, and icons for groups.\n" +
         "**Locks**: who can reserve, and nations that start locked.\n" +
         "**Rules and mods**, then **Save**: everything at a glance.\n\n" +
         "A red dot on a step means something there needs fixing.",

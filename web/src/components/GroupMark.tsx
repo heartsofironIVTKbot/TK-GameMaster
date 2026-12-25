@@ -2,7 +2,7 @@ import {
   Anchor, Crown, Factory, Flag, Flame, Globe, Handshake, Landmark, Moon, Mountain, Plane, Shield, Snowflake, Star, Sun, Swords,
   type LucideIcon,
 } from "lucide-react";
-import { hexOf, onMap, type GroupIconId, type GroupLook } from "@/lib/nationColors";
+import type { GroupIconId, GroupLook } from "@/lib/nationColors";
 
 export const GROUP_ICON: Record<GroupIconId, LucideIcon> = {
   crown: Crown, shield: Shield, swords: Swords, star: Star, flag: Flag, landmark: Landmark, handshake: Handshake, globe: Globe,
@@ -19,7 +19,7 @@ export function inkOn(hex: string): string {
 export default function GroupMark({ look, size = 20 }: { look: GroupLook | undefined; size?: number }) {
   if (!look?.color && !look?.icon) return null;
   const Icon = look.icon ? GROUP_ICON[look.icon] : null;
-  const color = look.color ? onMap(hexOf(look.color)) : null;
+  const color = look.color ?? null;
   return (
     <span
       aria-hidden

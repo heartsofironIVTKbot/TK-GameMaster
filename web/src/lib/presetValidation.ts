@@ -1,5 +1,5 @@
 import { parseRequireIronLegion } from "@/lib/ironlegion";
-import { readColors, readLook } from "@/lib/nationColors";
+import { readColors, readHex, readLook } from "@/lib/nationColors";
 import {
   PRESET_LIMITS,
   newGroupId,
@@ -125,11 +125,13 @@ export function validateLocks(raw: unknown, nations: Set<string> | null, hidden:
   return { ok: true, value: locks };
 }
 
-/** The nations' own colours, left out when there are none: a preset without
- * them stays the very same preset as before there were colours. */
-function ownColors(raw: unknown, nations: Set<string> | null): Pick<PresetData, "colors"> {
-  const colors = readColors(raw, nations);
-  return Object.keys(colors).length > 0 ? { colors } : {};
+/** The colours of single nations and of the water, left out when there are
+ * none: a preset without them stays the very same preset as before there were
+ * colours. */
+function ownColors(data: Record<string, unknown>, nations: Set<string> | null): Pick<PresetData, "colors" | "water"> {
+  const colors = readColors(data.colors, nations);
+  const water = readHex(data.water);
+  return { ...(Object.keys(colors).length > 0 && { colors }), ...(water && { water }) };
 }
 
 /** A whole preset from the Presets page. `modeNations` = the mode's nations when known. */
@@ -164,7 +166,7 @@ export function validatePresetInput(raw: unknown, modeNations: string[] | null):
     rules: rules.value,
     mods: mods.value,
     require_ironlegion: parseRequireIronLegion(data.require_ironlegion),
-    ...ownColors(data.colors, nations),
+    ...ownColors(data, nations),
   };
   return { ok: true, value: { mode, name, description, shared: input.shared === true, data: value } };
 }
@@ -236,6 +238,6 @@ export function parsePresetData(raw: unknown): PresetData {
     rules: rules.ok ? rules.value : null,
     mods: mods.ok ? mods.value : null,
     require_ironlegion: parseRequireIronLegion(data.require_ironlegion),
-    ...ownColors(data.colors, null),
+    ...ownColors(data, null),
   };
 }

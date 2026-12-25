@@ -101,12 +101,28 @@ test("a colour the host picked is on the map players get, and only that one is k
     const colored = { ...map, map: finishMap(map, { id: ID, nations: suggestNations(map).map((nation) => (nation.tag === tag ? { ...nation, color: "#30437E" } : nation)) }, new Map()).map };
     const now = new Map(colored.map.features.map(({ properties }) => [properties.tag, properties.color]));
     assert.equal(now.get(tag), "#30437E");
+    assert.deepEqual(colored.map.features.filter(({ properties }) => properties.painted).map(({ properties }) => properties.tag), [tag], "drawn exactly like that");
     for (const [other, color] of own) if (other !== tag) assert.equal(now.get(other), color, "the others keep the game's own");
 
     await save(store, await finished((sent) => paint(sent, "#30437E")));
     const [listed] = await mapsFor(store, here(HOST), []);
     assert.deepEqual(listed.nations.filter((nation) => "color" in nation).map((nation) => [nation.tag, nation.color]), [[tag, "#30437E"]], "making it again starts from these");
+    const kept = JSON.parse(gunzipSync(await store.file(ID, "map")).toString());
+    assert.deepEqual(kept.features.filter(({ properties }) => properties.painted).map(({ properties }) => properties.tag), [tag]);
     await assert.rejects(save(store, await finished((sent) => paint(sent, "red; }"), "cd".repeat(16)), HOST, Date.now(), "cd".repeat(16)), /color/);
+  }));
+
+test("the water the host picked is saved, listed and drawn", () =>
+  withStore(async (store) => {
+    assert.equal(finishMap(map, { id: ID, nations: suggestNations(map), water: "#1B3A5C" }, new Map()).map.water, "#1B3A5C");
+    await save(store, await finished((sent) => { sent.about.water = "#1B3A5C"; }));
+    assert.equal((await mapsFor(store, here(HOST), []))[0].water, "#1B3A5C", "making it again starts from it");
+    assert.equal(JSON.parse(gunzipSync(await store.file(ID, "map")).toString()).water, "#1B3A5C");
+    const other = "cd".repeat(16);
+    await assert.rejects(save(store, await finished((sent) => { sent.about.water = "url(//x)"; }, other), HOST, Date.now(), other), /color/);
+    await save(store, await finished((sent) => { sent.map.water = "#FFFFFF"; }, other), HOST, Date.now(), other);
+    const plain = JSON.parse(gunzipSync(await store.file(other, "map")).toString());
+    assert.ok(!("water" in plain) && plain.features.every(({ properties }) => !("painted" in properties)), "a map without colours is what it always was");
   }));
 
 test("a map is saved, and players get exactly what was on the host's screen", () =>

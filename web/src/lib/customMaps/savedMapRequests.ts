@@ -135,8 +135,8 @@ export async function mapsFor(store: SavedMapStore, person: MapUser, guildIds: r
     .filter((saved) => !saved.edition && !saved.removedAt && (guildIds.includes(saved.addedBy.guildId) || saved.addedBy.id === person.id))
     .sort((a, b) => b.addedAt - a.addedAt)
     .map((saved) => ({ ...saved, removable: mayRemove(saved, person) }))
-    .map(({ id, name, date, mods, nations, addedAt, addedBy, recipe, removable }) => ({
-      id, name, date, mods, nations, addedAt, addedBy: addedBy.name, ...(recipe && { recipe }), removable,
+    .map(({ id, name, date, mods, nations, water, addedAt, addedBy, recipe, removable }) => ({
+      id, name, date, mods, nations, ...(water && { water }), addedAt, addedBy: addedBy.name, ...(recipe && { recipe }), removable,
     }));
 }
 

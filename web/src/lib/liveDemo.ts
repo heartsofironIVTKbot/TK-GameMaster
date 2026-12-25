@@ -1,7 +1,7 @@
 import { demoModerationOptions } from "@/lib/databaseDemo";
 import { demoDraftLobbyListing, demoDraftLobbyState } from "@/lib/gameControlDemo";
 import type { PlayerProfile, ProfileRole } from "@/lib/playerTypes";
-import type { ColorId, GroupLook } from "@/lib/nationColors";
+import type { GroupLook } from "@/lib/nationColors";
 import { plainNote } from "@/lib/plainNote";
 import type { LobbyGroup } from "@/lib/types";
 import type { DirectoryMember, RequestState, ScheduleRequestStatus } from "@/lib/scheduleTypes";
@@ -81,7 +81,8 @@ interface DemoLobby {
   lockedRegions: string[];
   /** Preset games: the preset's playable groups and the nations it leaves out. */
   layout?: LobbyGroup[];
-  colors?: Record<string, ColorId>;
+  colors?: Record<string, string>;
+  water?: string;
   hidden?: string[];
   /** The host's note. */
   note?: string;
@@ -90,7 +91,7 @@ interface DemoLobby {
 /** The preset lobby: Roleplay's standard Majors + Europe only. */
 function demoPresetLobby(): DemoLobby {
   const options = demoModerationOptions();
-  const looks: Record<string, GroupLook> = { Majors: { color: "wine", icon: "crown" }, Europe: { color: "steel", icon: "landmark" } };
+  const looks: Record<string, GroupLook> = { Majors: { color: "#7A2440", icon: "crown" }, Europe: { color: "#4C7BA8", icon: "landmark" } };
   const layout = (options.mode_layouts?.Roleplay ?? [])
     .filter((group) => looks[group.name])
     .map((group): LobbyGroup => ({ name: group.name, tiers: group.tiers.map((tier) => ({ label: tier.label ?? null, nations: tier.nations })), ...looks[group.name] }));
@@ -107,7 +108,8 @@ function demoPresetLobby(): DemoLobby {
     reservations: { "German Reich": DEMO_MEMBERS[2].discord_id, "Kingdom of Italy": DEMO_MEMBERS[6].discord_id },
     lockedRegions: hidden,
     layout,
-    colors: { Germany: "ochre", Hungary: "forest" },
+    colors: { Germany: "#E0A81C", Hungary: "#33663F" },
+    water: "#1B3A5C",
     hidden,
     note: "**Mods updated:** re-download the Road to 56 collection before joining.\nVoice chat opens 20 minutes early. If your nation is taken, ask for a co-op in the lobby channel and the host will sort it out.\n> No joint-puppet abuse, please.",
   };
@@ -201,6 +203,7 @@ export function demoLobbyState(threadId: string) {
       vip_open_regions: [],
       nation_layout: lobby.layout ?? null,
       nation_colors: lobby.colors ?? null,
+      water: lobby.water ?? null,
       note: plainNote(lobby.note) || null,
       layout_disabled_nations: lobby.hidden ?? [],
       // The open preview lobby shows the map's IronLegion prompt (no real server to link to).

@@ -38,7 +38,7 @@ import {
 } from "./live/hostTypes";
 import mapCapitalsData from "@/data/mapCapitals.json";
 import { boardDisplayName, canonicalName, classifyRegions, majorTagsFor, nationMatchKeys } from "@/data/nationCategories";
-import { paintNations } from "@/lib/nationColors";
+import { NORMAL_WATER, landFill, paintNations } from "@/lib/nationColors";
 import { matchNations } from "@/lib/nationMatch";
 import { reservationLookup } from "@/lib/reservationMatch";
 import { versionedMapUrl } from "@/lib/mapVersion";
@@ -156,7 +156,7 @@ export const MAX_ZOOM = 2;
 export const INERTIA_MAX_SPEED = 1500;
 // Authentic HOI4 tactical map ocean blue (also the map background).
 /** The sea behind the nations: teal-black. */
-export const OCEAN = "#0f1d21";
+export const OCEAN = NORMAL_WATER;
 // Hover debounce: the highlight only applies once the cursor has rested on a
 // nation this long, so fast sweeps across dense regions don't flash.
 const HOVER_DEBOUNCE_MS = 100;
@@ -309,6 +309,7 @@ export function withWorldCopies(
   }));
   return {
     type: "FeatureCollection",
+    ...(collection.water && { water: collection.water }),
     features: [-width, 0, width].flatMap((offset) =>
       oriented.map((feature) => ({
         ...feature,
@@ -333,6 +334,16 @@ export function useMapRemountKey(): number {
   const [generation, setGeneration] = useState(0);
   useLayoutEffect(() => () => setGeneration((value) => value + 1), []);
   return generation;
+}
+
+/** The water: what shows where there is no land. A map container keeps the
+ * style it was made with, so this sets it. */
+export function Water({ color }: { color: string | null | undefined }) {
+  const map = useMap();
+  useEffect(() => {
+    map.getContainer().style.setProperty("background", color ?? OCEAN);
+  }, [map, color]);
+  return null;
 }
 
 export function MapSetup({
@@ -745,6 +756,7 @@ function parseLobby(raw: unknown): LobbyReply | null {
       vip_open_regions?: string[];
       nation_layout?: LobbyGameLock["nation_layout"];
       nation_colors?: LobbyGameLock["nation_colors"];
+      water?: string | null;
       note?: string | null;
       layout_disabled_nations?: string[];
       draft?: LobbyGameLock["draft"];
@@ -772,6 +784,7 @@ function parseLobby(raw: unknown): LobbyReply | null {
           vip_open_regions: Array.isArray(game.vip_open_regions) ? game.vip_open_regions : [],
           nation_layout: Array.isArray(game.nation_layout) ? game.nation_layout : null,
           nation_colors: game.nation_colors ?? null,
+          water: game.water ?? null,
           note: game.note ?? null,
           hidden_nations: Array.isArray(game.layout_disabled_nations)
             ? game.layout_disabled_nations
@@ -1004,6 +1017,7 @@ export default function MapViewer({
           JSON.stringify(lock?.nation_layout ?? null) &&
         JSON.stringify(current.lock?.nation_colors ?? null) ===
           JSON.stringify(lock?.nation_colors ?? null) &&
+        (current.lock?.water ?? null) === (lock?.water ?? null) &&
         (current.lock?.note ?? null) === (lock?.note ?? null) &&
         JSON.stringify(current.lock?.draft ?? null) ===
           JSON.stringify(lock?.draft ?? null)
@@ -1309,6 +1323,9 @@ export default function MapViewer({
     return new Map([...colors].flatMap(([name, color]) => (found.has(name) ? [[found.get(name)!.tag, color] as const] : [])));
   }, [paintKey, tagNations]);
 
+  const water = data?.water ?? lobbyLock?.water ?? null;
+  const otherWater = water !== null;
+
   // Static base style: never depends on hover/selection, so react-leaflet
   // never re-styles the 288 base paths when those change. Only a preset's
   // colours do that, once.
@@ -1326,11 +1343,10 @@ export default function MapViewer({
         // black slice line).
         lineJoin: "round",
         lineCap: "round",
-        fillColor: (props && paint.get(props.tag)) ?? props?.color ?? DEFAULT_FILL,
-        fillOpacity: 0.8,
+        ...landFill((props && paint.get(props.tag)) ?? props?.color ?? DEFAULT_FILL, Boolean(props && (props.painted || paint.has(props.tag))), otherWater),
       };
     },
-    [paint],
+    [paint, otherWater],
   );
 
   // A nation's reservation — also when the bot names it differently
@@ -1673,6 +1689,7 @@ export default function MapViewer({
             initialViewRef={viewIntentRef}
             onViewportChange={handleViewportChange}
           />
+          <Water color={water} />
           <FocusController request={focusRequest} geoJsonRef={geoJsonRef} capitals={capitals} />
           <GeoJSON
             ref={geoJsonRef}

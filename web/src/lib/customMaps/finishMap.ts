@@ -83,7 +83,7 @@ export async function packPictures(
   return { files, places, readyPlaces };
 }
 
-export type AboutMap = Pick<SavedMap, "id" | "name" | "date" | "mods" | "nations" | "pictures">;
+export type AboutMap = Pick<SavedMap, "id" | "name" | "date" | "mods" | "nations" | "pictures" | "water">;
 
 /** What is sent: the map as the live page loads it, with the host's names and colors. */
 export function finishMap(map: CustomMap, about: AboutMap, places: ReadonlyMap<string, string>): MapContents {
@@ -93,11 +93,12 @@ export function finishMap(map: CustomMap, about: AboutMap, places: ReadonlyMap<s
   return {
     map: {
       ...site.map,
+      ...(about.water && { water: about.water }),
       features: site.map.features.map((feature) => {
         const nation = chosen.get(feature.properties.tag);
         if (!nation) return feature;
-        const { name, color = feature.properties.color } = nation;
-        return { ...feature, properties: { ...feature.properties, name, slot_key: name, color } };
+        const { name, color } = nation;
+        return { ...feature, properties: { ...feature.properties, name, slot_key: name, ...(color && { color, painted: true as const }) } };
       }),
     },
     scenario: { ...site.scenario, capitals: site.capitals },

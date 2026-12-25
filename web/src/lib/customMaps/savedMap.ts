@@ -40,6 +40,8 @@ export interface SavedMap {
   date: string | null;
   mods: string[];
   nations: SavedNation[];
+  /** The water's color, when the host picked another one than the usual. */
+  water?: string;
   /** Names and sizes of its picture files. */
   pictures: MapPart[];
   /** The same of its focus trees. Maps from before there were any have none. */
@@ -57,7 +59,7 @@ export interface SavedMap {
 }
 
 /** A saved map as hosts see it. */
-export type ListedMap = Pick<SavedMap, "id" | "name" | "date" | "mods" | "nations" | "addedAt" | "recipe"> & { addedBy: string; removable: boolean };
+export type ListedMap = Pick<SavedMap, "id" | "name" | "date" | "mods" | "nations" | "water" | "addedAt" | "recipe"> & { addedBy: string; removable: boolean };
 
 export interface SavedScenario {
   nations: Record<string, CountryScenarioData>;
@@ -157,7 +159,7 @@ function readRecipe(value: unknown): Recipe {
 /** The map's own facts, without its drawing. `fixed`: its nations, when they
  * are not for the sender to say. */
 export function readSavedMap(value: unknown, person: LibraryPerson, now: number, fixed?: SavedNation[]): SavedMap {
-  const { id, name, date, mods, nations, pictures, trees, packs, recipe } = record(value);
+  const { id, name, date, mods, nations, water, pictures, trees, packs, recipe } = record(value);
   if (typeof id !== "string" || !MAP_ID.test(id)) return refuse("Not a valid map.");
   if (typeof name !== "string" || !name.trim() || name.trim().length > MAX_NAME) return refuse(`Give the map a name of at most ${MAX_NAME} letters.`);
   const parts = (sent: unknown, most: number, pattern: RegExp) =>
@@ -167,7 +169,7 @@ export function readSavedMap(value: unknown, person: LibraryPerson, now: number,
     });
   return {
     id, name: name.trim(), date: typeof date === "string" ? date.slice(0, 40) : null,
-    mods: list(mods, 100).map((mod) => text(mod, 200)), nations: fixed ?? readNations(nations), pictures: parts(pictures, 4, PICTURES_NAME),
+    mods: list(mods, 100).map((mod) => text(mod, 200)), nations: fixed ?? readNations(nations), ...(!fixed && water !== undefined && { water: readColor(water) }), pictures: parts(pictures, 4, PICTURES_NAME),
     ...(trees !== undefined && {
       trees: parts(trees, 100, TREES_NAME),
       // Which files they have is for the library to say.
@@ -322,6 +324,7 @@ function readWorld(value: unknown): [number, number, number, number] {
 
 function readMap(value: unknown, saved: SavedMap): MapCollection {
   const names = new Map(saved.nations.map(({ tag, name }) => [tag, name]));
+  const painted = new Set(saved.nations.filter((nation) => nation.color).map((nation) => nation.tag));
   const { features: shapes, world_bounds: world, open_at: middle } = record(value);
   const features = list(shapes, MAX_NATIONS + 1).map((entry): MapFeature => {
     const { properties, geometry } = record(entry);
@@ -333,6 +336,7 @@ function readMap(value: unknown, saved: SavedMap): MapCollection {
       type: "Feature",
       properties: {
         tag: tag.slice(0, 8), name, slot_key: slot === null ? null : name, color: readColor(color),
+        ...(slot !== null && painted.has(tag) && { painted: true as const }),
         ...(typeof region === "string" && region.trim() && { region: region.trim().slice(0, 40) }),
       },
       geometry: {
@@ -348,6 +352,7 @@ function readMap(value: unknown, saved: SavedMap): MapCollection {
     type: "FeatureCollection",
     ...(world !== undefined && { world_bounds: readWorld(world) }),
     ...(middle !== undefined && { open_at: readPoint(middle) }),
+    ...(saved.water && { water: saved.water }),
     features,
   };
 }

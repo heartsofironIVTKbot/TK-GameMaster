@@ -4,7 +4,7 @@ import { HOME_GUILD_ID, currentGuildId, isHomeGuild } from "@/lib/currentGuild";
 import officialJson from "@/data/officialPresets.json";
 import { getPool } from "@/lib/db";
 import { demoModerationOptions } from "@/lib/databaseDemo";
-import { readLook, type ColorId, type PresetGroupLook } from "@/lib/nationColors";
+import { readLook, type PresetGroupLook } from "@/lib/nationColors";
 import { moderationOptions } from "@/lib/playerIndex";
 import {
   PRESET_LIMITS,
@@ -557,15 +557,15 @@ function demoSeed(): StoredPreset[] {
     uses: 6,
   });
   axis.data.layout = [
-    { id: "g-axis", name: "Axis", enabled: true, builtin: false, color: "brown", icon: "swords", tiers: [
+    { id: "g-axis", name: "Axis", enabled: true, builtin: false, color: "#6B4A32", icon: "swords", tiers: [
       { label: "Leaders", nations: ["Germany", "Italy", "Japan"] },
       { label: null, nations: ["Hungary", "Romania", "Bulgaria", "Finland", "Manchuria", "Siam"] },
     ] },
-    { id: "g-allies", name: "Allies", enabled: true, builtin: false, color: "steel", icon: "shield", tiers: [
+    { id: "g-allies", name: "Allies", enabled: true, builtin: false, color: "#4C7BA8", icon: "shield", tiers: [
       { label: "Leaders", nations: ["United Kingdom", "France", "U.S.A"] },
       { label: null, nations: ["Poland", "Canada", "Australia", "British Raj", "Netherlands", "Belgium", "Norway", "Greece", "Yugoslavia", "China"] },
     ] },
-    { id: "g-comintern", name: "Comintern", enabled: true, builtin: false, color: "brick", icon: "star", tiers: [
+    { id: "g-comintern", name: "Comintern", enabled: true, builtin: false, color: "#B04A3A", icon: "star", tiers: [
       { label: null, nations: ["Soviet Union", "Chinese Soviet Republic"] },
     ] },
     { id: "g-neutral", name: "Neutral", enabled: true, builtin: false, tiers: [
@@ -821,7 +821,8 @@ export async function getPreset(host: HostProfile, id: string): Promise<GamePres
 /** The colours and icons in a preset, for the live map of a game made with it. */
 export interface PresetLooks {
   groups: PresetGroupLook[];
-  nations: Record<string, ColorId>;
+  nations: Record<string, string>;
+  water: string | null;
 }
 
 const looks = sharedCache<PresetLooks | null>("preset-looks", 30_000, 200);
@@ -859,7 +860,8 @@ function looksOf(row: Pick<StoredPreset, "guild_id" | "shared" | "data"> | null,
   if (!row || !(row.guild_id === guildId || row.shared)) return null;
   const groups = (row.data.layout ?? []).map((group) => ({ name: group.name, nations: group.tiers.flatMap((tier) => tier.nations), look: readLook(group) }));
   const nations = row.data.colors ?? {};
-  return groups.some(({ look }) => look.color || look.icon) || Object.keys(nations).length > 0 ? { groups, nations } : null;
+  const water = row.data.water ?? null;
+  return water || groups.some(({ look }) => look.color || look.icon) || Object.keys(nations).length > 0 ? { groups, nations, water } : null;
 }
 
 async function editable(host: HostProfile, id: string): Promise<StoredPreset> {

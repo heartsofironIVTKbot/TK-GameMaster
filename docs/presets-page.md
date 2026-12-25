@@ -105,11 +105,14 @@ mode's map beside it.
    renamed, reordered, turned off, deleted and split into up to 4 sub-groups.
    Nations show their flags from the mode's own files (Kaiserreich's flags in
    Kaiserreich).
-3. **Colours** — what the live map looks like. **Groups**: one of 16 colours
-   for all of a group's nations (neighbours get lighter and darker shades of
-   it), and one of 16 icons beside the group's name in the players' list.
-   **Single nations**: pick a colour, then click nations on the map; it beats
-   their group's colour. Everything can go back to the map's normal colours.
+3. **Colours** — what the live map looks like. Any colour can be picked: in a
+   square with the rainbow below it, or by its code; colours used before are
+   one click away. **Groups**: a colour for all of a group's nations
+   (neighbours get lighter and darker shades of it), and one of 16 icons beside
+   the group's name in the players' list. **Water**: the sea, the lakes and
+   everything around the land. **Single nations**: pick a colour, then click
+   nations on the map; it beats their group's colour. A picked colour is drawn
+   exactly like that. Everything can go back to the map's normal colours.
    Reserved and not playable nations stay grey for players.
 4. **Locks** — who can reserve, and nation lock groups (map clicks lock /
    unlock nations here).
@@ -164,10 +167,11 @@ card to change the lists afterwards (see [games-page.md](games-page.md)).
 
 ## How it works
 
-- Colours are kept by name in the preset's JSON (`color` and `icon` on a group,
-  `colors` for single nations), only when used, so older presets don't change.
-  The list of colours, the shades and the lookups are in
-  `web/src/lib/nationColors.ts`; `presetLooks` in `presetStore.ts` reads them
+- Colours are kept as `#RRGGBB` in the preset's JSON (`color` and `icon` on a
+  group, `colors` for single nations, `water`), only when used, so older
+  presets don't change. The shades, how land is drawn on another water, and the
+  lookups are in `web/src/lib/nationColors.ts`, the square is
+  `components/ColorPicker.tsx`; `presetLooks` in `presetStore.ts` reads them
   for the live map through the game's `preset_id`. The bot isn't involved.
 - Presets live in the `game_presets` MySQL table (`guild_id` = the server;
   `shared` = in the public library; `official` = GameMaster's; `copied_from`,

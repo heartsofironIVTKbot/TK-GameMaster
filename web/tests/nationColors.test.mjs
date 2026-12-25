@@ -3,42 +3,69 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { colorDistance, fromHex } from "../src/lib/mapReader/colors.ts";
-import { NATION_COLORS, TOO_ALIKE, groupLooks, hexOf, lookAlikes, onMap, paintNations, readColors, readLook } from "../src/lib/nationColors.ts";
+import { NORMAL_WATER, colorName, groupLooks, hexToHsv, hsvToHex, landFill, lookAlikes, looksReserved, onMap, paintNations, readColors, readHex, readLook } from "../src/lib/nationColors.ts";
 import { noteTimes, plainNote } from "../src/lib/plainNote.ts";
 import { presetDiff } from "../src/lib/presetTypes.ts";
 
 const apart = (a, b) => colorDistance(fromHex(a), fromHex(b));
 
-test("the ready colours can be told apart, and from the map's own signs", () => {
-  const shown = NATION_COLORS.map(({ hex }) => onMap(hex));
-  shown.forEach((color, index) => {
-    for (const other of shown.slice(index + 1)) assert.ok(apart(color, other) > TOO_ALIKE, `${color} and ${other}`);
-    // Picked, yours, can't be had, co-op, taken, empty land.
-    for (const sign of ["#ffe14d", "#19f57a", "#ff2442", "#3cc4ff", "#232a35", "#4b5563"]) assert.ok(apart(color, sign) > TOO_ALIKE, `${color} and the sign ${sign}`);
-  });
+test("every colour of the square survives being stored", () => {
+  for (let step = 0; step < 4096; step++) {
+    const hex = `#${((step * 4099) % 0x1000000).toString(16).padStart(6, "0")}`.toUpperCase();
+    assert.equal(hsvToHex(hexToHsv(hex)), hex);
+  }
+  assert.deepEqual(hexToHsv("#0000FF"), { h: 240, s: 1, v: 1 });
+  assert.deepEqual(hexToHsv("#808080").s, 0);
 });
 
-test("only known colours and icons are kept, and nothing is stored when nothing was picked", () => {
-  assert.deepEqual(readLook({ color: "navy", icon: "crown" }), { color: "navy", icon: "crown" });
-  assert.deepEqual(Object.keys(readLook({ color: "#ff0000", icon: "skull" })), []);
+test("a typed code is read the way people write them", () => {
+  assert.deepEqual(["#30437e", " 30437E ", "#abc", "abc"].map(readHex), ["#30437E", "#30437E", "#AABBCC", "#AABBCC"]);
+  for (const nothing of ["", "#12", "#1234", "#30437E;", "red", "#30437G", null, undefined, 303030, ["#30437E"]]) assert.equal(readHex(nothing), null);
+});
+
+test("colours get the names people use", () => {
+  const names = { "#000000": "black", "#FFFFFF": "white", "#808080": "grey", "#30437E": "dark blue", "#B04A3A": "red", "#6B4A32": "brown", "#FF8800": "orange", "#FFE14D": "yellow", "#75793A": "olive", "#33663F": "dark green", "#2B8580": "dark turquoise", "#AD91CB": "light purple", "#7FB2D9": "light blue", "#FFC0D8": "light pink", "#7A2440": "dark pink" };
+  for (const [hex, name] of Object.entries(names)) assert.equal(colorName(hex), name, hex);
+  for (let step = 0; step < 4096; step++) assert.match(colorName(`#${((step * 4099) % 0x1000000).toString(16).padStart(6, "0")}`), /^[a-z]+( [a-z]+)?$/);
+});
+
+test("only real colours and known icons are kept, and nothing is stored when nothing was picked", () => {
+  assert.deepEqual(readLook({ color: "#30437e", icon: "crown" }), { color: "#30437E", icon: "crown" });
+  assert.deepEqual(Object.keys(readLook({ color: "url(//x)", icon: "skull" })), []);
   assert.deepEqual(Object.keys(readLook({ color: "constructor", icon: null })), []);
-  assert.equal(JSON.stringify(readColors({ Italy: "sage", Germany: "navy", France: "pink", Atlantis: "navy" }, new Set(["Germany", "Italy", "France"]))), '{"Germany":"navy","Italy":"sage"}', "always in the same order");
-  for (const nothing of [null, undefined, [], "navy", 3]) assert.deepEqual(readColors(nothing), {});
+  assert.equal(JSON.stringify(readColors({ Italy: "#8FAE83", Germany: "#30437e", France: "pink", Atlantis: "#30437E" }, new Set(["Germany", "Italy", "France"]))), '{"Germany":"#30437E","Italy":"#8FAE83"}', "always in the same order");
+  for (const nothing of [null, undefined, [], "#30437E", 3]) assert.deepEqual(readColors(nothing), {});
 });
 
 test("a nation's own colour beats its group's, and neighbours in a group get other shades", () => {
   const groups = [
-    { color: "navy", tiers: [{ nations: ["Germany", "Italy"] }, { nations: ["Hungary"] }] },
-    { color: "brick", enabled: false, tiers: [{ nations: ["Spain"] }] },
+    { color: "#30437E", tiers: [{ nations: ["Germany", "Italy"] }, { nations: ["Hungary"] }] },
+    { color: "#B04A3A", enabled: false, tiers: [{ nations: ["Spain"] }] },
     { icon: "star", tiers: [{ nations: ["France"] }] },
   ];
-  const paint = paintNations(groups, { Hungary: "sand", Sweden: "teal" });
+  const paint = paintNations(groups, { Hungary: "#D3BC8C", Sweden: "#2B8580" });
   assert.deepEqual([...paint.keys()].sort(), ["Germany", "Hungary", "Italy", "Sweden"], "off and uncoloured groups stay as the map has them");
-  assert.equal(paint.get("Germany"), hexOf("navy"));
-  assert.notEqual(paint.get("Italy"), paint.get("Germany"));
-  assert.equal(paint.get("Hungary"), hexOf("sand"));
-  assert.equal(paintNations(null, { Sweden: "teal" }).get("Sweden"), hexOf("teal"), "also when the preset plays the whole map");
+  assert.equal(paint.get("Germany"), "#30437E", "exactly as picked");
+  assert.equal(paint.get("Hungary"), "#D3BC8C");
+  assert.equal(paintNations(null, { Sweden: "#2B8580" }).get("Sweden"), "#2B8580", "also when the preset plays the whole map");
   assert.equal(paintNations(null, null).size, 0);
+  const nations = ["a", "b", "c", "d", "e"];
+  for (const color of ["#FFFFFF", "#000000", "#FFFF00", "#0000FF", "#FF0000", "#00FF00", "#808080", "#30437E", "#F4E9D8", "#101018"]) {
+    const shades = [...paintNations([{ color, tiers: [{ nations }] }], null).values()];
+    shades.forEach((shade, index) => shades.slice(index + 1).forEach((other) => assert.ok(apart(shade, other) > 20, `${color}: ${shade} and ${other}`)));
+  }
+});
+
+test("the land looks the same on any water, and what was picked is drawn exactly so", () => {
+  const seen = ({ fillColor, fillOpacity }, water) => fromHex(fillColor).map((part, at) => part * fillOpacity + fromHex(water)[at] * (1 - fillOpacity));
+  const before = seen(landFill("#C82828", false, false), NORMAL_WATER);
+  assert.equal(landFill("#C82828", false, false).fillOpacity, 0.8, "nothing changes on maps without colours");
+  seen(landFill("#C82828", false, true), "#FFFFFF").forEach((part, at) => assert.ok(Math.abs(part - before[at]) <= 1));
+  for (const water of [true, false]) assert.deepEqual(landFill("#C82828", true, water), { fillColor: "#C82828", fillOpacity: 1 });
+  // Austria, Argentina and Bolivia the way they look once they are reserved.
+  for (const grey of ["#484F5B", "#3C4560", "#574A48", "#2F3640"]) assert.ok(looksReserved(grey), grey);
+  for (const fine of ["#C82828", "#30437E", "#33663F", "#6B4A32", "#808080", "#000000", "#4C7BA8", "#7A2440"]) assert.ok(!looksReserved(fine), fine);
+  assert.equal(onMap("#0F1D21"), NORMAL_WATER);
 });
 
 test("a group renamed in the preset since keeps its look in games already scheduled", () => {
@@ -60,17 +87,20 @@ test("neighbours that look almost the same are named", () => {
 });
 
 test("updating a copied preset says which colours change", () => {
-  const preset = (group, colors) => ({
+  const preset = (group, more) => ({
     layout: [{ id: "1", name: "Axis", enabled: true, builtin: false, tiers: [{ label: null, nations: ["Germany"] }], ...group }],
-    nation_locks: [], major_lock_level: "Trusted", minor_lock_level: "All Users", rules: null, mods: null, ...(colors && { colors }),
+    nation_locks: [], major_lock_level: "Trusted", minor_lock_level: "All Users", rules: null, mods: null, ...more,
   });
   assert.deepEqual(presetDiff(preset({}), preset({})), []);
-  assert.deepEqual(presetDiff(preset({ color: "navy" }, { Italy: "sand", Spain: "teal" }), preset({ color: "brown", icon: "swords" }, { Italy: "navy", Poland: "navy" })), [
-    { kind: "change", label: "Axis's colour", detail: "", from: "Navy", to: "Brown" },
-    { kind: "change", label: "Axis's icon", detail: "", from: "None", to: "Swords" },
-    { kind: "add", label: "Coloured navy", detail: "Italy, Poland" },
-    { kind: "remove", label: "Back to the normal colour", detail: "Spain" },
-  ]);
+  assert.deepEqual(
+    presetDiff(preset({ color: "#30437E" }, { colors: { Italy: "#D3BC8C", Spain: "#2B8580" } }), preset({ color: "#6B4A32", icon: "swords" }, { colors: { Italy: "#30437E", Poland: "#30437E" }, water: "#1B3A5C" })),
+    [
+      { kind: "change", label: "Axis's colour", detail: "", from: "Dark blue (#30437E)", to: "Brown (#6B4A32)" },
+      { kind: "change", label: "Axis's icon", detail: "", from: "None", to: "Swords" },
+      { kind: "add", label: "Coloured dark blue (#30437E)", detail: "Italy, Poland" },
+      { kind: "remove", label: "Back to the normal colour", detail: "Spain" },
+      { kind: "change", label: "Water", detail: "", from: "Normal", to: "Dark blue (#1B3A5C)" },
+    ]);
 });
 
 test("the host's note loses Discord's marks, not its words", () => {

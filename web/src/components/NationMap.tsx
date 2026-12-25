@@ -11,6 +11,7 @@ import {
   MAX_ZOOM,
   MapSetup,
   OCEAN,
+  Water,
   createPaddedRenderer,
   createWorldCrs,
   useMapRemountKey,
@@ -18,6 +19,7 @@ import {
   type ViewIntent,
 } from "@/components/MapViewer";
 import type { HighlightState, HoverTarget } from "@/components/nationHighlights";
+import { landFill } from "@/lib/nationColors";
 import type { NationFeatureCollection, NationFeatureProps } from "@/lib/types";
 
 /**
@@ -51,6 +53,8 @@ export interface NationMapTags {
   selectedTag?: string | null;
   /** Colours in place of the map file's own, by tag. */
   paint?: ReadonlyMap<string, string>;
+  /** Another colour for the water. Missing: what the map file says. */
+  water?: string | null;
 }
 
 export interface NationMapProps extends NationMapTags {
@@ -83,6 +87,7 @@ export default function NationMap({
   greyTags = NONE,
   selectedTag = null,
   paint = AS_IS,
+  water = data.water ?? null,
   onNationClick,
   onHoverChange,
   focusRequest = null,
@@ -122,6 +127,7 @@ export default function NationMap({
     ownViewRef.current = view;
   }, []);
 
+  const otherWater = water !== null;
   const baseStyle = useCallback(
     (feature?: GeoJSON.Feature<GeoJSON.Geometry, GeoJSON.GeoJsonProperties>): L.PathOptions => {
       const props = feature?.properties as NationFeatureProps | undefined;
@@ -130,11 +136,10 @@ export default function NationMap({
         weight: 0.8,
         lineJoin: "round",
         lineCap: "round",
-        fillColor: (props && paint.get(props.tag)) ?? props?.color ?? DEFAULT_FILL,
-        fillOpacity: 0.8,
+        ...landFill((props && paint.get(props.tag)) ?? props?.color ?? DEFAULT_FILL, Boolean(props && (props.painted || paint.has(props.tag))), otherWater),
       };
     },
-    [paint],
+    [paint, otherWater],
   );
 
   const onEachFeature = useCallback(
@@ -215,6 +220,7 @@ export default function NationMap({
       style={{ background: OCEAN, cursor: "pointer" }}
     >
       <MapSetup world={world} initialViewRef={viewRef ?? ownViewRef} onViewportChange={onViewChange ?? keepView} />
+      <Water color={water} />
       <FocusController request={focusRequest} geoJsonRef={geoJsonRef} capitals={capitals} />
       <GeoJSON
         ref={geoJsonRef}

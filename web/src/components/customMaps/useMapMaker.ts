@@ -5,7 +5,7 @@ import { computePixelWorld, withWorldCopies, type PixelWorld } from "@/component
 import { PictureShelf } from "@/components/customMaps/pictures";
 import { placeholderFlag, placeholderPortrait } from "@/data/scenarioData";
 import { suggestNations } from "@/lib/customMaps/finishMap";
-import { lookAlikes } from "@/lib/nationColors";
+import { lookAlikes, onMap } from "@/lib/nationColors";
 import { copiesOf, MAX_NAME, newerMods, type ListedMap, type Recipe, type SavedNation, type SavedScenario } from "@/lib/customMaps/savedMap";
 import { fetchSavedMaps, removeMap, type SavedMaps } from "@/lib/customMaps/savedMapClient";
 import { saveMap, type SavedResult } from "@/lib/customMaps/saveMap";
@@ -117,6 +117,8 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
   const [message, setMessage] = useState<Message | null>(null);
   const [made, setMade] = useState<MadeMap | null>(null);
   const [nations, setNations] = useState<SavedNation[]>([]);
+  /** The water's color. Null: the usual one. */
+  const [water, setWater] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [changes, setChanges] = useState<Changes | null>(null);
   const [saved, setSaved] = useState<SavedMaps | null>(null);
@@ -125,7 +127,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
   /** Fingerprints the reader has open, so another save opens nothing again. */
   const opened = useRef("");
   /** What the host changed on this save's map. It outlives making the map again. */
-  const chosen = useRef<{ save: string | null; nations: Map<string, Choice> }>({ save: null, nations: new Map() });
+  const chosen = useRef<{ save: string | null; nations: Map<string, Choice>; water: string | null }>({ save: null, nations: new Map(), water: null });
 
   useEffect(() => {
     const current = new MapReader((text, done, total) => {
@@ -220,12 +222,13 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
 
   const show = (current: MapReader, map: CustomMap, mods: readonly LibraryMod[], from: Save | null, replaces: ListedMap | null) => {
     const same = replaces !== null || (made !== null && chosen.current.save === (from?.key ?? null));
-    if (!same) chosen.current = { save: from?.key ?? null, nations: new Map() };
+    if (!same) chosen.current = { save: from?.key ?? null, nations: new Map(), water: null };
     const suggested = suggestNations(map).map((nation) => ({ ...nation, ...chosen.current.nations.get(nation.tag) }));
     made?.pictures.clear();
     setMade({ number: (made?.number ?? 0) + 1, map, ...draw(map, suggested), pictures: new PictureShelf(current), inputs: inputsOf(from, mods),
       recipe: from ? null : { mods: mods.slice(1).map((mod) => mod.key), copies: copiesOf(mods.map(newest)) }, replaces });
     setNations(suggested);
+    setWater(chosen.current.water);
     const before = made?.replaces ?? null;
     if (replaces && replaces !== before) setName(replaces.name);
     // Another map by now: the older one's name isn't its own.
@@ -267,7 +270,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
       const before = new Set(old.nations.map((nation) => nation.tag));
       const added = suggestNations(map).filter((nation) => !before.has(nation.tag));
       const playable = old.nations.every((nation) => nation.playable);
-      chosen.current = { save: null, nations: new Map([...old.nations, ...added.map(({ tag }) => ({ tag, playable, major: false }))].map((nation) => [nation.tag, choiceOf(nation)])) };
+      chosen.current = { save: null, nations: new Map([...old.nations, ...added.map(({ tag }) => ({ tag, playable, major: false }))].map((nation) => [nation.tag, choiceOf(nation)])), water: old.water ?? null };
       show(current, map, mods, null, old);
       setChanges(null);
       done = true;
@@ -318,10 +321,17 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     setJustSaved(null);
   };
 
+  const paintWater = (color: string | null) => {
+    if (work) return;
+    chosen.current.water = color;
+    setWater(color);
+    setJustSaved(null);
+  };
+
   /** Names of the neighbours that would look almost the same in this color. */
   const alikeIn = (tag: string, color: string | null): string[] => {
     if (!made) return [];
-    const own = new Map(made.map.map.features.map(({ properties }) => [properties.tag, properties.color]));
+    const own = new Map(made.map.map.features.map(({ properties }) => [properties.tag, onMap(properties.color)]));
     const now = new Map(nations.map((nation) => [nation.tag, nation]));
     const colorOf = (other: string) => (other === tag && color ? color : ((other === tag ? null : now.get(other)?.color) ?? own.get(other)));
     return lookAlikes(tag, made.map.neighbors, colorOf).map((other) => now.get(other)?.name ?? other);
@@ -337,7 +347,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     if (!made) return;
     void run("Making the focus trees", async (current) => {
       const title = name.trim();
-      const result = await saveMap(current, made.map, title, nations, treesNote(made.map.date, made.map.mods), (text, done, total) => setWork({ text, done, total }), { recipe: made.recipe });
+      const result = await saveMap(current, made.map, title, nations, treesNote(made.map.date, made.map.mods), (text, done, total) => setWork({ text, done, total }), { recipe: made.recipe, water });
       // Without focus trees it isn't as good as the older one: both stay.
       const kept = made.replaces !== null && typeof result.trees !== "number";
       if (made.replaces?.removable && !kept) await removeMap(made.replaces.id).catch(() => {}); // Someone may have removed it already.
@@ -371,6 +381,8 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     stale: made !== null && made.inputs !== inputs,
     nations,
     choose,
+    water,
+    paintWater,
     alikeIn,
     name,
     rename,

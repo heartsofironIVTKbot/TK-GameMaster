@@ -2,7 +2,7 @@
 
 import type { DrawnMap } from "@/lib/customMaps/gameMap";
 import type { LobbyDraft } from "@/lib/draft";
-import type { ColorId, GroupLook } from "@/lib/nationColors";
+import type { GroupLook } from "@/lib/nationColors";
 import type { MapVersion } from "@/lib/mapVersions";
 
 export interface NationFeatureProps {
@@ -12,6 +12,8 @@ export interface NationFeatureProps {
   slot_key: string | null;
   /** Base-game HOI4 nation color ("#RRGGBB") from scripts/svg_to_geojson.py. */
   color?: string;
+  /** Its host picked that colour: drawn exactly so. Only on custom maps. */
+  painted?: true;
   /** The part of the world it is listed under. Only on custom maps; the
       others are in data/nationCategories.ts. */
   region?: string;
@@ -33,6 +35,8 @@ export type NationFeatureCollection = GeoJSON.FeatureCollection<
   world_bounds?: [number, number, number, number];
   /** Where to open the map, when that isn't its middle. */
   open_at?: [number, number];
+  /** Another colour for the water. Only on custom maps. */
+  water?: string;
 };
 
 export interface GameLobby {
@@ -120,7 +124,9 @@ export interface LobbyGameLock {
   /** A preset's own nation groups (bot names); absent = the mode's usual grouping. */
   nation_layout?: LobbyGroup[] | null;
   /** The preset's colours for single nations (bot names; lib/nationColors.ts). */
-  nation_colors?: Record<string, ColorId> | null;
+  nation_colors?: Record<string, string> | null;
+  /** The preset's colour for the water. */
+  water?: string | null;
   /** What the host wrote for the announcement, as plain text. */
   note?: string | null;
   /** Nations the preset leaves out: not playable, so not listed at all. */

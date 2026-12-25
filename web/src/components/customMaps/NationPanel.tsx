@@ -8,7 +8,7 @@ import { Toggle } from "@/components/schedule/ui";
 import type { ResourceInfo } from "@/data/resources";
 import { placeholderFlag, placeholderPortrait, type CountryScenarioData, type IdeologyInfo } from "@/data/scenarioData";
 import { Note } from "./parts";
-import { andList } from "./words";
+import { andList, usedColors } from "./words";
 import { usePictures } from "./pictures";
 import type { MadeMap, MapMaker } from "./useMapMaker";
 
@@ -93,7 +93,7 @@ export default function NationPanel({ maker, made, tag, onBack }: { maker: MapMa
           <Toggle checked={choice.major} onChange={(major) => set({ major })} label="Major" description="Listed first, and follows the rules for majors." />
           <div className="border-t border-ink-800 pt-3">
             <p className="mb-2 text-[13px] font-semibold text-ink-100">Colour on the map</p>
-            <ColorPicker label={choice.name} value={choice.color ?? null} onChange={(color) => set({ color })} normal="Game's own colour" own />
+            <ColorPicker label={choice.name} value={choice.color ?? null} onChange={(color) => set({ color })} normal="Game's own" used={usedColors(maker.nations)} disabled={maker.work !== null} />
             {alike.length > 0 && (
               <p role="status" className="mt-2 flex items-start gap-2 text-xs text-yellow-200">
                 <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />

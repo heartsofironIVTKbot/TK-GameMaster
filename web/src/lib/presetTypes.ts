@@ -1,4 +1,4 @@
-import { colorName, iconName, type ColorId, type GroupLook } from "./nationColors.ts";
+import { colorName, iconName, type GroupLook } from "./nationColors.ts";
 import type { LockLevel } from "@/lib/scheduleOptions";
 
 /**
@@ -73,8 +73,10 @@ export interface PresetData {
   mods: ResourceEntry[] | null;
   /** Games made from it require IronLegion (true / false); null or missing = the server's setting. */
   require_ironlegion?: boolean | null;
-  /** Nations with a colour of their own (it beats their group's). Missing: none. */
-  colors?: Record<string, ColorId>;
+  /** Nations with a colour of their own (it beats their group's), as "#RRGGBB". Missing: none. */
+  colors?: Record<string, string>;
+  /** The colour of the water. Missing: the normal one. */
+  water?: string;
 }
 
 /** What the Presets page saves. */
@@ -215,17 +217,20 @@ function resourceText(list: ResourceEntry[] | null): string {
   return list === null ? "Standard" : list.length === 0 ? "None" : list.map((entry) => entry.name).join(", ");
 }
 
-/** Nations whose own colour changed, by what they get: "Navy: Germany, Italy". */
+/** "Dark blue (#30437E)": many colours share a name. */
+const colorText = (hex: string | undefined) => (hex ? `${colorName(hex).replace(/^./, (first) => first.toUpperCase())} (${hex})` : "Normal");
+
+/** Nations whose own colour changed, by what they get: "Dark blue: Germany, Italy". */
 function colorChanges(mine: PresetData, theirs: PresetData): PresetChange[] {
   const before = mine.colors ?? {};
   const after = theirs.colors ?? {};
-  const byColor = new Map<ColorId, string[]>();
+  const byColor = new Map<string, string[]>();
   for (const [nation, color] of Object.entries(after)) {
     if (before[nation] !== color) byColor.set(color, [...(byColor.get(color) ?? []), nation]);
   }
   const back = Object.keys(before).filter((nation) => !(nation in after));
   return [
-    ...[...byColor].map(([color, nations]): PresetChange => ({ kind: "add", label: `Coloured ${colorName(color).toLowerCase()}`, detail: listText(nations) })),
+    ...[...byColor].map(([color, nations]): PresetChange => ({ kind: "add", label: `Coloured ${colorName(color)} (${color})`, detail: listText(nations) })),
     ...(back.length > 0 ? [{ kind: "remove" as const, label: "Back to the normal colour", detail: listText(back) }] : []),
   ];
 }
@@ -265,7 +270,7 @@ export function presetDiff(mine: PresetData, theirs: PresetData): PresetChange[]
       if (removed.length) changes.push({ kind: "remove", label: `Removed from ${group.name}`, detail: listText(removed) });
       if (old.enabled !== group.enabled) change(group.name, old.enabled ? "Playable" : "Off", group.enabled ? "Playable" : "Off");
       if (old.color !== group.color) {
-        change(`${group.name}'s colour`, old.color ? colorName(old.color) : "Normal", group.color ? colorName(group.color) : "Normal");
+        change(`${group.name}'s colour`, colorText(old.color), colorText(group.color));
       }
       if (old.icon !== group.icon) change(`${group.name}'s icon`, old.icon ? iconName(old.icon) : "None", group.icon ? iconName(group.icon) : "None");
     }
@@ -274,6 +279,7 @@ export function presetDiff(mine: PresetData, theirs: PresetData): PresetChange[]
     }
   }
   changes.push(...colorChanges(mine, theirs));
+  if (mine.water !== theirs.water) change("Water", colorText(mine.water), colorText(theirs.water));
   if (mine.major_lock_level !== theirs.major_lock_level) {
     change("Who can reserve Majors", LEVEL_LABEL[mine.major_lock_level], LEVEL_LABEL[theirs.major_lock_level]);
   }

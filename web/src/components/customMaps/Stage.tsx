@@ -10,12 +10,11 @@ import { OCEAN } from "@/components/MapViewer";
 import HostLockMap from "@/components/schedule/HostLockMap";
 import { Segmented } from "@/components/schedule/ui";
 import type { ListedMap } from "@/lib/customMaps/savedMap";
-import { NATION_COLORS } from "@/lib/nationColors";
 import type { NationFeatureProps } from "@/lib/types";
 import { PickButton, WorkBar } from "./parts";
 import { scenarioOfSaved } from "./SavedMapPanel";
 import type { MadeMap, MapMaker } from "./useMapMaker";
-import { andList, count, gameDay } from "./words";
+import { andList, count, gameDay, usedColors } from "./words";
 
 /** What a click on the map does. */
 export type Tool = "look" | "playable" | "major" | "color";
@@ -147,24 +146,28 @@ export default function Stage({
   /** What sits along the bottom edge. */
   children?: ReactNode;
 }) {
-  const { made, nations, choose, alikeIn, work } = maker;
+  const { made, nations, water, paintWater, choose, alikeIn, work } = maker;
   const [hovered, setHovered] = useState<NationFeatureProps | null>(null);
   /** What the Colour tool gives. Null: the game's own again. */
-  const [brush, setBrush] = useState<string | null>(NATION_COLORS[0].hex);
+  const [brush, setBrush] = useState<string | null>("#B04A3A");
+  /** What the Colour tool's square is for. */
+  const [target, setTarget] = useState<"nations" | "water">("nations");
   const [painted, setPainted] = useState<string | null>(null);
+  /** With the water's colour open, a click just opens the nation. */
+  const clicks: Tool = tool === "color" && target === "water" ? "look" : tool;
   const shown = viewing ? viewing.nations : nations;
   const hoverHere = hovered && shown.find((nation) => nation.tag === hovered.tag);
 
   const click = useCallback(
     ({ tag }: NationFeatureProps) => {
       const nation = nations.find((entry) => entry.tag === tag);
-      if (tool === "look" || viewing || !nation) onSelect(tag);
-      else if (tool === "color") {
+      if (clicks === "look" || viewing || !nation) onSelect(tag);
+      else if (clicks === "color") {
         choose(new Set([tag]), { color: nation.color === brush ? null : brush });
         setPainted(tag);
-      } else choose(new Set([tag]), tool === "playable" ? { playable: !nation.playable } : { major: !nation.major });
+      } else choose(new Set([tag]), clicks === "playable" ? { playable: !nation.playable } : { major: !nation.major });
     },
-    [nations, tool, brush, viewing, choose, onSelect],
+    [nations, clicks, brush, viewing, choose, onSelect],
   );
   const offTags = useMemo(() => shown.filter((nation) => !nation.playable).map((nation) => nation.tag), [shown]);
   const majorTags = useMemo(() => shown.filter((nation) => nation.major).map((nation) => nation.tag), [shown]);
@@ -182,13 +185,13 @@ export default function Stage({
 
   let hint = "";
   if (hoverHere) {
-    if (viewing || tool === "look") hint = hoverHere.major ? "Major" : hoverHere.playable ? "" : "Not playable";
-    else if (tool === "playable") hint = hoverHere.playable ? "Click to make it not playable" : "Click to make it playable";
-    else if (tool === "color") hint = hoverHere.color && (!brush || hoverHere.color === brush) ? "Click for the game's own colour" : brush ? "Click to give it this colour" : "";
+    if (viewing || clicks === "look") hint = hoverHere.major ? "Major" : hoverHere.playable ? "" : "Not playable";
+    else if (clicks === "playable") hint = hoverHere.playable ? "Click to make it not playable" : "Click to make it playable";
+    else if (clicks === "color") hint = hoverHere.color && (!brush || hoverHere.color === brush) ? "Click for the game's own colour" : brush ? "Click to give it this colour" : "";
     else hint = hoverHere.major ? "Click: no longer a major" : "Click to make it a major";
   }
   // The last one painted, when it can hardly be told from a neighbour now.
-  const last = tool === "color" ? nations.find((nation) => nation.tag === painted && nation.color) : undefined;
+  const last = clicks === "color" ? nations.find((nation) => nation.tag === painted && nation.color) : undefined;
   const alike = last ? alikeIn(last.tag, last.color ?? null) : [];
   return (
     <section aria-label="Map" data-tour="maps.stage" className="absolute inset-0 overflow-hidden" style={{ background: OCEAN }}>
@@ -201,7 +204,7 @@ export default function Stage({
         </div>
       ) : made ? (
         <div key={made.number} id="map" className="gm-map-reveal absolute inset-0">
-          <NationMap {...drawing} id={String(made.number)} data={made.data} world={made.world} capitals={made.scenario.capitals}>
+          <NationMap {...drawing} id={String(made.number)} data={made.data} world={made.world} capitals={made.scenario.capitals} water={water}>
             <ZoomButtons />
             {selected && <CapitalDot made={made} tag={selected} />}
           </NationMap>
@@ -234,7 +237,17 @@ export default function Stage({
             // The rest of its line belongs to the map: clicks go through.
             <div className="pointer-events-none! basis-full">
               <div className="gm-cut pointer-events-auto w-[min(330px,100%)] bg-ink-950 p-2.5 [--cut:9px]">
-                <ColorPicker label="nations you click" value={brush} onChange={setBrush} normal="Game's own colour" own />
+                <div className="mb-2.5">
+                  <Segmented<typeof target>
+                    ariaLabel="What to colour" size="sm" value={target} onChange={setTarget}
+                    options={[{ value: "nations", label: "Nations you click" }, { value: "water", label: "Water" }]}
+                  />
+                </div>
+                {target === "water" ? (
+                  <ColorPicker key="water" label="Colour of the water" value={water} onChange={paintWater} normal="Normal water" start="#1B3A5C" water disabled={work !== null} />
+                ) : (
+                  <ColorPicker key="nations" label="Colour for the nations you click" value={brush} onChange={setBrush} normal="Game's own" used={usedColors(nations)} />
+                )}
                 {last && alike.length > 0 && (
                   <p role="status" className="mt-2 flex items-start gap-2 text-xs text-yellow-200">
                     <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
