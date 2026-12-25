@@ -679,6 +679,14 @@ export function FeaturesStep({ ctx }: { ctx: StepContext }) {
           <RuleNumber ctx={ctx} rule="hosting_success_avg" />
         </div>
       </Card>
+      <Card icon={Tv} title="Player Panel">
+        <Toggle
+          checked={draft.features.player_panel}
+          onChange={(checked) => ctx.update((s) => void (s.features.player_panel = checked))}
+          label="Pin the Player Panel in the announcement channels"
+          description="One pinned post in every channel where games are announced, with buttons for players: Explore maps, Scheduled games and My profile. If someone deletes it, GameMaster posts it again. Off: GameMaster removes it."
+        />
+      </Card>
       <Card icon={ScrollText} title="Audit log">
         <Toggle
           checked={draft.features.audit_discord_mirror}

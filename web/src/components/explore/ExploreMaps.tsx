@@ -43,7 +43,7 @@ export default function ExploreMaps() {
   useEffect(() => {
     let gone = false;
     const thread = asked.view?.kind === "game" ? asked.view.thread : null;
-    fetch(thread ? `/api/games?game=${encodeURIComponent(thread)}` : "/api/games", { cache: "no-store" })
+    fetch(`/api/games${thread ? `?game=${thread}` : asked.guild ? `?guild=${asked.guild}` : ""}`, { cache: "no-store" })
       .then(async (response) => {
         const body = (await response.json().catch(() => null)) as { games?: GameLobby[]; access?: string; error?: string } | null;
         if (gone) return;
@@ -78,8 +78,8 @@ export default function ExploreMaps() {
   const selected = useMemo(() => here?.find((nation) => nation.tag === tag) ?? null, [here, tag]);
 
   useEffect(() => {
-    window.history.replaceState(window.history.state, "", addressOf(view, tag));
-  }, [view, tag]);
+    window.history.replaceState(window.history.state, "", addressOf(view, tag, asked.guild));
+  }, [view, tag, asked]);
 
   const show = useCallback((next: View) => {
     setView(next);
@@ -138,7 +138,16 @@ export default function ExploreMaps() {
           <div className="flex h-full items-center justify-center text-zinc-400">Loading map…</div>
         )}
       </div>
-      <ExploreBar view={view} game={game} announced={announced} views={viewsOf(games)} picking={picking} onPicking={setPicking} onShow={show} />
+      <ExploreBar
+        loginHref={`/api/auth/login?next=${encodeURIComponent(asked.guild ? `/explore?guild=${asked.guild}` : "/explore")}`}
+        view={view}
+        game={game}
+        announced={announced}
+        views={viewsOf(games)}
+        picking={picking}
+        onPicking={setPicking}
+        onShow={show}
+      />
     </div>
   );
 }

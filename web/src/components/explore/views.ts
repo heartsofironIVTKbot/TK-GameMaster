@@ -26,18 +26,21 @@ export function stepFrom(views: View[], current: View, by: 1 | -1): View {
 }
 
 /** What an address asks for; null: nothing in particular. */
-export function readAddress(search: string): { view: View | null; nation: string | null } {
+export function readAddress(search: string): { view: View | null; nation: string | null; guild: string | null } {
   const query = new URLSearchParams(search);
-  const [thread, map] = [query.get("game"), query.get("map")];
+  const [thread, map, guild] = [query.get("game"), query.get("map"), query.get("guild")];
   const known = SCENARIO_OPTIONS.find(({ id }) => id === map);
   return {
     view: thread && /^\d{10,25}$/.test(thread) ? { kind: "game", thread } : known ? { kind: "map", id: known.id } : null,
     nation: query.get("nation"),
+    // The server whose games to list (its Player Panel in Discord).
+    guild: guild && /^\d{15,25}$/.test(guild) ? guild : null,
   };
 }
 
-export function addressOf(view: View, nation: string | null): string {
+export function addressOf(view: View, nation: string | null, guild: string | null): string {
   const query = new URLSearchParams(view.kind === "game" ? { game: view.thread } : { map: view.id });
   if (nation) query.set("nation", nation);
+  if (guild) query.set("guild", guild);
   return `/explore?${query}`;
 }

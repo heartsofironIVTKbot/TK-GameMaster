@@ -15,7 +15,7 @@ import { CASINO_SWITCHES_SQL, canViewSealedMap, coHostsOf, sealedNow } from "@/l
 import { UNSTARTED_GAME_CLOSES_AFTER_SEC } from "@/lib/gameWindow";
 
 /**
- * GET /api/games[?game=<thread id>]
+ * GET /api/games[?game=<thread id> | ?guild=<server id>]
  *
  * Game lobbies for the live map: open games that have not started, then
  * games already in progress (started within the last day) — players can ask
@@ -23,7 +23,7 @@ import { UNSTARTED_GAME_CLOSES_AFTER_SEC } from "@/lib/gameWindow";
  * Reads the same `games` table the bot owns.
  *
  * One server's games (multi-server): the server of ?game= (the bot's
- * announcement / reminder links), else the one the viewer's host pages are on,
+ * announcement / reminder links), else ?guild= (its Player Panel), else the one the viewer's host pages are on,
  * else (players) a GameMaster server they're a member of.
  * Only for that server's members, signed in (lib/mapAccess.ts): anyone else
  * gets no games and `access` ("login" / "not_member") with the reason.
@@ -81,14 +81,16 @@ export async function GET(request: NextRequest) {
   // (Cache Components is enabled, and `export const dynamic` is not allowed
   // in that mode — a prerendered games list would be stale forever).
   const linked = request.nextUrl.searchParams.get("game") ?? "";
+  const asked = request.nextUrl.searchParams.get("guild") ?? "";
+  const server = THREAD_RE.test(asked) ? asked : null;
   try {
     // The sample lobbies belong to the home server.
     if (isSchedulerDemo()) {
-      const demoGuild = (THREAD_RE.test(linked) ? await gameGuildOf(linked) : null) ?? (await currentGuildId());
+      const demoGuild = (THREAD_RE.test(linked) ? await gameGuildOf(linked) : null) ?? server ?? (await currentGuildId());
       if (demoGuild !== HOME_GUILD_ID) return NextResponse.json({ games: [] });
       return NextResponse.json({ games: await Promise.all(demoLobbies(true).map(async (game) => ({ ...game, version: await mapVersionOf(demoGuild, game.mode) }))) });
     }
-    const guildId = (THREAD_RE.test(linked) ? await gameGuildOf(linked) : null) ?? (await defaultGuild());
+    const guildId = (THREAD_RE.test(linked) ? await gameGuildOf(linked) : null) ?? server ?? (await defaultGuild());
     if (guildId === null) {
       return NextResponse.json(
         { games: [], access: "not_member", error: ACCESS_MESSAGES.no_server },

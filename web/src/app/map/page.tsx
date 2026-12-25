@@ -22,6 +22,7 @@ import {
   type DraftPoolEntry,
   type DraftSlot,
 } from "@/lib/draft";
+import GamePicker from "@/components/GamePicker";
 import HostToolsPanel from "@/components/live/HostToolsPanel";
 import HostPrompt, {
   type HostPromptChoice,
@@ -73,6 +74,8 @@ export default function Home() {
   // database is unreachable or no active lobbies exist.
   const [games, setGames] = useState<GameLobby[]>([]);
   /** The games list refused this viewer: not signed in, or not in the game's server (lib/mapAccess.ts). */
+  // The server whose games to choose from first (several are announced, or none).
+  const [pickGameOf, setPickGameOf] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState<{ reason: "login" | "not_member"; message: string } | null>(null);
   // House of Secrets: the closed map's own Rules / Mods buttons (its screen covers the top bar's).
   const [closedDialog, setClosedDialog] = useState<ResourceKind | null>(null);
@@ -161,7 +164,10 @@ export default function Home() {
     // game — and lists the games of its server (multi-server).
     const query = new URLSearchParams(window.location.search);
     const wanted = query.get("game");
-    fetch(wanted ? `/api/games?game=${encodeURIComponent(wanted)}` : "/api/games", { cache: "no-store" })
+    // ?guild=<server id> (the Player Panel's "Scheduled games"): that server's games.
+    const guild = wanted ? null : query.get("guild");
+    const which = wanted ? `?game=${encodeURIComponent(wanted)}` : guild ? `?guild=${encodeURIComponent(guild)}` : "";
+    fetch(`/api/games${which}`, { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) {
           const body = (await response.json().catch(() => null)) as { access?: string; error?: string } | null;
@@ -175,6 +181,7 @@ export default function Home() {
       .then((result) => {
         if (cancelled || !result) return;
         setGames(result.games);
+        if (guild && result.games.length !== 1) setPickGameOf(guild);
         if (result.games.length > 0) {
           setLinkedGame(wanted);
           const initial = result.games.find((game) => game.thread_id === wanted) ?? result.games[0];
@@ -998,6 +1005,8 @@ export default function Home() {
           )}
         </div>
       )}
+
+      {pickGameOf && <GamePicker games={games} guild={pickGameOf} />}
 
       {/* A shared link for someone who can't see this game: say why, and nothing else. */}
       {accessDenied && (

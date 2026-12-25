@@ -27367,6 +27367,141 @@ async def _ensure_schedule_panel(guild) -> None:
             print(f"[WARN] Host Panel for {guild.id} failed: {e}")
 
 
+# ————— Player Panel (every announcement channel) —————
+# One pinned post in each channel where games are announced, with buttons to
+# the website's pages for players. They are link buttons: no bot is needed to
+# press them, so a restart can't break them. It is checked on start, when the
+# server's settings change and after each announcement, and posted again when
+# someone removed it. Server settings → Features switches it off.
+PLAYER_PANELS_KEY = "player_panels"  # bot_config: {channel id: {"message_id", "version"}}
+# Raise when the panel's text or buttons change: older panels are edited in place.
+PLAYER_PANEL_VERSION = 1
+PLAYER_PANEL_TITLE = "🎮 Player Panel"
+_player_panel_lock = asyncio.Lock()
+
+
+def _player_panel_embed() -> discord.Embed:
+    embed = discord.Embed(
+        title=PLAYER_PANEL_TITLE,
+        color=EmbedColor.SUCCESS,
+        description=(
+            f"Everything for playing in {_community_name()}, in one place.\n\n"
+            "🧭 **Explore maps** — plan ahead: every map, its nations and their focus trees, with no timer.\n"
+            "📅 **Scheduled games** — the announced games. Pick one and reserve your nation.\n"
+            "👤 **My profile** — your games, attendance, commends, Merit and roles."
+        ),
+    )
+    embed.set_footer(text="GameMaster · log in with Discord on the website")
+    return embed
+
+
+def _player_panel_view() -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    for label, page, emoji in (
+        ("Explore maps", "explore", "🧭"),
+        ("Scheduled games", "map", "📅"),
+        ("My profile", "profile", "👤"),
+    ):
+        # The server, for players who are on more than one with GameMaster.
+        url = f"{WEB_SITE_URL}/{page}?guild={cur_gid()}"
+        view.add_item(discord.ui.Button(label=label, style=discord.ButtonStyle.link, url=url, emoji=emoji))
+    return view
+
+
+def _player_panel_channels(guild) -> list:
+    """The channels games are announced in: those of the modes that are on, each once."""
+    if not SERVER_FEATURES.get("player_panel", True):
+        return []
+    channels = {}
+    for mode, cfg in MODE_CONFIG.items():
+        channel = guild.get_channel(int(cfg.get("announcement_channel_id") or 0)) if _mode_enabled(mode) else None
+        if channel is not None:
+            channels[channel.id] = channel
+    return list(channels.values())
+
+
+async def _remove_player_panel(guild, channel_id, message_id) -> None:
+    channel = guild.get_channel(int(channel_id))
+    if channel is None:
+        return
+    try:
+        await channel.get_partial_message(int(message_id)).delete()
+    except discord.NotFound:
+        pass  # already gone
+
+
+async def _pin_player_panel(channel, message) -> None:
+    await message.pin(reason="GameMaster Player Panel")
+    # Discord's own "pinned a message" line: no use between the announcements.
+    async for note in channel.history(limit=5, after=message):
+        if note.type is discord.MessageType.pins_add and note.author.id == message.author.id:
+            await note.delete()
+
+
+async def _sync_player_panel(guild, channel, saved: dict | None) -> dict:
+    """Exactly one up-to-date, pinned panel in this channel. Returns what to save.
+    Raises when Discord doesn't say whether the old one is still there: better
+    none for now than a second one."""
+    message = None
+    if saved:
+        try:
+            message = await channel.fetch_message(int(saved["message_id"]))
+        except discord.NotFound:
+            pass
+    # Also one that was posted but never saved.
+    pinned = [
+        pin async for pin in channel.pins()
+        if pin.author.id == guild.me.id and pin.embeds and pin.embeds[0].title == PLAYER_PANEL_TITLE
+    ]
+    if message is None and pinned:
+        message, saved = pinned[0], None
+    for extra in pinned:
+        if extra.id != message.id:
+            await extra.delete()
+    if message is None:
+        message = await channel.send(embed=_player_panel_embed(), view=_player_panel_view(), silent=True)
+        print(f"🎮 {guild.name}: posted the Player Panel in #{channel.name}")
+    elif int((saved or {}).get("version") or 0) < PLAYER_PANEL_VERSION:
+        await message.edit(embed=_player_panel_embed(), view=_player_panel_view())
+    if not message.pinned:
+        try:
+            await _pin_player_panel(channel, message)
+        except discord.HTTPException as e:
+            print(f"[WARN] Player Panel in #{channel.name} of {guild.id} isn't pinned: {e}")
+    return {"message_id": message.id, "version": PLAYER_PANEL_VERSION}
+
+
+async def _ensure_player_panels(guild) -> None:
+    """One panel in every announcement channel, and none anywhere else."""
+    async with _player_panel_lock:
+        with guild_scope(guild.id):
+            config = await read_json(BOT_CONFIG_FILE)
+            before = config.get(PLAYER_PANELS_KEY) or {}
+            panels = dict(before)
+            wanted = {str(channel.id): channel for channel in _player_panel_channels(guild)}
+            for channel_id in {**panels, **wanted}:
+                try:
+                    if channel_id in wanted:
+                        panels[channel_id] = await _sync_player_panel(guild, wanted[channel_id], panels.get(channel_id))
+                    else:
+                        await _remove_player_panel(guild, channel_id, panels[channel_id]["message_id"])
+                        del panels[channel_id]
+                except Exception as e:
+                    print(f"[WARN] Player Panel in channel {channel_id} of {guild.id} failed: {type(e).__name__}: {e}")
+            if panels != before:
+                config = await read_json(BOT_CONFIG_FILE)
+                config[PLAYER_PANELS_KEY] = panels
+                try:
+                    await write_json(BOT_CONFIG_FILE, config)
+                except Exception:
+                    # Not remembered, a new post could get a twin later: take it down, the next check posts it.
+                    config[PLAYER_PANELS_KEY] = before
+                    for channel_id, panel in panels.items():
+                        if panel["message_id"] != (before.get(channel_id) or {}).get("message_id"):
+                            await _remove_player_panel(guild, channel_id, panel["message_id"])
+                    raise
+
+
 SCHEDULE_MODE_CHOICES = [
     app_commands.Choice(name="Roleplay", value="Roleplay"),
     app_commands.Choice(name="Roleplay (Millennium Dawn)", value="Roleplay (Millennium Dawn)"),
@@ -27870,6 +28005,10 @@ async def _announce_scheduled_game(guild, item: dict, posted: dict) -> None:
         f"match={int(item.get('game_timestamp') or 0) == int(game_timestamp)}",
     )
     print(f"Automated announcement posted for {mode} hosted by {host.display_name}.")
+    try:
+        await _ensure_player_panels(guild)
+    except Exception as e:
+        print(f"[WARN] Player Panels of {guild.id} not checked: {e}")
 
 
 def _resolve_web_lock_tier(slot: dict, settings: dict | None, now: int) -> int:
@@ -36038,6 +36177,8 @@ SERVER_FEATURES = {
     # A copy of the audit log in the Audit log channel (the website's Audit log page has everything).
     # The home server keeps its copy; new servers start without one.
     "audit_discord_mirror": True,
+    # The pinned post with the players' buttons in every announcement channel.
+    "player_panel": True,
 }
 # The host log webhook (HOST_LOG_WEBHOOK_URL) posts to one fixed channel of the
 # home server — it's only used once the home server has a host log channel.
@@ -36213,7 +36354,7 @@ def _default_guild_settings(name: str = "") -> dict:
         "features": {
             "valor_merit": True, "daily_role_check": True, "vip_auto_carry_over": True,
             "cross_server_ban_alerts": True, "ticket_inactivity_close": True, "ironlegion": False, "share_calendar": False, "booking_limits": False,
-            "audit_discord_mirror": False,
+            "audit_discord_mirror": False, "player_panel": True,
         },
         "addons": {"casino_panel_channel": None},
     }
@@ -36462,7 +36603,7 @@ def _new_runtime(gid: int) -> GuildRuntime:
     rt.dicts["SERVER_FEATURES"] = {
         "valor_merit": True, "daily_role_check": True, "vip_auto_carry_over": True, "cross_server_ban_alerts": True,
         "ticket_inactivity_close": True, "ironlegion": False, "share_calendar": False, "booking_limits": False,
-        "audit_discord_mirror": False,
+        "audit_discord_mirror": False, "player_panel": True,
     }
     for name in _PER_GUILD_LISTS:
         rt.lists[name] = []
@@ -37346,6 +37487,7 @@ async def guild_settings_loop():
                 await _publish_guild_web_data(guild)
             if rt.active:
                 await _ensure_schedule_panel(guild)
+                await _ensure_player_panels(guild)
             _schedule_snapshot(guild.id)
             web_changes = [h for h in history if h.get("actor_id")]
             if web_changes and before is not None and rt.active:
@@ -37932,6 +38074,10 @@ async def _bot_status_started() -> None:
         ticket_inactivity_loop.start()
     for guild in _active_guilds():
         await _ensure_schedule_panel(guild)
+        try:
+            await _ensure_player_panels(guild)
+        except Exception as e:
+            print(f"[WARN] Player Panels of {guild.id} not checked: {e}")
 
 
 # ————— System admin and banned servers —————

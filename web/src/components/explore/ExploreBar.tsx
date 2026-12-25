@@ -13,6 +13,7 @@ import type { AnnouncedGames } from "./ExploreMaps";
 import { gameName, isClosed, sameView, stepFrom, type View } from "./views";
 
 interface ExploreBarProps {
+  loginHref: string;
   view: View;
   /** The game being looked at; null on a plain map. */
   game: GameLobby | null;
@@ -37,7 +38,7 @@ function nameOf(view: View, announced: AnnouncedGames): string {
 
 /** The page's top bar: one big green button with the map's name, which opens
  * the list of everything there is, between arrows to the previous and next. */
-export default function ExploreBar({ view, game, announced, views, picking, onPicking, onShow }: ExploreBarProps) {
+export default function ExploreBar({ loginHref, view, game, announced, views, picking, onPicking, onShow }: ExploreBarProps) {
   const viewer = useViewer();
   const root = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -129,7 +130,7 @@ export default function ExploreBar({ view, game, announced, views, picking, onPi
             </Link>
           )}
           {viewer && !viewer.loggedIn && (
-            <a href="/api/auth/login?next=/explore" className="gm-btn hidden h-8 bg-[#5865F2] px-3 text-xs text-white hover:bg-[#4752c4] sm:inline-flex">
+            <a href={loginHref} className="gm-btn hidden h-8 bg-[#5865F2] px-3 text-xs text-white hover:bg-[#4752c4] sm:inline-flex">
               Log in
             </a>
           )}
@@ -144,7 +145,7 @@ export default function ExploreBar({ view, game, announced, views, picking, onPi
         >
           <h2 className="text-sm font-semibold text-ink-300">Announced games</h2>
           <div className="mt-2 flex flex-col gap-1">
-            <Announced announced={announced} view={view} onShow={show} />
+            <Announced loginHref={loginHref} announced={announced} view={view} onShow={show} />
           </div>
           <h2 className="mt-4 text-sm font-semibold text-ink-300">Maps</h2>
           <div className="mt-2 grid gap-1 sm:grid-cols-2">
@@ -158,14 +159,14 @@ export default function ExploreBar({ view, game, announced, views, picking, onPi
   );
 }
 
-function Announced({ announced, view, onShow }: { announced: AnnouncedGames; view: View; onShow: (view: View) => void }) {
+function Announced({ loginHref, announced, view, onShow }: { loginHref: string; announced: AnnouncedGames; view: View; onShow: (view: View) => void }) {
   if (announced.status === "loading") return <p className="text-sm text-ink-400">Loading…</p>;
   if (announced.status === "refused") {
     return (
       <div className="flex flex-wrap items-center gap-3">
         <p className="min-w-0 flex-1 text-sm text-ink-400">{announced.reason === "login" ? "Log in to see your server's games here." : announced.message}</p>
         {announced.reason === "login" && (
-          <a href="/api/auth/login?next=/explore" className="gm-btn h-8 bg-[#5865F2] px-3 text-xs text-white hover:bg-[#4752c4]">
+          <a href={loginHref} className="gm-btn h-8 bg-[#5865F2] px-3 text-xs text-white hover:bg-[#4752c4]">
             Log in
           </a>
         )}

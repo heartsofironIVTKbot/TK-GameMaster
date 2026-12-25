@@ -204,6 +204,8 @@ export interface ServerSettings {
     booking_limits: boolean;
     /** Copy the audit log to channels.host_log in Discord (the website's Audit log page always has it all). */
     audit_discord_mirror: boolean;
+    /** One pinned post with the players' buttons (Explore maps, Scheduled games, My profile) in every announcement channel. */
+    player_panel: boolean;
   };
   /** TommyKay only (CASINO_GUILD_IDS): the casino panel channel. */
   addons: { casino_panel_channel: string | null };
@@ -416,6 +418,7 @@ export function defaultSettings(name = ""): ServerSettings {
       share_calendar: false,
       booking_limits: false,
       audit_discord_mirror: false,
+      player_panel: true,
     },
     addons: { casino_panel_channel: null },
   };
@@ -532,7 +535,7 @@ export function normalizeSettings(raw: unknown, name = ""): ServerSettings {
     s.rules[field.key] = Math.min(field.max, Math.max(field.min, rounded));
   }
   const features = obj(source.features);
-  for (const key of ["valor_merit", "daily_role_check", "vip_auto_carry_over", "cross_server_ban_alerts", "ticket_inactivity_close", "ironlegion", "share_calendar", "booking_limits", "audit_discord_mirror"] as const) {
+  for (const key of ["valor_merit", "daily_role_check", "vip_auto_carry_over", "cross_server_ban_alerts", "ticket_inactivity_close", "ironlegion", "share_calendar", "booking_limits", "audit_discord_mirror", "player_panel"] as const) {
     if (key in features) s.features[key] = Boolean(features[key]);
   }
   // Saved before the switch existed: a server with an audit channel keeps its copy (the bot does the same).
