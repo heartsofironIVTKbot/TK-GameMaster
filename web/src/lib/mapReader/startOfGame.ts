@@ -79,6 +79,8 @@ function without(block: Block, key: string): Block {
   return rest;
 }
 
+const USUAL_PARTY = "neutrality";
+
 function newCountry(tag: string): Country {
   return {
     tag, originalTag: tag, rulingParty: null, parties: [], ideas: [], dynamicModifiers: [], stability: 0.5, warSupport: 0.5,
@@ -565,6 +567,21 @@ class Opening {
     });
   }
 
+  /** Until the game runs, an idea stands in for a dynamic modifier of the same
+   * name. Both together would show, and count, twice. */
+  dropStandIns(country: Country): void {
+    const { ideas, dynamicModifiers, spiritCategories, loc } = this.defs;
+    const nameOf = (id: string, block: Block | undefined) => loc.get(block?.text("name")) ?? loc.get(id);
+    // One without an icon is never shown, so nothing stands in for it.
+    const shown = country.dynamicModifiers.filter(({ key, enabled }) => enabled && dynamicModifiers.get(key)?.get("icon") !== undefined);
+    const real = new Set(shown.map(({ key }) => nameOf(key, dynamicModifiers.get(key))));
+    country.ideas = country.ideas.filter((id) => {
+      const idea = ideas.get(id);
+      const name = nameOf(id, idea?.block);
+      return !idea || !name || !spiritCategories.has(idea.category) || !real.has(name);
+    });
+  }
+
   /** Every country can ask about the variables of the world and, under
    * "country_leader:x", about those of its leader. */
   addShared(country: Country): void {
@@ -845,11 +862,14 @@ export async function readStartOfGame(
       opening.countries.delete(tag);
       continue;
     }
+    // As the game has it for a history file that names no ruling party.
+    if (country.rulingParty === null && defs.ideologies.has(USUAL_PARTY)) country.rulingParty = USUAL_PARTY;
     for (const name of [...country.orders.land, ...country.orders.navy, ...country.orders.air]) {
       const orders = name ? await files.parseFile(`history/units/${name}.txt`) : null;
       if (orders) opening.addOrders(country, orders);
     }
     country.resources = countResources(country, states.values(), defs);
+    opening.dropStandIns(country);
     opening.addShared(country);
   }
   opening.bringSubjects();

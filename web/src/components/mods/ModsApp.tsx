@@ -3,15 +3,17 @@
 /** The Mods page: update them, and see what every server uses now. */
 
 import { CornerDownRight, FolderDown, Gamepad2, Library, RefreshCw, ShieldQuestion, Undo2, UserX } from "lucide-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChoiceCard, Note } from "@/components/customMaps/parts";
 import { count, day } from "@/components/customMaps/words";
 import { SectionCard } from "@/components/schedule/ui";
 import SiteHeader from "@/components/site/SiteHeader";
 import { askAsOwner, type LibraryView, type OwnersAction } from "@/lib/modLibrary/libraryClient";
 import { dateOf, type LibraryMod, type OwnersView } from "@/lib/modLibrary/libraryTypes";
+import BuiltInMaps from "./BuiltInMaps";
 import ModUpdatesPanel from "./ModUpdatesPanel";
 import ParentSelect from "./ParentSelect";
+import { useBuiltInMaps, usesAny } from "./useBuiltInMaps";
 import { useModUpdates, type UploadKind } from "./useModUpdates";
 import { inOrder } from "./words";
 
@@ -143,8 +145,22 @@ function ModLine({ mod, depth, owned, canUndo, busy, act }: {
 }
 
 export default function ModsApp({ start }: { start: LibraryView }) {
-  const updates = useModUpdates(start);
-  const { view, entries, busy, drop, refresh } = updates;
+  const builtIn = useBuiltInMaps();
+  /** The library as it was read last, also before React has drawn it. */
+  const latest = useRef(start);
+  const updates = useModUpdates(
+    start,
+    (next) => {
+      latest.current = next;
+    },
+    // The maps made from what was just sent.
+    (keys, library, readAgain) => {
+      const { maps, mayMake } = latest.current;
+      if (mayMake) builtIn.update(maps.filter(({ map, state }) => state === "old" && usesAny(map, keys)), library, readAgain);
+    },
+  );
+  const { view, entries, drop, refresh } = updates;
+  const busy = updates.busy || builtIn.work !== null;
   /** Only the owner has a choice. */
   const [kind, setKind] = useState<UploadKind>("mods");
   const [over, setOver] = useState(false);
@@ -212,6 +228,7 @@ export default function ModsApp({ start }: { start: LibraryView }) {
             )}
             <ModUpdatesPanel updates={updates} kind={kind} />
           </SectionCard>
+          <BuiltInMaps view={view} builtIn={builtIn} busy={busy || acting} refresh={refresh} />
           {problem && (
             <Note tone="warning" icon={ShieldQuestion}>
               <p>{problem}</p>
@@ -247,7 +264,7 @@ export default function ModsApp({ start }: { start: LibraryView }) {
           </ul>
           {game && (
             <p className="mt-2 border-t border-ink-800 pt-2.5 text-xs text-ink-400">
-              All of them on {game.name}, version of {day(dateOf(game.versions[0]))}, with every DLC. Games and maps that exist already stay as they are.
+              All of them on {game.name}, version of {day(dateOf(game.versions[0]))}, with every DLC. Reservations and custom maps stay as they are.
             </p>
           )}
         </SectionCard>

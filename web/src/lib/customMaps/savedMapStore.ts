@@ -5,14 +5,16 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { gunzip } from "node:zlib";
+import { gunzip, gzip } from "node:zlib";
 import { Bucket, readBucketSettings, type BucketEntry } from "../modLibrary/bucket.ts";
 import { ByteCache } from "../modLibrary/byteCache.ts";
+import { DiskCache } from "../modLibrary/diskCache.ts";
 import { MAP_ID, type GameMap } from "./gameMap.ts";
-import { findPicture, findTree, PICTURES_NAME, type Piece, type SavedMap } from "./savedMap.ts";
+import { findPicture, findTree, PICTURES_NAME, type MapContents, type Piece, type SavedMap, type SavedScenario } from "./savedMap.ts";
 import { TREES_NAME } from "./savedTrees.ts";
 
 const unpack = promisify(gunzip);
+const pack = promisify(gzip);
 
 /** The few things needed from a bucket. */
 export type Shelf = Pick<Bucket, "put" | "get" | "list" | "remove">;
@@ -62,17 +64,21 @@ const LIST_FOR = 10 * 60 * 1000;
 const ASK_AGAIN = 30 * 1000;
 /** Players open a game's map together: it is read from storage once. */
 const IN_MEMORY = 48e6;
+/** And then kept on the server's disk, which is free. */
+const ON_DISK = 300e6;
 
 export class SavedMapStore {
   private readonly shelf: Shelf;
+  private readonly disk: DiskCache | null;
   private readonly files = new ByteCache(IN_MEMORY);
   private readonly flagLists = new Map<string, Record<string, string>>();
   private known = new Map<string, { etag: string; saved: SavedMap }>();
   private listing: Promise<void> | null = null;
   private listedAt = -Infinity;
 
-  constructor(shelf: Shelf) {
+  constructor(shelf: Shelf, disk: DiskCache | null = null) {
     this.shelf = shelf;
+    this.disk = disk;
   }
 
   /** Also those taken off the list. */
@@ -89,8 +95,9 @@ export class SavedMapStore {
     return this.known.get(this.listKey(id))?.saved ?? null;
   }
 
-  async save(saved: SavedMap, files: Record<MapFile, Uint8Array>): Promise<void> {
-    await Promise.all(Object.entries(files).map(([name, bytes]) => this.shelf.put(this.fileKey(saved.id, name), bytes)));
+  /** `map`: its drawing; an edition of a built-in map has none. */
+  async save(saved: SavedMap, files: { map?: MapContents["map"]; nations: object }): Promise<void> {
+    await Promise.all(Object.entries(files).map(async ([name, contents]) => this.shelf.put(this.fileKey(saved.id, name), await pack(JSON.stringify(contents)))));
     await this.relabel(saved);
   }
 
@@ -134,12 +141,17 @@ export class SavedMapStore {
   async flags(id: string): Promise<Record<string, string>> {
     const before = this.flagLists.get(id);
     if (before) return before;
-    const bytes = (await this.find(id)) && (await this.file(id, "nations"));
-    if (!bytes) return {};
-    const { nations } = JSON.parse((await unpack(bytes)).toString("utf8")) as { nations: Record<string, { flagUrl: string }> };
-    const flags = Object.fromEntries(Object.entries(nations).map(([tag, nation]) => [tag, nation.flagUrl]));
+    const scenario = (await this.find(id)) && (await this.scenario(id));
+    if (!scenario) return {};
+    const flags = Object.fromEntries(Object.entries(scenario.nations).map(([tag, nation]) => [tag, nation.flagUrl]));
     this.flagLists.set(id, flags);
     return flags;
+  }
+
+  /** Its nations, opened. */
+  async scenario(id: string): Promise<SavedScenario | null> {
+    const bytes = await this.file(id, "nations");
+    return bytes && (JSON.parse((await unpack(bytes)).toString("utf8")) as SavedScenario);
   }
 
   async stored(): Promise<StoredFile[]> {
@@ -155,11 +167,13 @@ export class SavedMapStore {
     this.known.delete(this.listKey(id));
     this.flagLists.delete(id);
     for (const file of await this.shelf.list(this.fileKey(id, ""))) await this.shelf.remove(file.key);
+    await this.disk?.forget(`${id}-`);
   }
 
   private read(id: string, name: string): Promise<Uint8Array | null> {
     const key = this.fileKey(id, name);
-    return this.files.get(key, () => this.shelf.get(key));
+    const load = () => this.shelf.get(key);
+    return this.files.get(key, () => (this.disk ? this.disk.get(`${id}-${name}`, load) : load()));
   }
 
   private relist(now: number): Promise<void> {
@@ -207,7 +221,8 @@ export function getSavedMaps(): SavedMapStore | null {
   if (!store) {
     const settings = readBucketSettings(process.env);
     if (!settings && process.env.NODE_ENV === "production") return null;
-    store = new SavedMapStore(settings ? new Bucket(settings) : new LocalShelf(path.join(/* turbopackIgnore: true */ process.cwd(), ".mod-library")));
+    const here = (...names: string[]) => path.join(/* turbopackIgnore: true */ process.cwd(), ...names);
+    store = settings ? new SavedMapStore(new Bucket(settings), new DiskCache(here(".next", "cache", "saved-maps"), ON_DISK)) : new SavedMapStore(new LocalShelf(here(".mod-library")));
   }
   return store;
 }

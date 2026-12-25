@@ -21,6 +21,10 @@ const UNPACKED_SIZE = 80e6;
 const TREES_SIZE = 24e6;
 /** A removed map stays this long for the games that are played on it. */
 const KEEP_REMOVED = 60 * DAY;
+/** Of each built-in map: the one in use and what an undo goes back to. */
+const KEEP_EDITIONS = 3;
+/** Someone may still look at an older one. */
+const OPEN_PAGES = 3 * DAY;
 
 export interface MapUser {
   id: string;
@@ -80,29 +84,43 @@ async function packTrees(name: string, bytes: Uint8Array): Promise<{ places: Rec
 /** `body`: { about, map, scenario } as gzipped JSON, after its other parts.
  * `library`: where the icons of its focus trees are. */
 export async function acceptMap(store: SavedMapStore, library: Pick<LibraryStore, "versions">, person: LibraryPerson, body: Uint8Array, now = Date.now()): Promise<SavedMap> {
+  const sent = await openSent(body);
+  return refused(async () => {
+    const saved = readSavedMap(sent.about, person, now);
+    const { map, scenario } = readContents(sent, saved);
+    await checkArrived(store, library, saved);
+    await store.save(saved, { map, nations: scenario });
+    return saved;
+  });
+}
+
+export async function openSent(body: Uint8Array): Promise<{ about?: unknown; scenario?: unknown }> {
   if (body.length === 0 || body.length > DRAWING_SIZE) refuse(413, "This map is too big to save");
-  let sent: { about?: unknown };
   try {
-    sent = JSON.parse((await unpack(body, { maxOutputLength: UNPACKED_SIZE })).toString("utf8")) as { about?: unknown };
+    return JSON.parse((await unpack(body, { maxOutputLength: UNPACKED_SIZE })).toString("utf8")) as { about?: unknown; scenario?: unknown };
   } catch {
     return refuse(400, "This map was damaged on the way. Try again.");
   }
+}
+
+/** What the checks find wrong, as an answer for whoever sent it. */
+export async function refused<T>(work: () => Promise<T>): Promise<T> {
   try {
-    const saved = readSavedMap(sent.about, person, now);
-    const contents = readContents(sent, saved);
-    if (await store.find(saved.id)) refuse(409, "This map is saved already");
-    const sizes = new Map((await store.stored()).filter((file) => file.id === saved.id).map((file) => [file.name, file.size]));
-    if ([...saved.pictures, ...(saved.trees ?? [])].some((file) => sizes.get(file.name) !== file.size)) refuse(409, "Not everything has arrived yet. Try again.");
-    if (saved.icons?.length) {
-      const packs = new Map((await library.versions()).flatMap(packsBehind).map((entry) => [entry.fingerprint, entry.files]));
-      saved.icons = saved.icons.map(({ fingerprint }) => ({ fingerprint, files: (packs.get(fingerprint) ?? []).filter((file) => file.name.startsWith("icons-")) }));
-    }
-    const [map, nations] = await Promise.all([contents.map, contents.scenario].map((part) => pack(JSON.stringify(part))));
-    await store.save(saved, { map, nations });
-    return saved;
+    return await work();
   } catch (error) {
     if (error instanceof SavedMapError) return refuse(400, error.message);
     throw error;
+  }
+}
+
+/** Whether its other parts are here, and which library files its icons are in. */
+export async function checkArrived(store: SavedMapStore, library: Pick<LibraryStore, "versions">, saved: SavedMap): Promise<void> {
+  if (await store.find(saved.id)) refuse(409, "This map is saved already");
+  const sizes = new Map((await store.stored()).filter((file) => file.id === saved.id).map((file) => [file.name, file.size]));
+  if ([...saved.pictures, ...(saved.trees ?? [])].some((file) => sizes.get(file.name) !== file.size)) refuse(409, "Not everything has arrived yet. Try again.");
+  if (saved.icons?.length) {
+    const packs = new Map((await library.versions()).flatMap(packsBehind).map((entry) => [entry.fingerprint, entry.files]));
+    saved.icons = saved.icons.map(({ fingerprint }) => ({ fingerprint, files: (packs.get(fingerprint) ?? []).filter((file) => file.name.startsWith("icons-")) }));
   }
 }
 
@@ -112,29 +130,32 @@ const mayRemove = (saved: SavedMap, person: MapUser) => saved.addedBy.id === per
 /** Maps a host can use: those saved on any server they host on. */
 export async function mapsFor(store: SavedMapStore, person: MapUser, guildIds: readonly string[]): Promise<ListedMap[]> {
   return (await store.all())
-    .filter((saved) => !saved.removedAt && (guildIds.includes(saved.addedBy.guildId) || saved.addedBy.id === person.id))
+    .filter((saved) => !saved.edition && !saved.removedAt && (guildIds.includes(saved.addedBy.guildId) || saved.addedBy.id === person.id))
     .sort((a, b) => b.addedAt - a.addedAt)
     .map((saved) => ({ ...saved, removable: mayRemove(saved, person) }))
-    .map(({ id, name, date, mods, nations, addedAt, addedBy, removable }) => ({
-      id, name, date, mods, nations, addedAt, addedBy: addedBy.name, removable,
+    .map(({ id, name, date, mods, nations, addedAt, addedBy, recipe, removable }) => ({
+      id, name, date, mods, nations, addedAt, addedBy: addedBy.name, ...(recipe && { recipe }), removable,
     }));
 }
 
 /** Off the list. */
 export async function retireMap(store: SavedMapStore, person: MapUser, id: string, now = Date.now()): Promise<SavedMap> {
   const saved = await store.find(id);
-  if (!saved || saved.removedAt) return refuse(404, "This map is gone already.");
+  if (!saved || saved.removedAt || saved.edition) return refuse(404, "This map is gone already.");
   if (!mayRemove(saved, person)) refuse(403, "Only the host who saved this map or Host Management can remove it.");
   const retired = { ...saved, removedAt: now };
   await store.relabel(retired);
   return retired;
 }
 
-/** Drop maps removed long ago, and pictures of maps that were never finished. */
+/** Drop maps removed long ago, older editions of the built-in ones, and
+ * pictures of maps that were never finished. */
 export async function tidyMaps(store: SavedMapStore, now = Date.now()): Promise<void> {
   const maps = await store.all(now);
   const known = new Set(maps.map((saved) => saved.id));
-  const old = maps.filter((saved) => saved.removedAt && now - saved.removedAt > KEEP_REMOVED).map((saved) => saved.id);
+  const editions = [...maps].filter((saved) => saved.edition).sort((a, b) => b.addedAt - a.addedAt);
+  const isOldEdition = (saved: SavedMap) => editions.filter((other) => other.edition!.map === saved.edition!.map).indexOf(saved) >= KEEP_EDITIONS && now - saved.addedAt > OPEN_PAGES;
+  const old = maps.filter((saved) => (saved.edition ? isOldEdition(saved) : saved.removedAt && now - saved.removedAt > KEEP_REMOVED)).map((saved) => saved.id);
   const left = (await store.stored()).filter((file) => !known.has(file.id) && now - file.putAt > DAY).map((file) => file.id);
   for (const id of new Set([...old, ...left])) await store.remove(id);
 }

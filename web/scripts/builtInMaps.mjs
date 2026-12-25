@@ -9,7 +9,7 @@ import { openMapSource } from "../src/lib/mapReader/customMap.ts";
 import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
 import { readPicture } from "../src/lib/mapReader/pictures.ts";
 import { NV_TAG_ALIASES, TFR_TAG_ALIASES } from "../src/data/tagAliases.ts";
-import { MAP_MODS } from "../src/lib/mapVersions.ts";
+import { MAP_MODS, MAP_STARTS } from "../src/lib/mapVersions.ts";
 import { diskFolder } from "../tests/support/diskFolder.mjs";
 
 export const STEAM = process.env.STEAM_APPS ?? "C:/Program Files (x86)/Steam/steamapps";
@@ -26,11 +26,9 @@ export const MAPS = {
   modern_md: { mods: MAP_MODS.modern_md, land: "modern" },
   modern_nv: { mods: MAP_MODS.modern_nv, land: "modern", aliases: NV_TAG_ALIASES },
   modern_tfr: { mods: MAP_MODS.modern_tfr, land: "modern", aliases: TFR_TAG_ALIASES },
-  // Its other start, a day later, has fewer nations.
-  tfb: { mods: MAP_MODS.tfb, land: "tfb", start: "1936.1.1" },
+  tfb: { mods: MAP_MODS.tfb, land: "tfb", start: MAP_STARTS.tfb },
   oak: { mods: MAP_MODS.oak, land: "oak" },
-  // Its "I hate Asia" start is the same day at 20:00.
-  horst: { mods: MAP_MODS.horst, land: "horst", start: "1936.1.1.16" },
+  horst: { mods: MAP_MODS.horst, land: "horst", start: MAP_STARTS.horst },
   bffu: { mods: MAP_MODS.bffu, land: "bffu" },
   old_world_blues: { mods: MAP_MODS.old_world_blues, land: "old_world_blues", panels: true, draws: true },
   equestria: { mods: MAP_MODS.equestria, land: "equestria", panels: true, draws: true },

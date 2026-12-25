@@ -116,7 +116,12 @@ nations with check marks, showing only the categories that changed. How to get
 the folder is three numbered steps (`FolderSteps.tsx`). Only GameMaster's owner
 gets two choice cards above them, Mods and Hearts of Iron IV; a dropped folder
 is recognised whichever one is on. Above the green button it says that nothing
-has been sent yet.
+has been sent yet. Under it is the card "Built-in maps": one line per map with
+"Up to date", "Can be updated" or "Taken back", and one button for all of them.
+
+**Nations that are gone** (`GoneNations.tsx`): a yellow strip on top of the
+preset editor and of the Nations step of a new game, with the names and one
+button that fixes it.
 
 **Server setup** (`docs/design/servers.html`): a 272px list on the left
 holds the ten setup steps (during setup) or Dashboard, Health, the

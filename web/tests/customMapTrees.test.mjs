@@ -13,15 +13,15 @@ import { findIcon } from "../src/lib/customMaps/savedMap.ts";
 import { acceptMap, acceptPart, tidyMaps } from "../src/lib/customMaps/savedMapRequests.ts";
 import { LocalShelf, SavedMapStore } from "../src/lib/customMaps/savedMapStore.ts";
 import { readTreeLine } from "../src/lib/customMaps/savedTrees.ts";
-import { sizeOfIcon } from "../src/lib/focusTrees/finishTree.ts";
 import { buildCustomMap, openMapSource, startOf } from "../src/lib/mapReader/customMap.ts";
 import { openFocusSource, readMapFocuses } from "../src/lib/mapReader/focusTexts.ts";
 import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
 import { acceptFile, placeOf, tidyLibrary, UploadMeter } from "../src/lib/modLibrary/libraryRequests.ts";
 import { LocalLibraryStore } from "../src/lib/modLibrary/libraryStore.ts";
 import { LIBRARY_LIMIT } from "../src/lib/modLibrary/libraryTypes.ts";
-import { makePack, openPack, planFocusPack, planPack, withFocuses } from "../src/lib/modLibrary/modPack.ts";
+import { planFocusPack } from "../src/lib/modLibrary/modPack.ts";
 import { baseGame, memoryFolder, tga } from "./support/fakeGame.mjs";
+import { pictureTools, putInLibrary, webpOf } from "./support/libraryCopies.mjs";
 
 const HOST = { id: "1", name: "Niko", guildId: "10" };
 const ID = "ab".repeat(16);
@@ -58,19 +58,6 @@ const addOn = memoryFolder("777", {
   "gfx/texticons/stability.dds": tga(30, 30, [5, 5, 5]),
 });
 
-const webpOf = (letter, size = 40) => {
-  const bytes = new Uint8Array(size).fill(letter.charCodeAt(0));
-  bytes.set(Buffer.from("RIFF"), 0);
-  bytes.set(Buffer.from("WEBP"), 8);
-  return bytes;
-};
-/** Stands in for a browser's pictures: cuts are remembered, not drawn. */
-const tools = (cuts = []) => ({
-  convert: async (bytes) => new Blob([webpOf("o", 20 + (bytes.length % 7))]),
-  cut: async (bytes, count, frame, id) => (cuts.push([id, count, frame, bytes.length]), sizeOfIcon(id, 24, 24, false)),
-  sheet: async () => new Blob([webpOf("s", 60)]),
-});
-
 async function withStores(work) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "trees-"));
   try {
@@ -80,41 +67,14 @@ async function withStores(work) {
   }
 }
 
-/** The mods as the library's copies, and stored there. `old`: as they were
- * kept before 25 December 2026, when whole events came in. */
-async function copies(library, old = false) {
-  const stacked = [];
-  for (const folder of [game, addOn]) {
-    const both = [];
-    let version = null;
-    for (const plan of [planPack, planFocusPack]) {
-      const planned = { ...(await plan(folder)) };
-      if (old) delete planned.whole;
-      const { parts } = await makePack(folder, planned, async (bytes, frames, strip) => webpOf(strip ? "t" : "i", 20 + (bytes.length % 50)));
-      const files = [];
-      for (const [name, part] of parts) {
-        await library.putFile(planned.fingerprint, name, new Uint8Array(await part.arrayBuffer()));
-        files.push({ name, size: part.size });
-      }
-      const { fingerprint, name, isGame } = planned;
-      version = version ? { ...version, focuses: { fingerprint, files, filesDate: 1 } } : { fingerprint, files, name, workshopId: null, isGame, filesDate: 1, addedAt: 1 };
-      const texts = [...parts].filter(([part]) => /^(texts|trees)-/.test(part)).map(([, part]) => part);
-      both.push(await openPack(fingerprint, texts, (part, start, size) => library.readFile(fingerprint, part, start, size)));
-    }
-    await library.saveVersion(version);
-    stacked.push({ folder: withFocuses(...both), whole: both[1].info.whole === true });
-  }
-  return stacked;
-}
-
 /** What a browser does, up to sending the map itself. */
 async function made(store, library, { old = false, change = (lines) => lines, cuts = [] } = {}) {
-  const stacked = await copies(library, old);
+  const stacked = await putInLibrary(library, [game, addOn], { old });
   const files = await GameFiles.open(stacked[0].folder, [stacked[1].folder]);
   const source = await openMapSource(files);
   const map = await buildCustomMap(source, null);
   const whole = stacked.every((entry) => entry.whole);
-  const trees = await makeTrees(source, await openFocusSource(files, whole), null, startOf(source), tools(cuts));
+  const trees = await makeTrees(source, await openFocusSource(files, whole), null, startOf(source), pictureTools(cuts));
   const { files: pictures, places, readyPlaces } = await packPictures(map, async () => new Blob([webpOf("m", 64)]), undefined, trees.pictures);
   for (const [name, blob] of pictures) await acceptPart(store, HOST, new UploadMeter(), ID, name, new Uint8Array(await blob.arrayBuffer()));
   const [sent, ...more] = await trees.finish(readyPlaces);

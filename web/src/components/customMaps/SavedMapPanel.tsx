@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, CalendarPlus, Trash2 } from "lucide-react";
+import { ArrowLeft, CalendarPlus, RefreshCw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import FocusTreeButton from "@/components/focus/FocusTreeButton";
@@ -23,6 +23,7 @@ export default function SavedMapPanel({
   onSelect,
   onBack,
   onRemoved,
+  onRenew,
 }: {
   map: ListedMap;
   /** Games on this server can be played on it. */
@@ -31,6 +32,8 @@ export default function SavedMapPanel({
   onSelect: (tag: string | null, focus?: boolean) => void;
   onBack: () => void;
   onRemoved: () => Promise<void>;
+  /** Null: its mods have nothing newer, or it was made from a save. */
+  onRenew: (() => void) | null;
 }) {
   const scenarioId = scenarioOfSaved(map);
   const contents = useScenarioNations(scenarioId);
@@ -83,6 +86,14 @@ export default function SavedMapPanel({
             </div>
           ))}
         </dl>
+        {onRenew && (
+          <div className="gm-cut bg-sky-950/60 px-3.5 py-3 [--cut:10px]">
+            <p className="text-[13px] text-ink-100">Its mods were updated since. Make it again with the newest ones: the same nations stay playable, and you see it before you save.</p>
+            <button type="button" onClick={onRenew} className="gm-btn gm-btn-secondary mt-2.5 h-9 px-3 text-[13px]">
+              <RefreshCw aria-hidden strokeWidth={1.75} /> Make it again
+            </button>
+          </div>
+        )}
         <div>
           <h3 className="text-sm font-semibold text-ink-100">Nations</h3>
           <ul className="mt-2">

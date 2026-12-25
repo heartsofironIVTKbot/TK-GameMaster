@@ -700,6 +700,7 @@ export default function GameSetupApp({
                 nowSec={nowSec}
                 scenarioId={scenarioId}
                 nations={nations}
+                toBotName={toBotName}
                 onToggleNations={toggleNations}
                 onFocusNation={(tag) => setFocusRequest({ tag, nonce: Date.now() })}
                 notPlayable={notPlayable}

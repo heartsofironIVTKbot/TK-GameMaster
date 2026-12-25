@@ -5,7 +5,7 @@ import Link from "next/link";
 import { MAX_NAME } from "@/lib/customMaps/savedMap";
 import { Note, ShelfFlag } from "../parts";
 import type { MadeMap, MapMaker } from "../useMapMaker";
-import { count, gameDay } from "../words";
+import { count, day, gameDay } from "../words";
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -36,6 +36,7 @@ export default function FinishStep({
   const { nations, name, rename, justSaved, saved, store, busy, lacking } = maker;
   const playable = nations.filter((nation) => nation.playable);
   const majors = playable.filter((nation) => nation.major);
+  const replaces = made.replaces?.removable ? made.replaces : null;
   if (justSaved) {
     return (
       <div id="save-status" className="gm-plate bg-emerald-950/50 p-5 [--line:color-mix(in_oklab,var(--color-emerald-300)_40%,transparent)]">
@@ -126,7 +127,11 @@ export default function FinishStep({
         </Note>
       )}
       <Note tone="info" icon={Info}>
-        <p>A saved map can&apos;t be changed, so games on it never change either. To fix something later, save it again and remove the old one.</p>
+        {replaces ? (
+          <p>It takes the place of <b className="font-semibold">{replaces.name}</b> from {day(replaces.addedAt)}. Games already scheduled on that one keep it as it was.</p>
+        ) : (
+          <p>A saved map can&apos;t be changed, so games on it never change either. To fix something later, save it again and remove the old one.</p>
+        )}
       </Note>
     </form>
   );

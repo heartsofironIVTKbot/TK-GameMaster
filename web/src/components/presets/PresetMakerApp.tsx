@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { backToGame } from "@/lib/returnTo";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import GoneNations, { goneSlots } from "@/components/schedule/GoneNations";
 import ModeIcon from "@/components/schedule/ModeIcon";
 import { HostAvatar, Spinner } from "@/components/schedule/ui";
 import { useTutorialFacts } from "@/components/tutorial/TutorialProvider";
@@ -210,6 +211,18 @@ export default function PresetMakerApp({
     return out;
   }, [tagsByBot, scenarioId, nationData]);
   const flagOf = useCallback((nation: string) => flags.get(nation) ?? null, [flags]);
+
+  // Playable here, but gone from the newest version of the map's mods.
+  const goneNations = useMemo(() => {
+    const locked = new Set(state.locks.flatMap((group) => group.nations));
+    return goneSlots(scenarioId, nationData, botByTag).filter((name) => !hidden.has(name) && !locked.has(name));
+  }, [scenarioId, nationData, botByTag, hidden, state.locks]);
+  const dropGone = () =>
+    setState((now) =>
+      now.layout
+        ? { ...now, layout: removeNations(now.layout, goneNations) }
+        : { ...now, locks: now.locks.map((group, index) => (index === 0 ? { ...group, nations: [...group.nations, ...goneNations] } : group)) },
+    );
 
   // Map highlights: purple = what you're editing, thin blue = the other
   // groups (or lock groups), and not playable in red or grey.
@@ -560,6 +573,8 @@ export default function PresetMakerApp({
               The bot hasn&apos;t published its nation lists yet. Restart the bot with the latest code, then reload.
             </p>
           )}
+
+          <GoneNations names={goneNations} action={`${state.layout ? "Take" : "Lock"} ${goneNations.length === 1 ? "it" : "them"}${state.layout ? " out of the groups" : ""}`} onFix={dropGone} />
 
           {tab === "basics" && (
             <BasicsTab

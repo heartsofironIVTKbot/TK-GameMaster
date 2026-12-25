@@ -106,9 +106,9 @@ const wordsOf = (error: unknown) => (error instanceof Error ? error.message : St
 /**
  * Updating mods from the folders on a host's PC: find those that need it,
  * show what is different, and send it. `onLibrary` hears whenever the library
- * was read again, `onSent` which mods were added.
+ * was read again, `onSent` which mods were added (`refresh`: read it again).
  */
-export function useModUpdates(start: LibraryView, onLibrary: (view: LibraryView) => void = () => {}, onSent: (keys: string[], library: LibraryMod[]) => void = () => {}) {
+export function useModUpdates(start: LibraryView, onLibrary: (view: LibraryView) => void = () => {}, onSent: (keys: string[], library: LibraryMod[], refresh: () => Promise<unknown>) => void = () => {}) {
   const [view, setView] = useState(start);
   const [entries, setEntries] = useState<ModEntry[]>([]);
   const [work, setWork] = useState<Work | null>(null);
@@ -228,7 +228,7 @@ export function useModUpdates(start: LibraryView, onLibrary: (view: LibraryView)
           change(entry.id, { state: "failed", error: wordsOf(reason) });
         }
       }
-      if (sent.length > 0) listeners.current.onSent(sent, library);
+      if (sent.length > 0) listeners.current.onSent(sent, library, refresh);
     });
 
   return {

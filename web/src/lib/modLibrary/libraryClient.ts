@@ -1,4 +1,5 @@
 // The page's side of the mod library: see what is in it, and send files to it.
+import type { MapState } from "../mapEditions/editionTypes.ts";
 import { LIBRARY_VERSION, type LibraryMod, type ListedVersion, type OwnersView, type SteamMod } from "./libraryTypes.ts";
 
 const TRIES = 3;
@@ -26,6 +27,10 @@ const isFinal = (error: unknown) => error instanceof LibraryError && [401, 403, 
 
 export interface LibraryView {
   mods: LibraryMod[];
+  /** How the built-in maps stand. */
+  maps: MapState[];
+  /** This person's server may update them for everyone. */
+  mayMake: boolean;
   /** Only for GameMaster's owner. */
   owner?: OwnersView;
 }

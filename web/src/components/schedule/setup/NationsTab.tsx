@@ -20,6 +20,7 @@ import {
 } from "@/lib/scheduleOptions";
 import type { RosterNation } from "@/lib/types";
 import { formatDurationMinutes, formatInZone, formatRelative } from "@/lib/timeEngine";
+import GoneNations, { goneSlots } from "../GoneNations";
 import { SectionCard, Slider, Toggle } from "../ui";
 import { newLockGroup, presetGroups, type DerivedSetup, type LockGroupForm, type SetupForm } from "./model";
 
@@ -44,6 +45,7 @@ export default function NationsTab({
   nowSec,
   scenarioId,
   nations,
+  toBotName,
   onToggleNations,
   onFocusNation,
   notPlayable = [],
@@ -56,6 +58,8 @@ export default function NationsTab({
   nowSec: number;
   scenarioId: ScenarioId | null;
   nations: RosterNation[];
+  /** Map name → the bot's name, which locks are kept under. */
+  toBotName: (slot: string) => string;
   /** Toggle these slot names in the active group (all in → remove). */
   onToggleNations: (slots: string[]) => void;
   onFocusNation: (tag: string) => void;
@@ -85,6 +89,14 @@ export default function NationsTab({
     }
     return map;
   }, [nations]);
+
+  // Players could reserve these, but the newest version of the mod lacks them.
+  const goneNations = useMemo(
+    () =>
+      goneSlots(scenarioId, nationData, nations.flatMap((nation) => (nation.slot_key ? [[nation.tag, toBotName(nation.slot_key)] as const] : [])))
+        .filter((slot) => !groupOf.has(slot) && !notPlayable.includes(slot)),
+    [scenarioId, nationData, nations, toBotName, groupOf, notPlayable],
+  );
 
   const quickSets = useMemo<QuickSet[]>(() => {
     if (!scenarioId || nations.length === 0) return [];
@@ -168,6 +180,7 @@ export default function NationsTab({
 
   return (
     <div className="space-y-3">
+      <GoneNations names={goneNations} action={goneNations.length === 1 ? "Lock it" : "Lock them"} onFix={() => onToggleNations(goneNations)} />
       {groups && (
         <SectionCard
           icon={Layers}

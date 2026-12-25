@@ -21,73 +21,44 @@ import {
   placeholderPortrait,
   scenarioOf,
   type CountryScenarioData,
-  type CustomScenarioId,
-  type IdeologyInfo,
   type ModeScenarioId,
   type ScenarioId,
 } from "./scenarioData";
-import type { ResourceInfo } from "./resources";
-import { mapAddress, type SavedScenario, type SavedTrees } from "@/lib/customMaps/savedMap";
+import { loadShipped, type ScenarioNations } from "./scenarioFiles";
+import { mapAddress, type SavedScenario } from "@/lib/customMaps/savedMap";
+import { editionOf } from "@/lib/mapEditions/editionOf";
 
-export interface ScenarioNations {
-  /** Scraped nations keyed by the scenario's own country tag. */
-  nations: Record<string, CountryScenarioData>;
-  /** Ruling-party registry (scraped ``common/ideologies``): names + colours
-      for the ideology wheel. Absent on legacy datasets: the drawer falls
-      back to the four vanilla families. */
-  ideologies?: Record<string, IdeologyInfo>;
-  /** The map's own resources. Absent: the game's usual seven. */
-  resources?: Record<string, ResourceInfo>;
-  /** Custom maps and other worlds bring their capitals; the others are in mapCapitals.json. */
-  capitals?: Record<string, number[]>;
-  /** A custom map's focus trees; those of the site's own maps are in data/focusTrees. */
-  trees?: SavedTrees;
-}
-
-type JsonModule = { default: unknown };
-
-// One literal import per file, so the bundler makes one chunk per scenario.
-const LOADERS: Record<ModeScenarioId, () => Promise<JsonModule>> = {
-  vanilla_1936: () => import("./scenarios/vanilla_1936.json"),
-  road_to_56: () => import("./scenarios/road_to_56.json"),
-  road_to_56_tk: () => import("./scenarios/road_to_56_tk.json"),
-  kaiserreich: () => import("./scenarios/kaiserreich.json"),
-  modern_md: () => import("./scenarios/modern_md.json"),
-  modern_nv: () => import("./scenarios/modern_nv.json"),
-  modern_tfr: () => import("./scenarios/modern_tfr.json"),
-  tfb: () => import("./scenarios/tfb.json"),
-  oak: () => import("./scenarios/oak.json"),
-  horst: () => import("./scenarios/horst.json"),
-  bffu: () => import("./scenarios/bffu.json"),
-  old_world_blues: () => import("./scenarios/old_world_blues.json"),
-  equestria: () => import("./scenarios/equestria.json"),
-  lord_of_the_rings: () => import("./scenarios/lord_of_the_rings.json"),
-};
+export type { ScenarioNations };
 
 const loaded = new Map<ScenarioId, ScenarioNations>();
 const pending = new Map<ScenarioId, Promise<ScenarioNations>>();
 const listeners = new Set<() => void>();
 
-/** A host's own map. Pictures its mods don't have get a stand-in. */
-async function loadCustom(id: CustomScenarioId): Promise<ScenarioNations> {
-  const answer = await fetch(`${mapAddress(id.slice("custom:".length))}/nations`);
+/** A host's own map, or an edition of a built-in one. Pictures its mods don't
+ * have get a stand-in. */
+async function loadSaved(id: string): Promise<ScenarioNations> {
+  const answer = await fetch(`${mapAddress(id)}/nations`);
   if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
   const data = (await answer.json()) as SavedScenario;
   for (const nation of Object.values(data.nations)) {
     nation.flagUrl ||= placeholderFlag(nation.tag);
     nation.leader.portraitUrl ||= placeholderPortrait(nation.leader.name, nation.tag);
   }
-  return data;
+  return { ...data, savedId: id };
 }
 
-/** The files are ``{ nations, ideologies }``, other worlds also have resources
- * and capitals; older datasets are flat tag maps. */
-function normalise(raw: unknown): ScenarioNations {
-  const data = raw as Partial<ScenarioNations>;
-  if (data && typeof data === "object" && data.nations && typeof data.nations === "object") {
-    return { ...data, nations: data.nations };
+/** The newest edition of a built-in map; whatever goes wrong with that, the
+ * map as it came with the site. */
+async function loadBuiltIn(id: ModeScenarioId): Promise<ScenarioNations> {
+  const edition = await editionOf(id);
+  if (edition) {
+    try {
+      return await loadSaved(edition);
+    } catch (error) {
+      console.warn(`Could not load the newest ${id} nations`, error);
+    }
   }
-  return { nations: (raw ?? {}) as Record<string, CountryScenarioData> };
+  return loadShipped(id);
 }
 
 /** Load (once) and cache a scenario's nations. A failed load can be retried. */
@@ -96,7 +67,7 @@ export function loadScenarioNations(id: ScenarioId): Promise<ScenarioNations> {
   if (ready) return Promise.resolve(ready);
   const inFlight = pending.get(id);
   if (inFlight) return inFlight;
-  const promise = (isCustomScenario(id) ? loadCustom(id) : LOADERS[id]().then((module) => normalise(module.default)))
+  const promise = (isCustomScenario(id) ? loadSaved(id.slice("custom:".length)) : loadBuiltIn(id))
     .then((data) => {
       loaded.set(id, data);
       pending.delete(id);

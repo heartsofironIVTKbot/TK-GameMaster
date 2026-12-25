@@ -1,6 +1,8 @@
 import { after, connection } from "next/server";
 import { recordAudit } from "@/lib/auditLog";
 import { getSavedMaps } from "@/lib/customMaps/savedMapStore";
+import { statesOf } from "@/lib/mapEditions/editions";
+import { editionsChanged, leases } from "@/lib/mapEditions/liveEditions";
 import { acceptVersion, decideOn, LibraryRequestError, readWorkshopId, tidyLibrary } from "@/lib/modLibrary/libraryRequests";
 import type { SteamAnswer } from "@/lib/modLibrary/libraryReview";
 import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
@@ -31,6 +33,7 @@ async function upToDate(store: LibraryStore): Promise<LibraryVersion[]> {
   for (const { id, approve } of decisions) await decideOn(store, id, approve).catch(() => {}); // Another visit was quicker.
   const decided = await store.versions();
   await settleReviews(versions, decided);
+  editionsChanged();
   return decided;
 }
 
@@ -53,7 +56,8 @@ export async function GET(request: Request) {
     const owner: OwnersView | undefined = user.isOwner
       ? { requests: requestsIn(versions), undoable: mods.flatMap(({ key }) => (undo(versions, key).length > 0 ? key : [])), blocked: await store.blocked() }
       : undefined;
-    return Response.json({ mods, as: user.as, ...(owner && { owner }) }, { headers: { "Cache-Control": "no-store" } });
+    const maps = statesOf((await getSavedMaps()?.all()) ?? [], versions, leases);
+    return Response.json({ mods, maps, mayMake: user.doubt === null, as: user.as, ...(owner && { owner }) }, { headers: { "Cache-Control": "no-store" } });
   });
 }
 

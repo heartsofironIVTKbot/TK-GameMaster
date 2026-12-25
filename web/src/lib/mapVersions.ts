@@ -23,6 +23,16 @@ export const MAP_MODS = {
 
 export type MapWithTrees = keyof typeof MAP_MODS;
 
+/** The start a map shows, where that isn't the mod's first choice. */
+export const MAP_STARTS: Partial<Record<MapWithTrees, string>> = {
+  // The panels that came with the site show this one.
+  modern_nv: "2016.6.1",
+  // Its other start, a day later, has fewer nations.
+  tfb: "1936.1.1",
+  // Its "I hate Asia" start is the same day at 20:00.
+  horst: "1936.1.1.16",
+};
+
 /** Plain map → its other version, and the sub-mod only that one has.
  * TommyKay's sub-mod is made on top of the Roleplay one. */
 const OTHER_VERSION: Partial<Record<MapWithTrees, { id: MapWithTrees; with: string }>> = {

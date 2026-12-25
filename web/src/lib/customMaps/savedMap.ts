@@ -4,7 +4,8 @@
 import type { ResourceInfo } from "../../data/resources.ts";
 import type { CountryScenarioData, IdeologyInfo, NationalSpirit, NationalSpiritEffect, NationalSpiritTrait } from "../../data/scenarioData.ts";
 import type { MapCollection, MapFeature } from "../mapReader/customMap.ts";
-import { FINGERPRINT, type LibraryPerson, type StoredPack } from "../modLibrary/libraryTypes.ts";
+import type { Edition } from "../mapEditions/editionTypes.ts";
+import { FINGERPRINT, printOf, type LibraryMod, type LibraryPerson, type LibraryVersion, type StoredPack } from "../modLibrary/libraryTypes.ts";
 import { nameClashes } from "./nationNames.ts";
 import { MAP_ID, type GameMap } from "./gameMap.ts";
 import { ICON_PLACE, TAG, TREE_PLACE, TREES_NAME } from "./savedTrees.ts";
@@ -19,6 +20,15 @@ export interface SavedNation {
 export interface MapPart {
   name: string;
   size: number;
+}
+
+/** What a map of the first day was made from. A map made from a save has none:
+ * the site doesn't keep saves. */
+export interface Recipe {
+  /** Keys in the mod library, without the game. */
+  mods: string[];
+  /** Their copies then, as copiesOf gives them. */
+  copies: string[];
 }
 
 export interface SavedMap {
@@ -39,10 +49,13 @@ export interface SavedMap {
   addedBy: LibraryPerson;
   /** Taken off the list: no new games, but those that have it keep it. */
   removedAt?: number;
+  /** Not a host's own map, but a built-in one made again. It has no drawing. */
+  edition?: Edition;
+  recipe?: Recipe;
 }
 
 /** A saved map as hosts see it. */
-export type ListedMap = Pick<SavedMap, "id" | "name" | "date" | "mods" | "nations" | "addedAt"> & { addedBy: string; removable: boolean };
+export type ListedMap = Pick<SavedMap, "id" | "name" | "date" | "mods" | "nations" | "addedAt" | "recipe"> & { addedBy: string; removable: boolean };
 
 export interface SavedScenario {
   nations: Record<string, CountryScenarioData>;
@@ -52,6 +65,9 @@ export interface SavedScenario {
   /** Where each capital is: the players' pictures sit there. */
   capitals: Record<string, [number, number]>;
   trees?: SavedTrees;
+  /** Of a built-in map: tags of nations that are on it, but no longer in the
+   * newest version of its mods. */
+  gone?: string[];
 }
 
 export interface SavedTrees {
@@ -108,9 +124,32 @@ function readNations(value: unknown): SavedNation[] {
   return nations;
 }
 
-/** The map's own facts, without its drawing. */
-export function readSavedMap(value: unknown, person: LibraryPerson, now: number): SavedMap {
-  const { id, name, date, mods, nations, pictures, trees, packs } = record(value);
+/** Says which copies of the game and mods a map is made from. */
+export const copiesOf = (versions: readonly Pick<LibraryVersion, "fingerprint" | "print" | "focuses">[]): string[] =>
+  versions.flatMap((version) => [printOf(version), version.focuses ? printOf(version.focuses) : ""]);
+
+/** The game and mods to make this map again with. Null when the library has
+ * nothing newer than it shows, or lacks one of them. */
+export function newerMods({ recipe }: Pick<SavedMap, "recipe">, library: readonly LibraryMod[]): LibraryMod[] | null {
+  if (!recipe) return null;
+  const stack = library.filter((mod) => mod.isGame || recipe.mods.includes(mod.key));
+  if (stack.length !== recipe.mods.length + 1) return null;
+  const copies = copiesOf(stack.map((mod) => mod.versions[0]));
+  return copies.length === recipe.copies.length && copies.every((copy, index) => copy === recipe.copies[index]) ? null : stack;
+}
+
+function readRecipe(value: unknown): Recipe {
+  const { mods, copies } = record(value);
+  return {
+    mods: list(mods, 100).map((key) => text(key, 200)),
+    copies: list(copies, 202).map((copy) => (copy === "" || (typeof copy === "string" && FINGERPRINT.test(copy)) ? copy : refuse("Not a valid list of mods."))),
+  };
+}
+
+/** The map's own facts, without its drawing. `fixed`: its nations, when they
+ * are not for the sender to say. */
+export function readSavedMap(value: unknown, person: LibraryPerson, now: number, fixed?: SavedNation[]): SavedMap {
+  const { id, name, date, mods, nations, pictures, trees, packs, recipe } = record(value);
   if (typeof id !== "string" || !MAP_ID.test(id)) return refuse("Not a valid map.");
   if (typeof name !== "string" || !name.trim() || name.trim().length > MAX_NAME) return refuse(`Give the map a name of at most ${MAX_NAME} letters.`);
   const parts = (sent: unknown, most: number, pattern: RegExp) =>
@@ -120,12 +159,13 @@ export function readSavedMap(value: unknown, person: LibraryPerson, now: number)
     });
   return {
     id, name: name.trim(), date: typeof date === "string" ? date.slice(0, 40) : null,
-    mods: list(mods, 100).map((mod) => text(mod, 200)), nations: readNations(nations), pictures: parts(pictures, 4, PICTURES_NAME),
+    mods: list(mods, 100).map((mod) => text(mod, 200)), nations: fixed ?? readNations(nations), pictures: parts(pictures, 4, PICTURES_NAME),
     ...(trees !== undefined && {
       trees: parts(trees, 100, TREES_NAME),
       // Which files they have is for the library to say.
       icons: list(packs, MAX_PACKS).map((pack) => (typeof pack === "string" && FINGERPRINT.test(pack) ? { fingerprint: pack, files: [] } : refuse("Not a valid file list."))),
     }),
+    ...(recipe !== undefined && { recipe: readRecipe(recipe) }),
     addedAt: now, addedBy: person,
   };
 }
@@ -196,7 +236,7 @@ function readSpirit(value: unknown, saved: SavedMap): NationalSpirit {
   return spirit;
 }
 
-function readScenario(value: unknown, saved: SavedMap): SavedScenario {
+export function readScenario(value: unknown, saved: SavedMap): SavedScenario {
   const { nations, ideologies, resources: kinds, capitals, trees } = record(value);
   const places = record(capitals);
   const known = record(nations);

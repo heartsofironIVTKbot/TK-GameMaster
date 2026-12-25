@@ -2,9 +2,9 @@
 
 // A map's focus trees: which nation has one, and fetching it. Those of the
 // built-in maps come from scripts/build-focus-trees.mjs and are cached for
-// good, as their names change with what is in them. Those of a host's own map
-// were saved with it.
-import { useEffect, useState } from "react";
+// good, as their names change with what is in them. Those of a host's own map,
+// and of a built-in map made again since, were saved with it.
+import { useEffect, useSyncExternalStore } from "react";
 import { isCustomScenario, scenarioOf, type ScenarioId } from "@/data/scenarioData";
 import { loadScenarioNations, peekScenarioNations } from "@/data/scenarioNations";
 import { pictureAddress, treeAddress } from "@/lib/customMaps/savedMap";
@@ -35,45 +35,67 @@ const INDEXES: Partial<Record<string, () => Promise<{ default: TreeIndex }>>> = 
 /** Whether any nation of this map has a tree. */
 export const mapHasTrees = (scenario: ScenarioId) => scenario in INDEXES;
 
-const indexes = new Map<string, TreeIndex>();
+interface Trees {
+  /** The saved map they are with; null: they came with the site. */
+  savedId: string | null;
+  tags: TreeIndex;
+}
+
+const indexes = new Map<ScenarioId, Trees>();
+const listeners = new Set<() => void>();
 const loaded = new Map<string, Promise<unknown>>();
 
-const CUSTOM_TREE = /^\/api\/custom-maps\/([^/]+)\/tree\//;
+const SAVED_TREE = /^\/api\/custom-maps\/([^/]+)\/tree\//;
 
 /** Where the pictures of the tree in `file` are. */
 export function focusPictures(file: string): (name: string) => string {
-  const id = CUSTOM_TREE.exec(file)?.[1];
+  const id = SAVED_TREE.exec(file)?.[1];
   return id ? (name) => pictureAddress(id, name) : (name) => `${FOLDER}/icons/${name}.webp`;
 }
 
-const customTrees = async (scenario: ScenarioId) => ({ default: (await loadScenarioNations(scenario)).trees?.places ?? {} });
+function setTrees(scenario: ScenarioId, trees: Trees): void {
+  indexes.set(scenario, trees);
+  for (const listener of listeners) listener();
+}
 
-/** What a custom map says about its trees, once the page has one of them. */
-export const customNote = (scenario: ScenarioId): string | null => (isCustomScenario(scenario) ? (peekScenarioNations(scenario)?.trees?.note ?? "") : null);
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+const shippedTrees = async (scenario: ScenarioId): Promise<Trees> => ({ savedId: null, tags: (await INDEXES[scenario]?.())?.default ?? {} });
+
+async function loadTrees(scenario: ScenarioId): Promise<Trees> {
+  const { savedId, trees } = await loadScenarioNations(scenario);
+  return savedId && (trees || isCustomScenario(scenario)) ? { savedId, tags: trees?.places ?? {} } : shippedTrees(scenario);
+}
+
+/** A built-in map's newest trees can't be had: those that came with the site
+ * are better than none. */
+function withoutSaved(savedId: string): void {
+  for (const [scenario, trees] of indexes) {
+    if (trees.savedId === savedId && !isCustomScenario(scenario)) void shippedTrees(scenario).then((shipped) => setTrees(scenario, shipped), () => {});
+  }
+}
+
+/** Which moment and mods the trees show, where they were saved with the map. */
+export function savedNote(scenario: ScenarioId): string | null {
+  if (isCustomScenario(scenario)) return peekScenarioNations(scenario)?.trees?.note ?? "";
+  return indexes.get(scenario)?.savedId ? (peekScenarioNations(scenario)?.trees?.note ?? null) : null;
+}
 
 /** The file of a nation's tree; null while that isn't known, or when it has none. */
 export function useFocusFile(scenario: ScenarioId, tag: string): string | null {
-  const [index, setIndex] = useState<{ scenario: string; tags: TreeIndex } | null>(null);
+  const trees = useSyncExternalStore(subscribe, () => indexes.get(scenario) ?? null, () => null);
   useEffect(() => {
-    const load = isCustomScenario(scenario) ? () => customTrees(scenario) : INDEXES[scenario];
-    if (!load || indexes.has(scenario)) return;
-    let gone = false;
-    load().then(
-      ({ default: tags }) => {
-        indexes.set(scenario, tags);
-        if (!gone) setIndex({ scenario, tags });
-      },
-      // Without the list there is no button; the next nation tries again.
-      () => {},
-    );
-    return () => {
-      gone = true;
-    };
+    // Without the list there is no button; the next nation tries again.
+    if (!indexes.has(scenario)) loadTrees(scenario).then((found) => setTrees(scenario, found), () => {});
   }, [scenario, tag]);
-  const tags = indexes.get(scenario) ?? (index?.scenario === scenario ? index.tags : undefined);
-  const file = tags?.[scenarioOf(scenario).tagAliases?.[tag] ?? tag];
+  const file = trees?.tags[scenarioOf(scenario).tagAliases?.[tag] ?? tag];
   if (!file) return null;
-  return isCustomScenario(scenario) ? treeAddress(scenario.slice("custom:".length), file) : `${FOLDER}/${scenario}/${file}.json`;
+  return trees.savedId ? treeAddress(trees.savedId, file) : `${FOLDER}/${scenario}/${file}.json`;
 }
 
 /** The site has newer trees than this page knows: only loading the page again helps. */
@@ -94,6 +116,10 @@ function load<T>(file: string): Promise<T> {
     return response.json() as Promise<T>;
   });
   loaded.set(file, loading);
-  loading.catch(() => loaded.delete(file));
+  loading.catch(() => {
+    loaded.delete(file);
+    const saved = SAVED_TREE.exec(file)?.[1];
+    if (saved) withoutSaved(saved);
+  });
   return loading;
 }

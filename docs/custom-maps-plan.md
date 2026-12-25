@@ -267,8 +267,36 @@ Code: `web/src/lib/modLibrary/` (`libraryReview.ts` has the rules, `modNews.ts`
 the comparison, `updateMod.ts` the steps), `web/src/components/mods/`, and
 `mod_update_review_loop` in the bot. New table: `mod_update_reviews`.
 
-Not there yet: the 14 built-in maps still come from Niko's PC, presets don't warn
-when a nation is gone, and custom maps aren't made again after an update.
+### After an update: the maps
+
+**Built-in maps.** The 14 maps come with the website, and that copy stays as the
+fallback. When a mod they use is updated, the browser of the host who sent it
+makes those maps again from the library (about 25 seconds each) and saves the
+result like a custom map. New are leaders, parties, national spirits, numbers
+and focus trees. **Borders, the nations on a map and their names never change by
+themselves**: players reserve by those names and the bot has the same list. A
+nation the mod no longer has keeps what it showed before.
+
+- Only a server GameMaster knows may do it. A big change (over 10% of the
+  nations missing, or over 40% with another leader) is for the owner.
+- One person at a time per map. The owner can undo a map on `/mods`.
+- Undoing a mod brings back the map that was made from its older copy.
+- If the storage doesn't answer, players get the map that came with the website.
+
+**Presets and new games** warn when a nation is playable there but gone from the
+newest version of the mod, with a button that takes it out or locks it.
+
+**Custom maps** made from the start of the game remember their mods. When one is
+updated, the saved map offers "Make it again": the same nations stay playable,
+the host looks it over and saves, and it takes the older one's place. Games that
+are already scheduled keep the older one. A map made from a save needs that save
+again, because GameMaster doesn't keep saves.
+
+Code: `web/src/lib/mapEditions/`, `makeEdition.ts`, `useBuiltInMaps.ts` and
+`BuiltInMaps.tsx` in `web/src/components/mods/`, `GoneNations.tsx` in
+`web/src/components/schedule/`. The fixed names are in
+`web/src/data/nationNames.json` (`web/scripts/build-nation-names.mjs` makes it
+when a map's borders are drawn again).
 
 ## What the tests showed
 

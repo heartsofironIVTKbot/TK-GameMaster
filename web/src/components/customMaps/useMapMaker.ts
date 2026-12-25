@@ -5,8 +5,8 @@ import { computePixelWorld, withWorldCopies, type PixelWorld } from "@/component
 import { PictureShelf } from "@/components/customMaps/pictures";
 import { placeholderFlag, placeholderPortrait } from "@/data/scenarioData";
 import { suggestNations } from "@/lib/customMaps/finishMap";
-import { MAX_NAME, type SavedNation, type SavedScenario } from "@/lib/customMaps/savedMap";
-import { fetchSavedMaps, type SavedMaps } from "@/lib/customMaps/savedMapClient";
+import { copiesOf, MAX_NAME, newerMods, type ListedMap, type Recipe, type SavedNation, type SavedScenario } from "@/lib/customMaps/savedMap";
+import { fetchSavedMaps, removeMap, type SavedMaps } from "@/lib/customMaps/savedMapClient";
 import { saveMap, type SavedResult } from "@/lib/customMaps/saveMap";
 import { useModUpdates, type Work } from "@/components/mods/useModUpdates";
 import { droppedEntries, readDropped } from "@/lib/mapReader/browserFolder";
@@ -47,6 +47,9 @@ export interface MadeMap {
   pictures: PictureShelf;
   /** The save and mods it was made with. */
   inputs: string;
+  recipe: Recipe | null;
+  /** The saved map this is a newer version of. */
+  replaces: ListedMap | null;
 }
 
 export interface Changes {
@@ -75,6 +78,9 @@ function draw(map: CustomMap, nations: readonly SavedNation[]): Pick<MadeMap, "s
 
 /** The same for the same copies of the same mods, focus trees included. */
 const stackOf = (versions: readonly ListedVersion[]) => versions.flatMap(({ fingerprint, focuses }) => [fingerprint, focuses?.fingerprint ?? ""]).join();
+const newest = (mod: LibraryMod) => mod.versions[0];
+/** Changes when a map no longer matches what is picked. */
+const inputsOf = (save: Save | null, stack: readonly LibraryMod[]) => `${save?.key ?? ""}|${stackOf(stack.map(newest))}`;
 
 /**
  * Everything the Custom maps page can do: fill the mod library, read a save,
@@ -155,8 +161,9 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
   const treesOf = (missing: (focuses: ListedVersion["focuses"]) => boolean) =>
     [game, ...chosenMods].flatMap((mod) => (mod && missing(mod.versions[0].focuses) ? mod.name : []));
   const lacking = { trees: treesOf((focuses) => !focuses), paths: treesOf((focuses) => !focuses?.whole) };
-  /** Changes when the map on screen no longer matches what is picked. */
-  const inputs = `${save?.key ?? ""}|${stackOf([game, ...chosenMods].flatMap((mod) => mod?.versions[0] ?? []))}`;
+  /** What the map is made of: the game first. */
+  const stack = game ? [game, ...chosenMods] : [];
+  const inputs = inputsOf(save, stack);
 
   const takeSave = async (current: MapReader, file: File): Promise<Message> => {
     setWork({ text: "Reading the save" });
@@ -197,24 +204,26 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
   };
 
   /** `versionOf` says which version of each mod to use. */
-  const open = async (current: MapReader, versionOf: (mod: LibraryMod) => ListedVersion) => {
-    if (!game) throw new Error("The library needs the game folder first.");
-    const versions = [game, ...chosenMods].map(versionOf);
-    const stack = stackOf(versions);
-    if (opened.current === stack) return;
+  const open = async (current: MapReader, mods: readonly LibraryMod[], versionOf: (mod: LibraryMod) => ListedVersion) => {
+    if (mods.length === 0) throw new Error("The library needs the game folder first.");
+    const versions = mods.map(versionOf);
+    const wanted = stackOf(versions);
+    if (opened.current === wanted) return;
     opened.current = "";
     await current.open(versions[0], versions.slice(1));
-    opened.current = stack;
+    opened.current = wanted;
   };
 
-  const show = (current: MapReader, map: CustomMap) => {
-    const same = made !== null && chosen.current.save === (save?.key ?? null);
-    if (!same) chosen.current = { save: save?.key ?? null, nations: new Map() };
+  const show = (current: MapReader, map: CustomMap, mods: readonly LibraryMod[], from: Save | null, replaces: ListedMap | null) => {
+    const same = replaces !== null || (made !== null && chosen.current.save === (from?.key ?? null));
+    if (!same) chosen.current = { save: from?.key ?? null, nations: new Map() };
     const suggested = suggestNations(map).map((nation) => ({ ...nation, ...chosen.current.nations.get(nation.tag) }));
     made?.pictures.clear();
-    setMade({ number: (made?.number ?? 0) + 1, map, ...draw(map, suggested), pictures: new PictureShelf(current), inputs });
+    setMade({ number: (made?.number ?? 0) + 1, map, ...draw(map, suggested), pictures: new PictureShelf(current), inputs: inputsOf(from, mods),
+      recipe: from ? null : { mods: mods.slice(1).map((mod) => mod.key), copies: copiesOf(mods.map(newest)) }, replaces });
     setNations(suggested);
-    if (!same || !name.trim()) setName(suggestName(save?.name ?? null, map.mods, map.date).slice(0, MAX_NAME));
+    if (replaces) setName(replaces.name);
+    else if (!same || !name.trim()) setName(suggestName(from?.name ?? null, map.mods, map.date).slice(0, MAX_NAME));
     setJustSaved(null);
   };
 
@@ -222,9 +231,10 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
   const make = async (): Promise<boolean> => {
     let done = false;
     await run("Opening the mods", async (current) => {
-      await open(current, (mod) => mod.versions[0]);
+      await open(current, stack, newest);
       setWork({ text: "Drawing the map", done: 3, total: 4 });
-      show(current, await current.build());
+      // The same map, made again after a change, still takes the older one's place.
+      show(current, await current.build(), stack, save, save || made?.replaces?.recipe?.mods.join() !== chosenMods.map((mod) => mod.key).join() ? null : made.replaces);
       setChanges(null);
       done = true;
       return null;
@@ -232,17 +242,41 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     return done;
   };
 
+  /** A saved map once more, from the newest copies of its mods, with the same
+   * nations playable. Resolves to whether it is on the screen. */
+  const renew = async (old: ListedMap): Promise<boolean> => {
+    const mods = newerMods(old, library);
+    if (!mods) return false;
+    let done = false;
+    await run("Opening the mods", async (current) => {
+      await current.readSave(null);
+      setSave(null);
+      setTicked(new Set(mods.slice(1).map((mod) => mod.key)));
+      await open(current, mods, newest);
+      setWork({ text: "Drawing the map", done: 3, total: 4 });
+      const map = await current.build();
+      chosen.current = { save: null, nations: new Map(old.nations.map(({ tag, playable, major }) => [tag, { playable, major }])) };
+      show(current, map, mods, null, old);
+      setChanges(null);
+      done = true;
+      const now = new Set(Object.keys(map.nations));
+      const gone = old.nations.filter((nation) => !now.has(nation.tag)).map((nation) => nation.name);
+      return { tone: "good", text: `Made again with the newest mods. ${gone.length > 0 ? `No longer on it: ${gone.join(", ")}. ` : ""}Look it over, then save it.` };
+    });
+    return done;
+  };
+
   /** What an update of a mod did to the map. Leaves the newer one on screen. */
   const compare = (mod: LibraryMod) =>
     void run("Opening the older version", async (current) => {
-      await open(current, (entry) => entry.versions[entry.key === mod.key ? 1 : 0]);
+      await open(current, stack, (entry) => entry.versions[entry.key === mod.key ? 1 : 0]);
       setWork({ text: "Drawing the older version" });
       const before = await current.build();
       setWork({ text: "Opening the newer version" });
-      await open(current, (entry) => entry.versions[0]);
+      await open(current, stack, newest);
       setWork({ text: "Drawing the newer version" });
       const after = await current.build();
-      show(current, after);
+      show(current, after, stack, save, made?.replaces ?? null);
       const lines = describeChanges(compareMaps(before, after));
       setChanges({
         key: mod.key,
@@ -276,7 +310,9 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     if (!made) return;
     void run("Making the focus trees", async (current) => {
       const title = name.trim();
-      const result = await saveMap(current, made.map, title, nations, treesNote(made.map.date, made.map.mods), (text, done, total) => setWork({ text, done, total }));
+      const result = await saveMap(current, made.map, title, nations, treesNote(made.map.date, made.map.mods), (text, done, total) => setWork({ text, done, total }), { recipe: made.recipe });
+      if (made.replaces?.removable) await removeMap(made.replaces.id).catch(() => {}); // Someone may have removed it already.
+      setMade({ ...made, replaces: null });
       await showSaved();
       setJustSaved({ ...result, name: title });
       return null;
@@ -316,6 +352,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     pickSave,
     withoutSave,
     make,
+    renew,
     compare,
     store,
   };

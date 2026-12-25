@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { recordAudit } from "@/lib/auditLog";
+import { editionsChanged } from "@/lib/mapEditions/liveEditions";
 import { decideOn, LibraryRequestError, setBlocked, setParent, undoUpdate } from "@/lib/modLibrary/libraryRequests";
 import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
 import { writeLibraryTable } from "@/lib/modLibrary/libraryTable";
@@ -42,6 +43,8 @@ export async function POST(request: Request) {
       await setBlocked(store, { id, name: name.slice(0, 64) }, action === "block");
       await log(`mod_uploads_${action}ed`, `${action}ed ${name.slice(0, 64)} from adding mods`, { person: id });
     } else return wrong();
+    // An update that is taken back takes the maps made with it along.
+    editionsChanged();
     after(async () => {
       const versions = await store.versions();
       await settleReviews(before, versions);

@@ -13,7 +13,7 @@ import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { BrandMark, MenuButton, PAGE_ICONS, ViewerAvatar } from "@/components/site/SiteMenu";
 import { useViewer } from "@/components/site/viewer";
 import { useTutorialFacts } from "@/components/tutorial/TutorialProvider";
-import type { ListedMap } from "@/lib/customMaps/savedMap";
+import { newerMods, type ListedMap } from "@/lib/customMaps/savedMap";
 import type { LibraryView } from "@/lib/modLibrary/libraryClient";
 import NationPanel from "./NationPanel";
 import { MessageStrip, WorkBar } from "./parts";
@@ -119,6 +119,13 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
     if (!(await maker.make())) return;
     setTool("look");
     setStep("nations");
+  };
+  const renew = async (map: ListedMap) => {
+    show(null);
+    setWantsSave(false);
+    if (!(await maker.renew(map))) return;
+    setTool("look");
+    setStep("finish");
   };
 
   const done = made && looked.number === made.number ? looked.done : NONE;
@@ -254,6 +261,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
             <SavedMapPanel
               key={viewing.id} map={viewing} playable={saved?.playable ?? false} selected={selected} onSelect={select}
               onBack={() => show(null)}
+              onRenew={!busy && newerMods(viewing, maker.library) ? () => void renew(viewing) : null}
               onRemoved={async () => {
                 await maker.showSaved();
                 show(null);

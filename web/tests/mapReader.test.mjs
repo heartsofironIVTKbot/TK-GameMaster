@@ -304,6 +304,21 @@ test("without a save the mod's own opening is played", async () => {
   assertSquares(featureOf(late, "BBB"), 6);
 });
 
+test("a nation has its real spirit, not also the one that stands in for it, and always a ruling party", async () => {
+  const beta = "capital = 2 set_popularities = { democratic = 20 neutrality = 80 } recruit_character = BBB_boss set_stability = 0.5 add_ideas = proud_nation";
+  const nationsOf = async (changes) => (await buildCustomMap(await openMapSource(await GameFiles.open(baseGame(changes), [])), null)).nations;
+  const { BBB, AAA } = await nationsOf({
+    "history/countries/BBB - Beta.txt": `${beta} add_ideas = { crisis_fake empire } add_dynamic_modifier = { modifier = crisis_modifier } add_dynamic_modifier = { modifier = empire_unseen }`,
+    "common/ideas/crisis.txt": "ideas = { country = { crisis_fake = { modifier = { stability_factor = -0.2 } } empire = { } } }",
+    "common/dynamic_modifiers/crisis.txt": "crisis_modifier = { icon = GFX_idea_crisis stability_factor = -0.2 } empire_unseen = { }",
+    "localisation/english/crisis_l_english.yml": 'l_english:\n crisis_fake:0 "Economic Crisis"\n crisis_modifier:0 "Economic Crisis"\n empire:0 "Empire"\n empire_unseen:0 "Empire"\n',
+  });
+  assert.deepEqual(BBB.spirits.map(({ id }) => id), ["proud_nation", "empire", "crisis_modifier"]);
+  assert.equal(BBB.ideology.name, AAA.ideology.name, "neutrality, as its file names no ruling party");
+  assert.match(BBB.leaderName, /./);
+  assert.equal((await nationsOf({ "history/countries/BBB - Beta.txt": beta })).BBB.stability - BBB.stability, 20, "it counts once");
+});
+
 test("the order files are listed in changes nothing", async () => {
   // The leader's picture is given by name only, and three countries have it.
   const copies = Object.fromEntries(["zzz", "bbb", "aaa"].map((tag) => [`gfx/leaders/${tag}/shared.dds`, tga(4, 4)]));

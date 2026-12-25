@@ -11,7 +11,7 @@ import { canonicalName, nationMatchKeys } from "../src/data/nationMatching.ts";
 import { finishMap, packPictures, suggestNations } from "../src/lib/customMaps/finishMap.ts";
 import { canPlayCustomMaps, drawnMap, nationLists, readGameMap, slotOnMap } from "../src/lib/customMaps/gameMap.ts";
 import { nameClashes, uniqueNames } from "../src/lib/customMaps/nationNames.ts";
-import { forGame, MAX_NATIONS, pictureAddress } from "../src/lib/customMaps/savedMap.ts";
+import { copiesOf, newerMods, forGame, MAX_NATIONS, pictureAddress } from "../src/lib/customMaps/savedMap.ts";
 import { acceptMap, acceptPart, mapsFor, retireMap, tidyMaps } from "../src/lib/customMaps/savedMapRequests.ts";
 import { LocalShelf, SavedMapStore } from "../src/lib/customMaps/savedMapStore.ts";
 import { buildCustomMap, openMapSource } from "../src/lib/mapReader/customMap.ts";
@@ -183,6 +183,27 @@ test("who sees and removes a map", () =>
     await retireMap(store, here({ ...OTHER, guildId: "10" }, true), ID);
     assert.deepEqual(await seen(HOST, ["10"]), []);
     assert.ok(await store.file(ID, "map"), "games played on it still have it");
+  }));
+
+test("a map of the first day can be made again once a mod has an update", () =>
+  withStore(async (store) => {
+    const print = (digit) => digit.repeat(64);
+    const mod = (key, digit, trees) => ({ key, isGame: key === "game", versions: [{ fingerprint: print(digit), ...(trees && { focuses: { fingerprint: print(trees), files: [] } }) }] });
+    const [game, main, other] = [mod("game", "a", "b"), mod("820260968", "c", "d"), mod("1", "e")];
+    const recipe = { mods: ["820260968"], copies: copiesOf([game, main].map((entry) => entry.versions[0])) };
+    await save(store, await finished((sent) => Object.assign(sent.about, { recipe })));
+    const [listed] = await mapsFor(store, here(HOST), []);
+    assert.deepEqual(listed.recipe, recipe);
+    assert.equal(newerMods(listed, [game, other, main]), null, "nothing newer");
+    const newer = mod("820260968", "f", "d");
+    assert.deepEqual(newerMods(listed, [game, other, newer]), [game, newer], "without the mods it doesn't use");
+    assert.deepEqual(newerMods(listed, [game, mod("820260968", "c", "9")]).length, 2, "only its focus trees are newer");
+    assert.equal(newerMods(listed, [game, other]), null, "its mod is no longer there");
+    assert.equal(newerMods({}, [game, newer]), null, "made from a save");
+    for (const wrong of [{ mods: "820260968", copies: [] }, { mods: [], copies: ["../x"] }, { mods: [], copies: [7] }]) {
+      const { body } = await finished((sent) => Object.assign(sent.about, { recipe: wrong }), "ef".repeat(16));
+      await assert.rejects(acceptMap(store, LIBRARY, HOST, body), { status: 400 });
+    }
   }));
 
 test("tidying keeps what games need", () =>
