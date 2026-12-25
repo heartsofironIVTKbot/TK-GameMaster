@@ -5,7 +5,7 @@
 // their names change with what is in them.
 import { useEffect, useState } from "react";
 import { scenarioOf, type ScenarioId } from "@/data/scenarioData";
-import type { FocusTree } from "./types";
+import type { FocusGains, FocusTree } from "./types";
 
 /** Tag → the name of its file. */
 type TreeIndex = Record<string, string>;
@@ -14,10 +14,11 @@ const FOLDER = "/maps/focus";
 /** The maps that have trees so far. */
 const INDEXES: Partial<Record<string, () => Promise<{ default: TreeIndex }>>> = {
   road_to_56: () => import("@/data/focusTrees/road_to_56.json"),
+  road_to_56_tk: () => import("@/data/focusTrees/road_to_56_tk.json"),
 };
 
 const indexes = new Map<string, TreeIndex>();
-const trees = new Map<string, Promise<FocusTree>>();
+const loaded = new Map<string, Promise<unknown>>();
 
 /** Where a picture of a tree is. */
 export const focusPicture = (name: string) => `${FOLDER}/icons/${name}.webp`;
@@ -50,15 +51,20 @@ export function useFocusFile(scenario: ScenarioId, tag: string): string | null {
 export class TreeIsGone extends Error {}
 
 /** A tree, kept once it is here. A failed one can be asked for again. */
-export function loadFocusTree(file: string): Promise<FocusTree> {
-  const known = trees.get(file);
-  if (known) return known;
+export const loadFocusTree = (file: string) => load<FocusTree>(file);
+
+/** What the focuses of the tree in `file` add up to: next to it. */
+export const loadFocusGains = (file: string, name: string) => load<FocusGains>(file.replace(/[^/]*$/, `${name}.json`));
+
+function load<T>(file: string): Promise<T> {
+  const known = loaded.get(file);
+  if (known) return known as Promise<T>;
   const loading = fetch(file).then((response) => {
     if (response.status === 404) throw new TreeIsGone("This page is older than the site's focus trees.");
     if (!response.ok) throw new Error(`The focus tree could not be loaded (${response.status}).`);
-    return response.json() as Promise<FocusTree>;
+    return response.json() as Promise<T>;
   });
-  trees.set(file, loading);
-  loading.catch(() => trees.delete(file));
+  loaded.set(file, loading);
+  loading.catch(() => loaded.delete(file));
   return loading;
 }

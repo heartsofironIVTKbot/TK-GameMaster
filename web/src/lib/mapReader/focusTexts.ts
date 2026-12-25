@@ -5,6 +5,9 @@ import { asText, Block, type Value } from "./block.ts";
 import { holds, type World } from "./conditions.ts";
 import { plainName, type Definitions } from "./definitions.ts";
 import { leaningOf, partsOf, type FocusPart } from "./focusParts.ts";
+import { loadSequels, type Sequels } from "./dangers.ts";
+import { orderOf } from "./focusOrder.ts";
+import { GainNotes, type NationGains } from "./gains.ts";
 import { excludedBy, handOutTrees, layOut, loadFocusTrees, needsOf, USUAL_PLATES, type FocusTrees, type Plates } from "./focusTrees.ts";
 import type { GameFiles } from "./gameFiles.ts";
 import { LineIcons } from "./lineIcons.ts";
@@ -75,12 +78,16 @@ export interface NationFocuses {
   current: { id: string; days: number } | null;
   /** Focuses the reader could not be sure should be shown. */
   unsure: string[];
+  /** For adding up what several focuses give. Only when asked for. */
+  gains?: NationGains;
 }
 
 /** What the focus trees of a mod stack need, read once. */
 export interface FocusSource {
   trees: FocusTrees;
   look: Lookups;
+  /** What focuses can lead to. Only when gains are read. */
+  sequels?: Sequels;
 }
 
 const USUAL_COST = 10;
@@ -98,9 +105,9 @@ const JOINT = [
   ["completion_reward_joint_member", "For the other members:"],
 ] as const;
 
-export async function openFocusSource(files: GameFiles): Promise<FocusSource> {
+export async function openFocusSource(files: GameFiles, withGains = false): Promise<FocusSource> {
   const [trees, look] = await Promise.all([loadFocusTrees(files), loadLookups(files)]);
-  return { trees, look };
+  return { trees, look, ...(withGains && { sequels: await loadSequels(files, look.scriptedEffects) }) };
 }
 
 /** The focus trees of a whole map. */
@@ -212,22 +219,26 @@ export class FocusReader {
     for (const [kind, count] of words.missing) this.missing.set(kind, (this.missing.get(kind) ?? 0) + count);
     const shortcuts = this.shortcuts(tree.block, country, new Set(entries.map(({ id }) => id)), world);
     const set = tree.block.text("alternate_icon_set");
-    return {
-      tree: tree.id,
-      focuses: entries,
-      shortcuts,
-      parts: partsOf({
+    const notes = source.sequels && new GainNotes(words, focuses.map(({ block }) => block), source.sequels, source.trees.joint);
+    if (notes) for (const [at, { id, block }] of focuses.entries()) notes.read(id, block, entries[at].effects);
+    const parts = partsOf({
         focuses: entries,
         shortcuts,
         leanings: focuses.map(({ block }, at) => leaningOf(block, entries[at].effects, world.defs)),
         ruling: world.defs.ideologies.get(country.rulingParty ?? "")?.family,
         joint: source.trees.joint,
         filterName: (id) => plainText(world.defs.loc.get(id) ?? "") || undefined,
-      }),
+      });
+    return {
+      tree: tree.id,
+      focuses: entries,
+      shortcuts,
+      parts,
       ...(set && entries.some(({ alternate }) => alternate) && { alternates: { name: plainText(world.defs.loc.get(set) ?? tip.nameFor(set)), icon: pictureOf([set], world.defs) } }),
       opensAt,
       current: entries.some(({ id }) => id === country.currentFocus?.id) ? country.currentFocus : null,
       unsure,
+      ...(notes && { gains: notes.whole(orderOf(entries, focuses.map(({ block }) => block), parts, notes)) }),
     };
   }
 

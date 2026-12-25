@@ -18,6 +18,8 @@ interface Entry {
   name: string;
   /** Null: set, but to something the reader can't work out. A list for an array. */
   value: Known | readonly Known[] | null;
+  /** So as things stand; earlier focuses can make it something else. */
+  guess?: true;
 }
 
 /** Scratch numbers belong to nobody: the game's own scripts set `x`, add to
@@ -88,6 +90,8 @@ export class FocusMemory implements Knowledge {
   /** Names of what script that wasn't followed to its end may have changed. */
   private readonly lost = new Set<string>();
   private readonly skipped = new Set<Block>();
+  /** What was added to these two while a "perhaps" is read. */
+  private added: { names: string[]; blocks: Block[] } | null = null;
   /** Scratch numbers that are only assumed to be 0. */
   private readonly assumed = new Set<string>();
   /** What stood there before each change, while a "perhaps" is read. */
@@ -98,6 +102,8 @@ export class FocusMemory implements Knowledge {
   private readonly changed = new Map<SaveCountry, SaveCountry>();
   /** Who the tags stand for that are no country of their own. */
   private readonly aliases = new Map<string, Scope>();
+
+  private guesses = 0;
 
   private readonly words: Words;
 
@@ -124,16 +130,15 @@ export class FocusMemory implements Knowledge {
   lose(block: Block): void {
     if (this.skipped.has(block)) return;
     this.skipped.add(block);
-    const note = (word: string | undefined | null) => {
-      if (word && !PLACE.test(word) && !/^([A-Z][A-Z0-9]{2}|yes|no|[\d.-]+)$/.test(word)) this.lost.add(lastName(word));
-    };
-    for (const [key, value] of block.entries()) {
-      if (SETS_SOMETHING.test(key ?? "")) {
-        if (value instanceof Block) for (const [name, given] of value.entries()) for (const word of [name, asText(given)]) note(word);
-        else note(asText(value));
-      }
-      const opened = value instanceof Block ? value : this.look.scriptedEffects.get(key ?? "");
-      if (opened) this.lose(opened);
+    this.added?.blocks.push(block);
+    this.loseNames(namesSetIn(block, this.look.scriptedEffects));
+  }
+
+  private loseNames(names: Iterable<string>): void {
+    for (const name of names) {
+      if (this.lost.has(name)) continue;
+      this.lost.add(name);
+      this.added?.names.push(name);
     }
   }
 
@@ -160,7 +165,16 @@ export class FocusMemory implements Knowledge {
 
   /** Undefined: never set. Null: set to something we can't work out. */
   private entry(key: string): Known | null | undefined {
-    return this.entries.get(key)?.value as Known | null | undefined;
+    const entry = this.entries.get(key);
+    if (entry?.guess) this.guesses += 1;
+    return entry?.value as Known | null | undefined;
+  }
+
+  /** Whether what this reads hangs on what earlier focuses did. */
+  guessing<T>(read: () => T): { result: T; guess: boolean } {
+    const before = this.guesses;
+    const result = read();
+    return { result, guess: this.guesses > before };
   }
 
   private place(scope: Scope): string {
@@ -232,6 +246,8 @@ export class FocusMemory implements Knowledge {
     const [, asked, party] = /^(party_popularity(?:_100)?)@(?:token:)?(.+)$/i.exec(name) ?? [];
     if (asked) {
       const share = country.parties.find(({ key }) => key === party)?.popularity ?? 0;
+      // It is another one every day.
+      this.guesses += 1;
       return asked.endsWith("100") ? share : share / 100;
     }
     switch (name.toLowerCase()) {
@@ -387,7 +403,7 @@ export class FocusMemory implements Knowledge {
 
   /** `value`: undefined when the reader can't work it out. `from` is what the
    * script says it is. */
-  write(name: string, value: Known | undefined, temporary: boolean, scope: Scope, prev?: Scope, from?: Value): void {
+  write(name: string, value: Known | undefined, temporary: boolean, scope: Scope, prev?: Scope, from?: Value, guess = false): void {
     if (temporary && this.isAssumed(from, value, scope, prev)) this.assumed.add(scratchKey(name));
     else this.assumed.delete(scratchKey(name));
     const element = /^(.+)\^([^^]+)$/.exec(name);
@@ -407,7 +423,7 @@ export class FocusMemory implements Knowledge {
       if (typeof index === "number") name = `${list}^${index}`;
     }
     const at = temporary ? { name: scratchName(name), key: scratchKey(name) } : this.locate(name, scope, prev);
-    if (at) this.put(at.key, { name: at.name, value: value ?? null });
+    if (at) this.put(at.key, { name: at.name, value: value ?? null, ...(guess && value !== undefined && { guess }) });
   }
 
   /** Undefined: we don't know what is in it. `orEmpty`: a list of the whole
@@ -644,15 +660,22 @@ export class FocusMemory implements Knowledge {
    * known now, and so does `finish`, which puts together what came out;
    * afterwards nobody can tell what any of them changed, unless it is the same
    * whichever happens. `one`: exactly one of them does. */
-  suppose<T, R = T[]>(parts: readonly (() => T)[], finish: (results: T[]) => R = (results) => results as R, one = false): R {
+  suppose<T, R = T[]>(parts: readonly (() => T)[], finish: (results: T[]) => R = (results) => results as R, one = false, likely?: number): R {
     const outer = this.journal;
     const touched = new Map<string, string>();
     const ends: Map<string, Entry | undefined>[] = [];
+    // What one of them makes unknown is still known in the next.
+    const outside = this.added;
+    const gone: { names: string[]; blocks: Block[] }[] = [];
     const results = parts.map((part) => {
       const journal: [string, Entry | undefined][] = [];
       this.journal = journal;
+      this.added = { names: [], blocks: [] };
       const result = part();
       this.journal = null;
+      gone.push(this.added);
+      for (const name of this.added.names) this.lost.delete(name);
+      for (const block of this.added.blocks) this.skipped.delete(block);
       const end = new Map(journal.map(([key]) => [key, this.entries.get(key)]));
       for (const [key, entry] of end) touched.set(key, entry?.name ?? touched.get(key) ?? "");
       ends.push(end);
@@ -660,6 +683,14 @@ export class FocusMemory implements Knowledge {
       return result;
     });
     this.journal = outer;
+    this.added = outside;
+    for (const { names, blocks } of gone) {
+      this.loseNames(names);
+      for (const block of blocks) if (!this.skipped.has(block)) {
+        this.skipped.add(block);
+        outside?.blocks.push(block);
+      }
+    }
     const whole = finish(results);
     for (const [key, name] of touched) {
       const before = this.entries.get(key);
@@ -668,7 +699,10 @@ export class FocusMemory implements Knowledge {
       // A scratch number nobody has used yet is as good as 0.
       const unused = key.startsWith(scratchKey("")) ? 0 : undefined;
       const [first, ...others] = possible.map((entry) => JSON.stringify(entry ? entry.value : unused));
-      this.put(key, others.every((other) => other === first) ? possible.find(Boolean) : { name, value: null });
+      const guessed = likely === undefined ? undefined : likely < 0 ? before : possible[likely];
+      if (others.every((other) => other === first)) this.put(key, possible.find((entry) => entry?.guess) ?? possible.find(Boolean));
+      else if (guessed && guessed.value !== null) this.put(key, { ...guessed, guess: true });
+      else this.put(key, { name, value: null });
     }
     return whole;
   }
@@ -728,6 +762,36 @@ function compare(left: Known | undefined, how: string, right: Known | undefined)
     case ">=": case "greater_than_or_equals": return same || a > b;
   }
   return null;
+}
+
+/** Script → the variables it may change. The big ones are asked for again and again. */
+const setNames = new WeakMap<object, Map<Block, readonly string[]>>();
+
+function namesSetIn(block: Block, effects: ReadonlyMap<string, Block>): readonly string[] {
+  let known = setNames.get(effects);
+  if (!known) setNames.set(effects, (known = new Map()));
+  const before = known.get(block);
+  if (before) return before;
+  const [names, seen] = [new Set<string>(), new Set<Block>()];
+  const note = (word: string | undefined | null) => {
+    if (word && !PLACE.test(word) && !/^([A-Z][A-Z0-9]{2}|yes|no|[\d.-]+)$/.test(word)) names.add(lastName(word));
+  };
+  const walk = (inside: Block) => {
+    if (seen.has(inside)) return;
+    seen.add(inside);
+    for (const [key, value] of inside.entries()) {
+      if (SETS_SOMETHING.test(key ?? "")) {
+        if (value instanceof Block) for (const [name, given] of value.entries()) for (const word of [name, asText(given)]) note(word);
+        else note(asText(value));
+      }
+      const opened = value instanceof Block ? value : effects.get(key ?? "");
+      if (opened) walk(opened);
+    }
+  };
+  walk(block);
+  const found = [...names];
+  known.set(block, found);
+  return found;
 }
 
 /** Conditions that only change a scratch number or list. */

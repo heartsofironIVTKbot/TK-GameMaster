@@ -77,6 +77,8 @@ export interface SaveCountry {
   /** The game's own totals per resource, every bonus included. */
   resources: Record<string, number>;
   variables: Record<string, number>;
+  /** Only when the start was worked out from files. */
+  researchSlots?: number;
   /** Country flags set by the mod's events. */
   flags: Set<string>;
   /** The focus tree it has; null when only the mod's own rule tells. */

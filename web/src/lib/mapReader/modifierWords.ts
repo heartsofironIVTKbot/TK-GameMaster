@@ -16,6 +16,7 @@ const OTHER_LABELS: Record<string, readonly [string, string?]> = {
   defense_bonus_against: ["MODIFIER_DEFENSE_BONUS_AGAINST_A_COUNTRY", "+=%"],
   breakthrough_bonus_against: ["MODIFIER_BREAKTHROUGH_BONUS_AGAINST_A_COUNTRY", "+=%"],
   // Compliance goes from 0 to 100, so 0.05 is 0.05% a day.
+  army_strength_factor: ["MODIFIER_ARMY_STRENGTH", "+=%1"],
   compliance_gain: ["MODIFIER_COMPLIANCE_GAIN_ADD", "+=%%3"],
   starting_compliance: ["MODIFIER_COMPLIANCE_STARTING_VALUE", "+=%"],
   extra_trade_to_target_factor: ["MODIFIER_TRADE_TO_TARGET_FACTOR", "+=%"],

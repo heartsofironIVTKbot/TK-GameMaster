@@ -222,6 +222,8 @@ function checkCommon(key: string, value: Value, world: World, ask: Ask): Answer 
     case "is_debug":
       return text === "no";
     case "country_exists": {
+      // PREV and the like: whoever that is here.
+      if (ask.exact && !TAG.test(text)) return undefined;
       const tag = tagOf(text, world);
       return tag === null ? null : world.save.countries.has(tag);
     }
@@ -262,9 +264,9 @@ function check(key: string, value: Value, country: SaveCountry, world: World, de
     case "has_country_flag":
       return hasFlag(country.flags, value, world, around !== undefined);
     case "has_idea":
-      return country.ideas.includes(text);
+      return country.ideas.includes(world.defs.ideas.named(text));
     case "has_dynamic_modifier":
-      return inside && country.dynamicModifiers.some((entry) => entry.key === inside.text("modifier"));
+      return inside && country.dynamicModifiers.some((entry) => entry.key === world.defs.dynamicModifiers.named(inside.text("modifier") ?? ""));
     // Nothing known of divisions that are there means their size isn't.
     case "has_army_manpower": {
       if (!inside || inside.text("type") || (country.manpower === 0 && country.divisions > 0)) return null;
@@ -543,13 +545,14 @@ function checkFromHere(key: string, value: Value, country: SaveCountry, world: W
     return state ? ask(state) : null;
   };
   switch (kind) {
+    case "country_exists": return about((tag) => countries.has(tag));
     case "tag": return about((tag) => tag === country.tag);
     case "original_tag": return about((tag) => tag === country.originalTag);
     case "has_government": {
       if (world.defs.ideologies.has(text)) return country.rulingParty === text;
       return about((tag) => (countries.has(tag) ? countries.get(tag)!.rulingParty === country.rulingParty : null));
     }
-    case "has_idea": return country.ideas.includes(text) || country.advisors.some((advisor) => advisor.token === text);
+    case "has_idea": return country.ideas.includes(world.defs.ideas.named(text)) || country.advisors.some((advisor) => advisor.token === text);
     // Whoever reads its tooltip is a player.
     case "is_ai": return country.tag === around.root ? yes(false) : null;
     case "is_subject_of": return about((tag) => country.overlord === tag);
@@ -575,7 +578,7 @@ function checkFromHere(key: string, value: Value, country: SaveCountry, world: W
     case "num_of_controlled_states": return measure(states.filter((state) => controllerOf(state) === country.tag).length, value);
     case "num_faction_members": return measure(factionOf(country.tag, world)?.members.length ?? 0, value);
     case "threat": return measure(world.save.tension, value);
-    case "has_dynamic_modifier": return country.dynamicModifiers.some((entry) => entry.key === text);
+    case "has_dynamic_modifier": return country.dynamicModifiers.some((entry) => entry.key === world.defs.dynamicModifiers.named(text));
     case "has_country_leader_with_trait": return leaderOf(country)?.traits.includes(text) ?? null;
   }
   if (world.defs.ideologies.has(key)) {
@@ -615,6 +618,7 @@ function checkState(key: string, value: Value, state: SaveState, world: World, d
   const by = (ask: (tag: string) => Answer): Answer => (place === undefined ? false : typeof place === "string" ? ask(place) : null);
   const definition = world.states?.get(state.id);
   switch (kind) {
+    case "country_exists": return by((tag) => world.save.countries.has(tag));
     case "state": return typeof place === "number" ? place === state.id : null;
     case "is_owned_by": return by((tag) => state.owner === tag);
     case "is_controlled_by": return by((tag) => controllerOf(state) === tag);
@@ -634,7 +638,7 @@ function checkState(key: string, value: Value, state: SaveState, world: World, d
   return checkScripted(key, value, world, depth, (trigger) => holdsInState(trigger, state.id, world, around, depth + 1));
 }
 
-const coresOf = ({ history }: StateDefinition) => (history?.all("add_core_of") ?? []).map((core) => asText(core));
+export const coresOf = ({ history }: StateDefinition) => (history?.all("add_core_of") ?? []).map((core) => asText(core));
 
 /** Whose core a state is changes during the game and isn't read from saves.
  * Before that only its own file tells, which need not be all of it. */

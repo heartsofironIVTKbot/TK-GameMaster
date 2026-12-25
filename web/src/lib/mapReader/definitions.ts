@@ -5,6 +5,7 @@ import { asText, Block } from "./block.ts";
 import { loadColors, readColor, toHex, type CountryColors } from "./colors.ts";
 import { cleanPath, parseGameFile, type GameFiles } from "./gameFiles.ts";
 import { Localisation } from "./localisation.ts";
+import { Names } from "./names.ts";
 import { loadRules, type GameRules } from "./rules.ts";
 
 export interface IdeaDefinition {
@@ -42,13 +43,20 @@ export interface ScriptedText {
 export interface Definitions {
   files: GameFiles;
   loc: Localisation;
-  ideas: Map<string, IdeaDefinition>;
+  ideas: Names<IdeaDefinition>;
   /** Idea categories shown in the national spirits row. */
   spiritCategories: Set<string>;
   /** Idea categories that are laws, where a country always has one. */
   lawCategories: Set<string>;
-  dynamicModifiers: Map<string, Block>;
-  traits: Map<string, Block>;
+  /** Those and other places with room for one, such as a mod's ministers: the
+   * next one takes the place of the one before. */
+  onePerNation: Set<string>;
+  /** Building → how many levels a state has room for, whatever else is there. */
+  buildingLimits: Map<string, number>;
+  /** The same for one province, of ports and forts. */
+  provinceLimits: Map<string, number>;
+  dynamicModifiers: Names<Block>;
+  traits: Names<Block>;
   ideologies: Map<string, Ideology>;
   puppetTypes: Map<string, PuppetType>;
   landmarks: Map<string, Landmark>;
@@ -104,6 +112,17 @@ export interface Sprites {
   textures: Map<string, string>;
   /** Texture path → pictures side by side in it. Only animated ones. */
   frames: Map<string, number>;
+}
+
+/** Some spirits have an empty `modifier` and the real one below it: the game
+ * takes all of them together. */
+function withOneModifier(idea: Block): Block {
+  if (idea.all("modifier").length < 2) return idea;
+  const [whole, modifier] = [new Block(), new Block()];
+  for (const block of idea.blocks("modifier")) for (const [key, value] of block.entries()) modifier.push(key, value);
+  for (const [key, value] of idea.entries()) if (key !== "modifier") whole.push(key, value);
+  whole.push("modifier", modifier);
+  return whole;
 }
 
 export async function loadSprites(files: GameFiles): Promise<Sprites> {
@@ -174,7 +193,7 @@ export async function loadDefinitions(files: GameFiles): Promise<Definitions> {
     files.parseFolder("common/country_leader"),
     files.parseFolder("common/ideologies"),
     files.parseFolder("common/autonomous_states"),
-    files.parseFolder("common/buildings", { buildings: { "*": { country_modifiers: true } } }),
+    files.parseFolder("common/buildings", { buildings: { "*": { country_modifiers: true, level_cap: true } } }),
     files.parseFolder("common/game_rules", { "*": { default: { name: true } } }),
     files.parseFolder("common/scripted_triggers"),
     files.parseFolder("common/resources"),
@@ -186,12 +205,18 @@ export async function loadDefinitions(files: GameFiles): Promise<Definitions> {
     if (category.text("type") === "national_spirit" && category.text("hidden") !== "yes") spiritCategories.add(name);
   }
   if (spiritCategories.size === 0) spiritCategories.add("country");
+  const onePerNation = new Set<string>();
+  for (const [, category] of children(tagFiles, "idea_categories")) {
+    const slots = category.all("slot").map((slot) => asText(slot) ?? "");
+    if (category.text("type") !== "national_spirit") for (const slot of slots) if (slots.filter((other) => other === slot).length === 1) onePerNation.add(slot);
+  }
 
-  const ideas = new Map<string, IdeaDefinition>();
+  const ideas = new Names<IdeaDefinition>();
   for (const [category, group] of children(ideaFiles, "ideas")) {
     if (group.text("law") === "yes") lawCategories.add(category);
+    if (group.text("law") === "yes") onePerNation.add(category);
     for (const [id, block] of group.entries()) {
-      if (id !== null && block instanceof Block) ideas.set(id, { id, category, block });
+      if (id !== null && block instanceof Block) ideas.set(id, { id, category, block: withOneModifier(block) });
     }
   }
 
@@ -219,7 +244,14 @@ export async function loadDefinitions(files: GameFiles): Promise<Definitions> {
   }
 
   const landmarks = new Map<string, Landmark>();
+  const buildingLimits = new Map<string, number>();
+  const provinceLimits = new Map<string, number>();
   for (const [key, block] of children(buildingFiles, "buildings")) {
+    const cap = block.block("level_cap");
+    const most = cap?.number("state_max");
+    if (most !== undefined) buildingLimits.set(key, most);
+    const mostThere = cap?.number("province_max");
+    if (mostThere !== undefined) provinceLimits.set(key, mostThere);
     const bonus = block.block("country_modifiers");
     const modifiers = bonus?.block("modifiers");
     if (!bonus || !modifiers) continue;
@@ -247,15 +279,18 @@ export async function loadDefinitions(files: GameFiles): Promise<Definitions> {
     ideas,
     spiritCategories,
     lawCategories,
-    dynamicModifiers: new Map(topLevel(dynamicFiles)),
-    traits: new Map(children(traitFiles, "leader_traits")),
+    onePerNation,
+    buildingLimits,
+    provinceLimits,
+    dynamicModifiers: new Names(topLevel(dynamicFiles)),
+    traits: new Names(children(traitFiles, "leader_traits")),
     ideologies,
     puppetTypes,
     landmarks,
     resources,
     sprites,
     scriptedText,
-    scriptedTriggers: new Map(topLevel(triggerFiles)),
+    scriptedTriggers: new Names(topLevel(triggerFiles)),
     defaultRules,
     colors,
     rules,

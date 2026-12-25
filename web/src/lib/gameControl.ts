@@ -540,7 +540,7 @@ const CASINO_RULES: ResourceEntry = {
  * the list it was announced or last edited with, else — for games announced
  * before presets — the mode's standard list (+ casino rules, + old custom ones).
  */
-function gameResourceEntries(
+export function gameResourceEntries(
   data: Record<string, unknown>,
   kind: "mods" | "rules",
   standard: ResourceEntry[],

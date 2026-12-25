@@ -13,7 +13,7 @@ import type { Here, Kind, Words } from "./words.ts";
 
 const ideaName = (id: string, words: Words): string => words.tip.nameFor(id, words.tip.world.defs.ideas.get(id)?.block.text("name") ?? id);
 
-const personName = (token: string, words: Words): string => {
+export const personName = (token: string, words: Words): string => {
   const character = words.look.characters.get(token.toLowerCase());
   const name = character && versionsOf(character).map((version) => version.text("name")).find((text) => text !== undefined);
   return words.tip.nameFor(token, name ?? token);
@@ -52,7 +52,10 @@ function loseIdea(id: string, here: Here, words: Words): TipLine[] | null {
 /** An idea as its id, or in a variable that holds the id. */
 function ideaId(value: Value | undefined, here: Here, words: Words): string | undefined {
   const text = asText(value);
-  if (text === undefined || words.tip.world.defs.ideas.has(text) || words.look.advisors.has(text)) return text;
+  if (text === undefined) return undefined;
+  const { ideas } = words.tip.world.defs;
+  if (ideas.has(text)) return ideas.named(text);
+  if (words.look.advisors.has(text)) return words.look.advisors.named(text);
   const known = /^(var|token):|^[^:]*$/i.test(text) ? words.memory.read(text, here.scope, here.prev) : undefined;
   return typeof known === "string" ? known : text;
 }

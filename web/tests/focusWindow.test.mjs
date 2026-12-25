@@ -284,7 +284,7 @@ for (const file of indexes) {
     const index = JSON.parse(fs.readFileSync(new URL(`../src/data/focusTrees/${file}`, import.meta.url), "utf8"));
     const icons = new Set(fs.readdirSync(new URL("icons/", out)).map((name) => path.basename(name, ".webp")));
     const wanted = new Set();
-    assert.deepEqual(fs.readdirSync(new URL(`${map}/`, out)).sort(), Object.values(index).map((name) => `${name}.json`).sort(), "no more and no fewer files");
+    const files = new Set(fs.readdirSync(new URL(`${map}/`, out)));
     for (const [tag, name] of Object.entries(index)) {
       const bytes = read(`${map}/${name}.json`);
       assert.equal(name, `${tag}-${hashOf(bytes)}`, "the name says what is in it: browsers keep it for good");
@@ -320,7 +320,17 @@ for (const file of indexes) {
       for (const { id, name: title, description } of tree.focuses) assert.doesNotMatch(title + description, /£/, `${tag} ${id}: plain words`);
       const box = boundsOf(tree.focuses);
       for (const entry of tree.focuses) assert.ok(touches(boxOf(entry), box));
+
+      const sums = read(`${map}/${tree.gains}.json`);
+      assert.equal(tree.gains, `${tag}-gains-${hashOf(sums)}`);
+      const gains = JSON.parse(sums);
+      wanted.add(gains.textIcons.sheet);
+      for (const [, id] of sums.toString("utf8").matchAll(/£\{([^}]*)\}/g)) assert.ok(gains.textIcons.places[id], `${tag}: ${id} in the comparison`);
+      for (const part of [gains.focuses, gains.dates, gains.dangers, gains.order.before]) for (const id of Object.keys(part)) assert.ok(ids.has(id) || (part === gains.focuses && gains.things[/^after: (.+)$/.exec(id)?.[1]]), `${tag}: ${id} is a focus, or what follows a spirit`);
+      for (const { name: text } of gains.stats) assert.ok(text && !/[_$]/.test(text.replace(/£\{[^}]*\}/g, "")), `${tag}: "${text}" is said in words`);
+      for (const file of [name, tree.gains]) assert.ok(files.delete(`${file}.json`), file);
     }
+    assert.deepEqual([...files], [], "no file that nobody asks for");
     for (const picture of wanted) assert.ok(icons.has(picture), `picture ${picture}`);
   });
 }

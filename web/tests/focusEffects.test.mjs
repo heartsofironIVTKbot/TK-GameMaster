@@ -464,7 +464,7 @@ test("numbers and places the game's sentence alone would hide", async () => {
   await does("remove_building = { type = dockyard level = 1 }", ["remove_building (?)"], "nobody says where");
   await does("remove_wargoal = { type = all target = BBB }", ["Remove all war goals on Free State."]);
   await does("set_popularities = { democratic = 54.5 }", ["Party Popularities will change:", "  Democratic: 54.5%"]);
-  await does("reduce_focus_completion_cost = { focus = AAA_plan focus = AAA_other cost = 2 }", ["Reduce the time by 14 days for:", "  Plan", "  Other"]);
+  await does("reduce_focus_completion_cost = { focus = AAA_plan focus = AAA_other cost = 14 }", ["Reduce the time by 14 days for:", "  Plan", "  Other"]);
 });
 
 test("the game's sentences for people, factions and contested land", async () => {

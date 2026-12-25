@@ -3,6 +3,7 @@
 // mod stack, next to the definitions the map itself uses.
 import { asText, Block, type Want } from "./block.ts";
 import { parseGameFile, type GameFiles } from "./gameFiles.ts";
+import { Names } from "./names.ts";
 import { parseText, writeText } from "./textFormat.ts";
 
 export interface EventInfo {
@@ -32,7 +33,7 @@ export interface Lookups {
   /** What a military industrial organization can learn, by the trait's token. */
   companyTraits: Map<string, Block>;
   /** An advisor's id → who it is and what they do. */
-  advisors: Map<string, Advisor>;
+  advisors: Names<Advisor>;
   /** Named modifiers a script can put on a relation or a power balance. */
   modifiers: Map<string, Block>;
   powerBalances: Map<string, Block>;
@@ -157,8 +158,8 @@ async function loadCompanyTraits(files: GameFiles): Promise<Map<string, Block>> 
 /** One person can have several versions, each with its own name and roles. */
 export const versionsOf = (character: Block): Block[] => [character, ...character.blocks("instance")];
 
-function advisorsIn(characters: readonly [string, Block][]): Map<string, Advisor> {
-  const advisors = new Map<string, Advisor>();
+function advisorsIn(characters: readonly [string, Block][]): Names<Advisor> {
+  const advisors = new Names<Advisor>();
   for (const [character, block] of characters) {
     for (const version of versionsOf(block)) {
       for (const role of version.blocks("advisor")) advisors.set(role.text("idea_token") ?? character, { character, role });
@@ -313,7 +314,7 @@ export async function loadLookups(files: GameFiles): Promise<Lookups> {
   }
   const ideologyOf = new Map<string, string>();
   for (const [ideology, block] of inside(ideologies, "ideologies")) for (const [type] of named(block.blocks("types"))) ideologyOf.set(type, ideology);
-  const eventInfo = new Map<string, EventInfo>();
+  const eventInfo = new Names<EventInfo>();
   for (const [, event] of named(events)) {
     const id = event.text("id");
     if (!id) continue;
@@ -323,10 +324,10 @@ export async function loadLookups(files: GameFiles): Promise<Lookups> {
     }));
     eventInfo.set(id, { titles: titles.filter(({ text }) => text !== ""), hidden: event.text("hidden") === "yes" });
   }
-  const decisionList = new Map<string, Block>();
+  const decisionList = new Names<Block>();
   for (const [, category] of named(decisions)) for (const [id, decision] of named([category])) decisionList.set(id, decision);
   return {
-    scriptedEffects: new Map(named(effects)),
+    scriptedEffects: new Names(named(effects)),
     characters: new Map(people.map(([token, block]) => [token.toLowerCase(), block])),
     opinionModifiers: new Map(inside(opinions, "opinion_modifiers")),
     events: eventInfo,

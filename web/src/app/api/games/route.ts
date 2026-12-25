@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { HOME_GUILD_ID, currentGuildId, hostServersOf } from "@/lib/currentGuild";
+import { scenarioIdFromMode } from "@/data/scenarioData";
 import { drawnMap, readGameMap } from "@/lib/customMaps/gameMap";
 import { getPool, DatabaseConfigError } from "@/lib/db";
+import { gameResourceEntries } from "@/lib/gameControl";
 import { demoLobbies } from "@/lib/liveDemo";
+import { hasVersions, versionFor, type MapVersion } from "@/lib/mapVersions";
+import { moderationOptions } from "@/lib/playerIndex";
 import { gameGuildOf, isSchedulerDemo } from "@/lib/scheduleStore";
 import { ACCESS_MESSAGES, mapAccessFor, memberGuildFor } from "@/lib/mapAccess";
 import { getSession } from "@/lib/session";
@@ -44,6 +48,19 @@ interface GameRow extends RowDataPacket {
   /** Wanted game (docs/wanted-system.md). */
   wanted?: number | null;
   custom_map?: string | null;
+  /** The mod list it was announced or last edited with, and older games' additions. */
+  managed_mods?: string | null;
+  custom_mods?: string | null;
+}
+
+/** Which version of its mode's map a game's mods are. Null: there is only one. */
+async function mapVersionOf(guildId: string, mode: string | null, managed: string | null = null, custom: string | null = null): Promise<MapVersion | null> {
+  const map = scenarioIdFromMode(mode);
+  if (!hasVersions(map)) return null;
+  const data = { managed_mods: managed && JSON.parse(managed), custom_mods: custom && JSON.parse(custom) };
+  // Only a game without a list of its own needs its mode's.
+  const options = Array.isArray(data.managed_mods) ? null : await moderationOptions(guildId).catch(() => null);
+  return versionFor(map, gameResourceEntries(data, "mods", options?.mode_resources?.[mode ?? ""]?.mods ?? [], false));
 }
 
 /**
@@ -68,7 +85,8 @@ export async function GET(request: NextRequest) {
     // The sample lobbies belong to the home server.
     if (isSchedulerDemo()) {
       const demoGuild = (THREAD_RE.test(linked) ? await gameGuildOf(linked) : null) ?? (await currentGuildId());
-      return NextResponse.json({ games: demoGuild === HOME_GUILD_ID ? demoLobbies(true) : [] });
+      if (demoGuild !== HOME_GUILD_ID) return NextResponse.json({ games: [] });
+      return NextResponse.json({ games: await Promise.all(demoLobbies(true).map(async (game) => ({ ...game, version: await mapVersionOf(demoGuild, game.mode) }))) });
     }
     const guildId = (THREAD_RE.test(linked) ? await gameGuildOf(linked) : null) ?? (await defaultGuild());
     if (guildId === null) {
@@ -97,7 +115,9 @@ export async function GET(request: NextRequest) {
               ${CASINO_SWITCHES_SQL} AS casino,
               CAST(JSON_EXTRACT(game_data, '$.co_hosts') AS CHAR) AS co_hosts,
               JSON_UNQUOTE(JSON_EXTRACT(game_data, '$.wanted')) = 'true' AS wanted,
-              CAST(JSON_EXTRACT(game_data, '$.custom_map') AS CHAR) AS custom_map
+              CAST(JSON_EXTRACT(game_data, '$.custom_map') AS CHAR) AS custom_map,
+              CAST(JSON_EXTRACT(game_data, '$.managed_mods') AS CHAR) AS managed_mods,
+              CAST(JSON_EXTRACT(game_data, '$.custom_mods') AS CHAR) AS custom_mods
        FROM games
        WHERE guild_id = ? AND (status IS NULL OR status NOT IN ('ended', 'cancelled'))
          AND (
@@ -111,9 +131,10 @@ export async function GET(request: NextRequest) {
     // House of Secrets: a sealed game stays listed, but its map is closed to
     // everyone but its host, co-hosts and Host Management (lib/sealedMap.ts).
     const games = await Promise.all(
-      rows.map(async ({ casino, co_hosts: coHosts, wanted, custom_map: customMap, ...rest }) => {
+      rows.map(async ({ casino, co_hosts: coHosts, wanted, custom_map: customMap, managed_mods: managed, custom_mods: custom, ...rest }) => {
         const own = readGameMap(customMap);
-        const game = { ...rest, wanted: Boolean(wanted), custom_map: own && drawnMap(own) };
+        const version = own ? null : await mapVersionOf(guildId, rest.mode, managed, custom);
+        const game = { ...rest, wanted: Boolean(wanted), custom_map: own && drawnMap(own), version };
         if (!sealedNow({ game_started: game.game_started, status: game.status, casino })) return game;
         const hostId = game.host_id === null ? null : String(game.host_id);
         const open = await canViewSealedMap({ host_id: hostId, co_hosts: coHostsOf(coHosts), guild_id: guildId }, access.userId);

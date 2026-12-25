@@ -2,6 +2,7 @@
 
 import type { DrawnMap } from "@/lib/customMaps/gameMap";
 import type { LobbyDraft } from "@/lib/draft";
+import type { MapVersion } from "@/lib/mapVersions";
 
 export interface NationFeatureProps {
   tag: string;
@@ -51,6 +52,8 @@ export interface GameLobby {
   wanted?: boolean;
   /** The host's own map this game is played on (lib/customMaps/gameMap.ts). */
   custom_map?: DrawnMap | null;
+  /** Which version of the mode's map its mods are (lib/mapVersions.ts). */
+  version?: MapVersion | null;
 }
 
 export interface LobbyReservation {

@@ -50,6 +50,8 @@ const OF_COUNTRY = /^([A-Z][A-Z0-9]{2})\.(.+)$/;
 const DATE = /^(\d+)\.(\d+)\.(\d+)/;
 const DEFAULT_DIVISION_MANPOWER = 10000;
 const MAX_DEPTH = 12;
+/** Research slots of a nation whose file says nothing of them. */
+export const BASE_SLOTS = 2;
 const FOR_THE_WORLD = new Set(["set_global_flag", "clr_global_flag", "every_country", "every_possible_country"]);
 /** What the instructions about variables make of the value before. */
 const SUMS: Record<string, (before: number, amount: number) => number> = {
@@ -264,6 +266,8 @@ class Opening {
       case "leave_faction": this.leave(country.tag); return;
       case "dismantle_faction": this.factions = this.factions.filter(({ members }) => !members.includes(country.tag)); return;
       case "capital": country.capital = asNumber(value) ?? country.capital; return;
+      case "set_research_slots": country.researchSlots = this.number(value, country); return;
+      case "add_research_slot": country.researchSlots = (country.researchSlots ?? BASE_SLOTS) + this.number(value, country); return;
       case "set_stability": country.stability = this.number(value, country); return;
       case "set_war_support": country.warSupport = this.number(value, country); return;
       case "add_stability": country.stability += this.number(value, country); return;
@@ -278,13 +282,21 @@ class Opening {
         return;
       }
       case "set_popularities":
+        // Parties it doesn't name are left with nothing.
+        if (inside) for (const party of country.parties) party.popularity = 0;
         for (const [party, share] of inside?.entries() ?? []) {
           if (party !== null) this.party(country, party).popularity = this.number(share, country);
         }
         return;
       case "add_popularity": {
         const party = inside?.text("ideology");
-        if (inside && party) this.party(country, party).popularity += this.number(inside.get("popularity"), country) * 100;
+        if (!inside || !party) return;
+        // What one wins the others lose, each by its size.
+        const grown = this.party(country, party);
+        const others = country.parties.filter((other) => other !== grown);
+        const before = others.reduce((sum, { popularity }) => sum + popularity, 0);
+        grown.popularity = Math.min(100, Math.max(0, grown.popularity + this.number(inside.get("popularity"), country) * 100));
+        if (before > 0) for (const other of others) other.popularity *= (100 - grown.popularity) / before;
         return;
       }
       case "set_party_name": {
@@ -300,24 +312,24 @@ class Opening {
         return;
       case "add_timed_idea": if (inside) this.addIdea(country, inside.text("idea") ?? ""); return;
       case "remove_ideas": {
-        const gone = new Set(names(value));
+        const gone = new Set(names(value).map((idea) => this.defs.ideas.named(idea)));
         country.ideas = country.ideas.filter((idea) => !gone.has(idea));
         return;
       }
       case "swap_ideas":
-        country.ideas = country.ideas.filter((idea) => idea !== inside?.text("remove_idea"));
+        country.ideas = country.ideas.filter((idea) => idea !== this.defs.ideas.named(inside?.text("remove_idea") ?? ""));
         this.addIdea(country, inside?.text("add_idea") ?? "");
         return;
       case "activate_advisor": this.hire(country, text); return;
       case "add_dynamic_modifier": {
-        const modifier = inside?.text("modifier");
+        const modifier = this.defs.dynamicModifiers.named(inside?.text("modifier") ?? "");
         if (modifier && !inside?.get("scope") && !country.dynamicModifiers.some((entry) => entry.key === modifier)) {
           country.dynamicModifiers.push({ key: modifier, values: [], enabled: true });
         }
         return;
       }
       case "remove_dynamic_modifier":
-        country.dynamicModifiers = country.dynamicModifiers.filter((entry) => entry.key !== (inside?.text("modifier") ?? text));
+        country.dynamicModifiers = country.dynamicModifiers.filter((entry) => entry.key !== this.defs.dynamicModifiers.named(inside?.text("modifier") ?? text));
         return;
       case "recruit_character": this.recruit(country, text, false); return;
       case "promote_character": this.recruit(country, inside?.text("character") ?? text, true, inside?.text("ideology")); return;
@@ -341,9 +353,12 @@ class Opening {
       case "divide_variable": {
         if (!inside) return;
         const name = inside.text("var") ?? inside.keys[0];
-        const amount = this.number(inside.get("value") ?? inside.values[0], country);
+        const value = inside.get("value") ?? inside.values[0];
+        const amount = this.number(value, country);
         if (!name) return;
         const [variables, own] = this.variableAt(name, country);
+        // What it is worked out from isn't known: the number the nation's own file gives is nearer than 0.
+        if (variables[own] !== undefined && !this.isKnown(value, country)) return;
         variables[own] = SUMS[lower](variables[own] ?? 0, amount);
         // Modifiers ask for it by the name that is written here.
         country.variables[name] = variables[own];
@@ -476,6 +491,14 @@ class Opening {
     return asNumber(value) ?? variables[own] ?? 0;
   }
 
+  /** Whether `number` really knows it, and doesn't just say 0. */
+  private isKnown(value: Value | undefined, country: Country): boolean {
+    const text = asText(value);
+    if (text === undefined) return false;
+    const [variables, own] = this.variableAt(text, country);
+    return asNumber(text) !== undefined || variables[own] !== undefined || /^constant:|^global\.ideology_groups\^num$/i.test(text);
+  }
+
   /** Whose variable a name means, and its name there: `BEL.x` is Belgium's. */
   private variableAt(name: string, country: Country): [variables: Record<string, number>, own: string] {
     const word = name.replace(/^var:/i, "").replace(/^((root|this)[.:])+/i, "");
@@ -579,12 +602,13 @@ class Opening {
     return party;
   }
 
-  addIdea(country: Country, id: string): void {
+  addIdea(country: Country, name: string): void {
+    const id = this.defs.ideas.named(name);
     if (!id || country.ideas.includes(id)) return;
     // Older history files hire an advisor by adding them like a spirit.
     if (!this.defs.ideas.has(id) && this.hire(country, id)) return;
     const category = this.defs.ideas.get(id)?.category;
-    if (category && this.defs.lawCategories.has(category)) {
+    if (category && this.defs.onePerNation.has(category)) {
       country.ideas = country.ideas.filter((idea) => this.defs.ideas.get(idea)?.category !== category);
     }
     country.ideas.push(id);

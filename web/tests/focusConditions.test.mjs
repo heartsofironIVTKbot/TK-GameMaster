@@ -380,6 +380,12 @@ async function dayOne(history, more = {}) {
   return { save, answer: (script) => holds(parseTextString(script), save.countries.get("AAA"), world, 0, { root: "AAA", prev: "AAA" }) };
 }
 
+test("party shares always add up to the whole", async () => {
+  const shares = async (script) => Object.fromEntries((await dayOne(script)).save.countries.get("AAA").parties.map(({ key, popularity }) => [key, Math.round(popularity)]));
+  assert.deepEqual(await shares("add_popularity = { ideology = fascism popularity = 0.1 }"), { democratic: 18, fascism: 20, communism: 9, neutrality: 53 }, "the others lose by their size");
+  assert.deepEqual(await shares("set_popularities = { democratic = 20 neutrality = 80 }"), { democratic: 20, fascism: 0, communism: 0, neutrality: 80 });
+});
+
 test("how long ago a flag was set: on the first day, just now", async () => {
   const { save, answer } = await dayOne("set_country_flag = treaty set_global_flag = peace set_country_flag = { flag = vote value = 3 }");
   assert.deepEqual(["treaty", "{ flag = treaty }", "never_set"].map((flag) => answer(`has_country_flag = ${flag}`)), [true, true, false]);

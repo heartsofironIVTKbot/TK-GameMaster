@@ -1,34 +1,28 @@
 // Makes the focus tree files of the built-in maps, from the game and mods
 // installed on this PC. Run from web\:
 //
-//   node scripts/build-focus-trees.mjs            every map below
+//   node scripts/build-focus-trees.mjs            every map in builtInMaps.mjs
 //   node scripts/build-focus-trees.mjs road_to_56 only that one
 //
 // Writes public/maps/focus/<map>/<TAG>-<hash>.json (one nation's tree each),
+// next to it <TAG>-gains-<hash>.json (what its focuses add up to, only loaded
+// for comparing paths; the tree says which it is),
 // public/maps/focus/icons/<hash>.webp (shared by all maps; the small icons
 // inside a map's texts are together in one of them) and
 // src/data/focusTrees/<map>.json (which nation has which file). Every name
 // has a hash of the content in it, so browsers may keep the files for good
 // and a new version is a new name. Files nothing points to any more go. The
 // window's own pictures go to src/components/focus/look.
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import sharp from "sharp";
-import { openMapSource, startOf } from "../src/lib/mapReader/customMap.ts";
+import { startOf } from "../src/lib/mapReader/customMap.ts";
 import { openFocusSource, readMapFocuses } from "../src/lib/mapReader/focusTexts.ts";
-import { cleanPath, GameFiles } from "../src/lib/mapReader/gameFiles.ts";
+import { cleanPath } from "../src/lib/mapReader/gameFiles.ts";
 import { readPicture } from "../src/lib/mapReader/pictures.ts";
 import { loadSprites } from "../src/lib/mapReader/definitions.ts";
 import { pictureOf, TEXT_ICON } from "../src/lib/mapReader/sprites.ts";
-import { diskFolder } from "../tests/support/diskFolder.mjs";
-
-const STEAM = process.env.STEAM_APPS ?? "C:/Program Files (x86)/Steam/steamapps";
-/** The mods of each map, in load order. */
-const MAPS = {
-  road_to_56: ["820260968", "2790635823", "3342783457"],
-};
+import { chosenMaps, each, hashOf, keep, nationsOnMap, openMap, savePicture, STEAM, toWebp, web } from "./builtInMaps.mjs";
 
 /** The game's own window, for the site's: src/components/focus/look/<name>.webp */
 const LOOK = {
@@ -53,35 +47,8 @@ const LOOK = {
 /** Big and faint, or a film strip of which one picture will do. */
 const LOOK_OPTIONS = { corners: { width: 499, quality: 45, alphaQuality: 30 }, glow: { frames: 3, quality: 70, alphaQuality: 60 } };
 
-const web = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const out = path.join(web, "public/maps/focus");
 const indexes = path.join(web, "src/data/focusTrees");
-const hashOf = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 12);
-
-/** Writes a file unless it is there already: the name says what is in it. One
- * cut short by a run that was stopped is written again. */
-function keep(file, bytes) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  if (!fs.existsSync(file) || fs.statSync(file).size !== Buffer.byteLength(bytes)) fs.writeFileSync(file, bytes);
-}
-
-/** A game picture as WebP; null when it can't be read. */
-async function toWebp(bytes, { frames, width: smaller, ...options }) {
-  const picture = bytes && readPicture(bytes, frames);
-  if (!picture) return null;
-  const { width, height, data } = picture.kind === "pixels" ? picture.pixels : {};
-  const image = data ? sharp(Buffer.from(data.buffer), { raw: { width, height, channels: 4 } }) : sharp(Buffer.from(bytes));
-  return image.resize(smaller ? { width: smaller } : undefined).webp({ effort: 6, smartSubsample: true, ...options }).toBuffer();
-}
-
-/** Saves a picture under its own hash and says which that is. */
-async function savePicture(files, texture) {
-  const webp = await toWebp(await files.read(texture), { quality: 78, alphaQuality: 72 });
-  if (!webp) return null;
-  const name = hashOf(webp);
-  keep(path.join(out, "icons", `${name}.webp`), webp);
-  return name;
-}
 
 /** Icons in a line of text are at most this high, so that lines stay lines. */
 const LINE_ICON = 20;
@@ -134,12 +101,6 @@ async function saveSheet(files, defs, texts) {
   };
 }
 
-/** Runs `job` on every item, a few at a time. */
-async function each(items, job, atOnce = 6) {
-  const queue = [...items];
-  await Promise.all(Array.from({ length: atOnce }, async () => { while (queue.length) await job(queue.shift()); }));
-}
-
 function filtersOf(nation, defs, names) {
   const uses = new Map();
   for (const { filters } of nation.focuses) for (const id of filters) uses.set(id, (uses.get(id) ?? 0) + 1);
@@ -152,10 +113,10 @@ function filtersOf(nation, defs, names) {
 
 async function build(map) {
   const began = Date.now();
-  const files = await GameFiles.open(diskFolder(`${STEAM}/common/Hearts of Iron IV`), MAPS[map].map((id) => diskFolder(`${STEAM}/workshop/content/394360/${id}`)));
-  const source = await openMapSource(files);
-  const { nations, icons, plates } = await readMapFocuses(source, await openFocusSource(files), null, startOf(source));
-  const onMap = new Set(JSON.parse(fs.readFileSync(path.join(web, `public/maps/${map}.geojson`), "utf8")).features.map((feature) => feature.properties.tag));
+  const source = await openMap(map);
+  const { files } = source;
+  const { nations, icons, plates } = await readMapFocuses(source, await openFocusSource(files, true), null, startOf(source));
+  const onMap = nationsOnMap(map);
   const { defs } = source;
 
   const used = new Set(Object.values(nations).flatMap(({ focuses }) => focuses.flatMap(({ filters }) => filters)));
@@ -167,7 +128,7 @@ async function build(map) {
   const names = new Map();
   const unreadable = [];
   await each(pictures, async (texture) => {
-    const name = await savePicture(files, texture);
+    const name = await savePicture(files, texture, path.join(out, "icons"));
     if (name) names.set(texture, name);
     else unreadable.push(texture);
   });
@@ -178,21 +139,24 @@ async function build(map) {
   const named = (texture) => (texture && names.get(texture)) || null;
   for (const tag of Object.keys(nations).sort()) {
     if (!onMap.has(tag)) continue;
-    const nation = nations[tag];
+    const { gains, ...nation } = nations[tag];
     const focuses = nation.focuses.map(({ overlay, alternate, ...focus }) => ({
       ...focus, icon: named(focus.icon), ...(named(alternate) && { alternate: named(alternate) }), ...(named(overlay) && { overlay: named(overlay) }),
     }));
     const alternates = nation.alternates && { ...nation.alternates, icon: named(nation.alternates.icon) };
     const own = new Set(["", ...focuses.map(({ plate }) => plate ?? "")]);
     const ownPlates = Object.fromEntries(Object.entries(plates).filter(([name]) => own.has(name)).map(([name, set]) => [name, { open: named(set.open), closed: named(set.closed), done: named(set.done) }]));
-    const json = JSON.stringify({ ...nation, focuses, ...(alternates && { alternates }), plates: ownPlates, filterList: filtersOf(nation, defs, names), textIcons: textIcons(JSON.stringify(focuses)) });
+    const gainsJson = JSON.stringify({ ...gains, textIcons: textIcons(JSON.stringify(gains)) });
+    const gainsName = `${tag}-gains-${hashOf(gainsJson)}`;
+    keep(path.join(out, map, `${gainsName}.json`), gainsJson);
+    const json = JSON.stringify({ ...nation, gains: gainsName, focuses, ...(alternates && { alternates }), plates: ownPlates, filterList: filtersOf(nation, defs, names), textIcons: textIcons(JSON.stringify(focuses)) });
     const name = `${tag}-${hashOf(json)}`;
     keep(path.join(out, map, `${name}.json`), json);
     index[tag] = name;
   }
   fs.mkdirSync(indexes, { recursive: true });
   fs.writeFileSync(path.join(indexes, `${map}.json`), JSON.stringify(index, null, 1) + "\n");
-  const without = [...onMap].filter((tag) => !index[tag]);
+  const without = [...onMap.keys()].filter((tag) => !index[tag]);
   console.log(`${map}: ${Object.keys(index).length} trees, ${names.size} pictures, ${((Date.now() - began) / 1000).toFixed(0)} s`);
   // Conditions the reader has no answer to: it says "not yet" to those.
   const open = new Map();
@@ -223,7 +187,9 @@ function tidy() {
     for (const name of Object.values(JSON.parse(fs.readFileSync(path.join(indexes, file), "utf8")))) {
       const tree = path.join(map, `${name}.json`);
       wanted.add(tree);
-      for (const picture of picturesIn(JSON.parse(fs.readFileSync(path.join(out, tree), "utf8")))) if (picture) wanted.add(path.join("icons", `${picture}.webp`));
+      const whole = JSON.parse(fs.readFileSync(path.join(out, tree), "utf8"));
+      wanted.add(path.join(map, `${whole.gains}.json`));
+      for (const picture of picturesIn(whole)) if (picture) wanted.add(path.join("icons", `${picture}.webp`));
     }
   }
   let gone = 0;
@@ -250,10 +216,6 @@ async function buildLook() {
   }
 }
 
-const chosen = process.argv.slice(2);
-for (const map of chosen.length ? chosen : Object.keys(MAPS)) {
-  if (!MAPS[map]) throw new Error(`No such map: ${map}. One of ${Object.keys(MAPS).join(", ")}.`);
-  await build(map);
-}
+for (const map of chosenMaps()) await build(map);
 tidy();
 await buildLook();

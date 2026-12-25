@@ -60,7 +60,7 @@ export default function FocusWindow({ file, nation, note, flagUrl, onClose }: Fo
       onKeyDown={(event) => event.stopPropagation()}
     >
       {tree ? (
-        <FocusTreeView tree={tree} picture={focusPicture} nation={nation} note={note} flagUrl={flagUrl} back={back} onClose={close} />
+        <FocusTreeView tree={tree} file={file} picture={focusPicture} nation={nation} note={note} flagUrl={flagUrl} back={back} onClose={close} />
       ) : (
         <div className="flex h-full items-center justify-center p-6 text-[#e6dfd0]">
           <div className="max-w-sm p-6 text-center text-sm" style={PANEL}>

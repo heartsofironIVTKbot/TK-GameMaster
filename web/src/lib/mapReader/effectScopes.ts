@@ -139,5 +139,7 @@ export function effectScope(key: string, block: Block, here: Here, words: Words)
 /** Of a saved target nobody knows, its effects tell whether it is a state. */
 function guess(block: Block): Scope {
   const about = /state|building|resource|core_of|claim_by|compliance|resistance|infrastructure/;
-  return block.keys.some((key) => key !== null && about.test(key.toLowerCase()) && !/^(transfer_state|(add|remove)_state_(core|claim))$/i.test(key)) ? STATE : COUNTRY;
+  // These are done by a country, or lead from one to its states.
+  const byCountry = /^(transfer_state|(add|remove)_state_(core|claim)|set_state_(owner|controller)|add_offsite_building|(give|remove)_resource_rights|(every|random|all)_(?!neighbor).*state|capital_scope)$/i;
+  return block.keys.some((key) => key !== null && about.test(key.toLowerCase()) && !byCountry.test(key)) ? STATE : COUNTRY;
 }

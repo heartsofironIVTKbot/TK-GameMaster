@@ -8,9 +8,9 @@
  *
  * Nation entries are scraped from the real game files by
  * ``scripts/hoi4_scraper.py`` into ``scenarios/*.json``
- * (keyed by 3-letter country tag). The Road to 56 set is scraped with
- * ``--mod-path <Rt56 mod dir>``; its images live under ``/assets_rt56`` and
- * its map under ``/maps/road_to_56.geojson``. Kaiserreich, the three
+ * (keyed by 3-letter country tag). Road to 56 comes in two versions, plain and
+ * with TommyKay's sub-mods (``mapVersions.ts``): one map, but own nations and
+ * focus trees, made by ``web/scripts/build-nation-panels.mjs``. Kaiserreich, the three
  * modern-day variants (Millennium Dawn / Novum Vexillum / The Fire Rises)
  * and the historical quartet (Their Finest Bruh / Hearts of Oak 2 /
  * Horstorical / BFFU) follow the same pattern. The modern variants share
@@ -27,6 +27,7 @@
 
 import type { DrawnMap } from "@/lib/customMaps/gameMap";
 import { mapAddress } from "@/lib/customMaps/savedMap";
+import type { MapVersion } from "@/lib/mapVersions";
 import { modeOption } from "@/lib/scheduleOptions";
 
 /** Party share map keyed by the game's own party keys — the four vanilla
@@ -126,6 +127,8 @@ export interface CountryScenarioData {
 
 export const VANILLA_1936_LABEL = "Vanilla";
 export const ROAD_TO_56_LABEL = "Road to 56";
+/** With the Roleplay sub-mod and TommyKay's on top. */
+export const ROAD_TO_56_TK_LABEL = "Road to 56 (TK)";
 export const KAISERREICH_LABEL = "Kaiserreich";
 export const MODERN_MD_LABEL = "Millennium Dawn";
 export const MODERN_NV_LABEL = "Novum Vexillum";
@@ -143,6 +146,7 @@ export const HISTORICAL_GROUP_LABEL = "Historical";
 export type ModeScenarioId =
   | "vanilla_1936"
   | "road_to_56"
+  | "road_to_56_tk"
   | "kaiserreich"
   | "modern_md"
   | "modern_nv"
@@ -163,9 +167,7 @@ export type ScenarioGroup = "classic" | "modern" | "historical";
 /**
  * Scenarios selectable on the dashboard. Each entry names the generated
  * nation map (``scripts/svg_to_geojson.py``)
- * and a display label. Both datasets come from ``scripts/hoi4_scraper.py`` —
- * The Road to 56 set is scraped with ``--mod-path <rt56 dir>`` and its assets
- * live under ``/assets_rt56`` (never regenerate either JSON by hand).
+ * and a display label.
  */
 
 /**
@@ -320,6 +322,11 @@ export const SCENARIOS: Record<ModeScenarioId, ScenarioDefinition> = {
     label: ROAD_TO_56_LABEL,
     mapUrl: "/maps/road_to_56.geojson",
   },
+  road_to_56_tk: {
+    id: "road_to_56_tk",
+    label: ROAD_TO_56_TK_LABEL,
+    mapUrl: "/maps/road_to_56.geojson",
+  },
   kaiserreich: {
     id: "kaiserreich",
     label: KAISERREICH_LABEL,
@@ -438,6 +445,8 @@ export function scenarioGroupOf(id: ScenarioId): ScenarioGroup | undefined {
 const MODE_ALIASES: Record<ModeScenarioId, string[]> = {
   vanilla_1936: ["vanilla", "historical"],
   road_to_56: ["road to 56", "r56", "roleplay"],
+  // Picked by the game's mods, never by its mode.
+  road_to_56_tk: [],
   kaiserreich: ["kaiserreich", "kr"],
   modern_md: ["millennium dawn"],
   modern_nv: ["novum vexillum"],
@@ -474,9 +483,9 @@ export function scenarioIdFromMode(mode: string | null | undefined): ScenarioId 
   return null;
 }
 
-/** The map a game is played on: its host's own, else its mode's. */
-export function scenarioIdOf(game: { mode: string | null; custom_map?: DrawnMap | null }): ScenarioId | null {
-  return game.custom_map ? customScenario(game.custom_map) : scenarioIdFromMode(game.mode);
+/** The map a game is played on: its host's own, else its mode's, in the version of its mods. */
+export function scenarioIdOf(game: { mode: string | null; custom_map?: DrawnMap | null; version?: MapVersion | null }): ScenarioId | null {
+  return game.custom_map ? customScenario(game.custom_map) : (game.version?.id ?? scenarioIdFromMode(game.mode));
 }
 
 // --- Small, dependency-free image helpers ---------------------------------

@@ -5,6 +5,115 @@ HOI4's own: the nation's real tree, to drag and zoom, with a description box
 for every focus. Steps 1 (the reader) and 2 (the window, Road to 56 only) are
 live since 24 Dec 2026.
 
+## Compare paths, as it stands on 25 Dec 2026
+
+"Compare" in the focus window puts two paths of a tree side by side, or two
+sets of focuses the player clicks together. All of it is worked out in the
+player's browser; the server only hands out one more file per nation, and only
+when somebody presses the button.
+
+- **What a focus gives** is written down as numbers when the trees are made
+  (`gains.ts`), next to the sentences of the tooltip and from the same script.
+  Anything that has no number is quoted. What depends on the game (chance, a
+  war, somebody's answer) is quoted under "Depends on your game" and never
+  added.
+- **Adding up** (`addUp.ts`) does the focuses in an order the game allows and
+  keeps track of what the nation has: a spirit that takes the place of another
+  counts once, a law replaces the law before it, a new leader brings their own
+  traits. What ends by itself is shown apart from what stays.
+- **Paths that can't go together** (`focusOrder.ts`): besides the tree's own
+  "mutually exclusive" there are focuses that only a condition keeps apart, and
+  sister paths of different ideologies. Of those one is taken, and the others
+  can be chosen under "choices on the way".
+- **Time** is for the path and for everything in the tree that still fits with
+  it. A focus waits for its start date, or for the days the mod wants after
+  another one. A focus nobody picks (an event or another nation completes it)
+  takes no time.
+- **What a focus asks for** is there by then: a spirit it wants counts as held, so
+  that "riots become smaller" is a gain. The page says so where it does that.
+- **Dangers** (`dangers.ts`): civil war, becoming a puppet, being annexed, lost
+  land, being attacked and going to war. Events and decisions are followed
+  three steps from the focus. It says what can happen, not how likely it is.
+- No score and no "best path": which numbers matter is up to the player.
+- **What is only shown doesn't count.** Mods often show what a decision or an
+  answer would bring (`effect_tooltip`). That is quoted, never added.
+- **Order and room.** Before a focus come those that bring about what it asks
+  for, complete it, or could not be done any more after it; a spirit with an end
+  day that has to be gone is waited for, and what starts such a clock goes first.
+  Focuses for one government are done together. A state gets no more levels of a
+  building than fit, and the window says how many were left out.
+- **What goes again.** A spirit ends with its days, with its `cancel`, or when it
+  isn't `available` any more (a land reform only lasts under a communist
+  government). A party can't fall below 0% or rise above 100%, and what it wins
+  the others lose, each by its size. The last part is assumed: the game's files
+  don't say how the others shrink, and nobody has checked it in a running game.
+- **Flags for the kind of government** (`KR_is_socialist` in Kaiserreich) are read
+  from what the mod does when the ruling party changes.
+- **Numbers a mod works out itself** (Old World Blues, Millennium Dawn) are kept
+  as short sums (`scores.ts`, `scoreSteps.ts`, `sums.ts`) and worked out in the
+  browser from what the chosen focuses did before.
+
+Checked: all 1,481 paths of the 100 trees add up without an impossible focus,
+each in less than a tenth of a second; the Soviet Left and Right Opposition were added up by hand.
+
+**Every other mod** (nothing of it is live yet): the same code read the game
+without mods and 16 mods, with 0 impossible paths and no choice without effect.
+
+| Mod | Nations with a tree | Focuses | Paths | All counted / partly / only quoted (%) | Samples right |
+| --- | --- | --- | --- | --- | --- |
+| Millennium Dawn | 231 | 23,648 | 3,932 | 17 / 62 / 22 | 33/34 |
+| Road to 56 | 100 | 16,168 | 1,456 | 24 / 55 / 21 | 30/32 |
+| Old World Blues | 221 | 13,469 | 958 | 33 / 38 / 29 | 26/27 |
+| Kaiserreich | 109 | 11,455 | 1,019 | 37 / 50 / 13 | 28/31 |
+| The game without mods | 99 | 10,788 | 1,112 | 20 / 54 / 26 | 28/28 |
+| Equestria at War | 155 | 8,608 | 1,246 | 37 / 42 / 21 | 26/26 |
+| 1939 Europe vs. 2026 Africa | 49 | 6,073 | 398 | 25 / 64 / 11 | 15/15 |
+| Novum Vexillum | 163 | 4,864 | 2,649 | 45 / 36 / 19 | 21/23 |
+| Their Finest Bruh | 38 | 4,558 | 367 | 23 / 56 / 20 | 20/20 |
+| Their Finest Cope | 38 | 4,203 | 345 | 23 / 58 / 19 | 16/17 |
+| BFFU 2 | 41 | 4,159 | 288 | 24 / 61 / 15 | 14/17 |
+| Great War Redux | 99 | 3,691 | 795 | 25 / 53 / 23 | 20/22 |
+| Lord of the Rings | 35 | 3,297 | 346 | 33 / 31 / 36 | 21/22 |
+| Hearts of Oak 2 | 47 | 2,488 | 181 | 17 / 68 / 14 | 19/19 |
+| The Great War | 70 | 2,420 | 792 | 38 / 40 / 21 | 17/17 |
+| Horstorical | 22 | 1,953 | 118 | 40 / 45 / 15 | 13/16 |
+| The Great Curfuffle | 21 | 1,067 | 114 | 69 / 25 / 7 | 16/18 |
+| The Fire Rises | 6 | 242 | 19 | 2 / 83 / 14 | 17/22 |
+
+"Samples right": focuses and paths compared with the mod's script by independent
+checkers in four rounds (380 of 406); nearly all that was wrong was fixed
+afterwards, together with most of what playing every path of every mod brought up.
+A focus is "partly" counted when some of it can't be a number (an event with several answers,
+a decision it unlocks, a war).
+
+Limits: it counts from the first day of the scenario; an event counts only when
+it has a single choice, the others are named; a danger more than three steps away
+isn't found. Whether a focus can be started at all (a war, land it asks for)
+stands in its own window and isn't checked by the sum. Only the tree a
+nation has on day one is read, not one it is given later (`load_focus_tree`).
+What a mod sets anew every day, such as the budget in Millennium Dawn, is
+quoted.
+
+## The two versions of Road to 56, as they stand on 25 Dec 2026
+
+Sub-mods change nations and focus trees but not the map, so Road to 56 has one
+map and two sets of nations and trees: plain, and with TommyKay's sub-mod (which
+needs the Roleplay one).
+
+- **Which one a game gets** follows from its own mod list (`mapVersions.ts`): with
+  TommyKay's sub-mod in it, the TK one, else the plain one. Nobody has to choose
+  anything. Other mods in the list are named in the focus window ("This game also
+  has …, which can change it"). The Great Game always has the TK one.
+- **Nation panels** come from the same reader as the trees
+  (`web/scripts/build-nation-panels.mjs`, a few seconds), no longer from the old
+  scraper. Next to a real save of day one they are right for 85 of 100 nations'
+  army sizes (54 before), 86 for spirits (58), 99 for war support (83) and 85 for
+  stability (66).
+- **When one of the mods updates on Steam:** `node scripts/build-nation-panels.mjs`
+  and `node scripts/build-focus-trees.mjs`, in `web/`. Not two at the same time.
+- **Size:** 99 MB of files in `web/public/maps/focus/`, about 40 MB more than
+  before. They are only handed out one nation at a time.
+
 ## Sections, as they stand on 24 Dec 2026
 
 The list on the left sorts every tree into Politics, Economy, Army, Navy, Air,
@@ -28,9 +137,9 @@ ideology.
 ## Step 2 as it stands on 24 Dec 2026
 
 - **Files:** `web/scripts/build-focus-trees.mjs` writes one file per nation and
-  one small picture per icon into `web/public/maps/focus/` (41 MB in all), and
+  one small picture per icon into `web/public/maps/focus/` (for the sizes, see the two versions above), and
   the list of them into `web/src/data/focusTrees/`. Run it again, from `web`,
-  when a mod updates: `node scripts/build-focus-trees.mjs road_to_56`.
+  when a mod updates: `node scripts/build-focus-trees.mjs`.
 - **Window:** `web/src/components/focus/`, with the moving, drawing and
   searching in `web/src/lib/focusTrees/`.
 - **Compared with the real game**, side by side, on Germany's tree. The hover
@@ -162,7 +271,7 @@ the site only hands out finished files, like the maps and flags today.
 | **1. Reader** | Trees, positions, texts, rewards, for Road to 56 | A list of focuses matches the game's own tooltips, checked against screenshots |
 | **2. Window** | Button and window on the live map, Road to 56 only | It looks right on PC and phone, and Render's traffic is measured in a real game |
 | **Sections** | The army, economy, politics … of every tree, and its political paths | The mod's own buttons agree, and the majors are checked by hand |
-| **Compare paths** | Two paths side by side: everything each one gives | The sums match the game for paths added up by hand |
+| **Compare paths** | Two paths side by side: everything each one gives, how long it takes, what can go wrong | The sums match the game for paths added up by hand |
 | **3. Other built-in maps** | One at a time, The Fire Rises last | Each passes the same checks |
 | **4. Custom maps** | Trees from the mod library; on a map made from a save, finished focuses are marked | A host's map has trees without extra work |
 

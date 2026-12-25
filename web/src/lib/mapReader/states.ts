@@ -17,6 +17,8 @@ export interface StateDefinition {
   /** Value of that city in victory points. */
   victoryPoints: number;
   buildings: Record<string, number>;
+  /** "Province building" → level, of ports and forts. */
+  inProvinces: Record<string, number>;
   resources: Record<string, number>;
   category: string | null;
   landmarks: { building: string; province: number }[];
@@ -39,6 +41,8 @@ function applyHistory(state: StateDefinition, history: Block, cities: Map<number
         if (level instanceof Block && building !== null && /^\d+$/.test(building)) {
           for (const name of level.keys) {
             if (name?.startsWith("landmark_")) state.landmarks.push({ building: name, province: Number(building) });
+            const own = level.number(name ?? "");
+            if (own !== undefined) state.inProvinces[`${building} ${name}`] = own;
           }
         }
         const amount = asNumber(level);
@@ -96,6 +100,7 @@ export async function loadStates(files: GameFiles, date = "1936.1.1"): Promise<M
         mainProvince: null,
         victoryPoints: 0,
         buildings: {},
+        inProvinces: {},
         resources: {},
         category: block.text("state_category") ?? null,
         landmarks: [],

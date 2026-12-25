@@ -7,6 +7,7 @@ import { settled, wordsForCondition } from "./conditionKinds.ts";
 import { conditionScope } from "./conditionScopes.ts";
 import { EFFECT_KINDS, effectScope, SILENT_EFFECTS } from "./effectKinds.ts";
 import { FocusMemory, verdict } from "./focusMemory.ts";
+import type { GainNotes } from "./gains.ts";
 import { LineIcons } from "./lineIcons.ts";
 import type { Lookups } from "./lookups.ts";
 import { toLines, type Fillings, type Scope, type TipLine, type Tooltip } from "./tooltip.ts";
@@ -34,7 +35,7 @@ export interface Here {
 }
 
 /** One part of an `if` chain; the `else` has no limit. */
-interface Choice {
+export interface Choice {
   limit: Block | undefined;
   block: Block;
 }
@@ -72,6 +73,9 @@ export class Words {
   readonly missing = new Map<string, number>();
   /** What the script of the present focus has worked out so far. */
   readonly memory: FocusMemory;
+  /** Takes down what is gained, next to what is said. Only while a tree is
+   * read for adding up. */
+  notes: GainNotes | null = null;
   /** Hidden instructions followed so far in the present focus. */
   private followed = 0;
 
@@ -171,9 +175,16 @@ export class Words {
     return lines;
   }
 
+  /** What each of these says, which may or may not happen. */
+  perhaps(parts: readonly (() => TipLine[])[]): TipLine[][] {
+    const read = () => this.memory.suppose(parts);
+    return this.notes ? this.notes.unsure(read) : read();
+  }
+
   /** Of `if`, `else_if` and `else` one happens. Where the reader can't tell
    * which, the conditions themselves are put into words. */
   private choose(chain: readonly Choice[], here: Here): TipLine[] {
+    if (this.notes?.on) return this.notes.choose(chain, here);
     const open: Choice[] = [];
     /** Whether one of the open ones happens for sure. */
     let complete = false;
@@ -203,7 +214,7 @@ export class Words {
   }
 
   /** "If: … Then: … Otherwise: …" for choices that may each be the one. */
-  private alternatives(open: readonly Choice[], outcomes: readonly TipLine[][], here: Here): TipLine[] {
+  alternatives(open: readonly Choice[], outcomes: readonly TipLine[][], here: Here): TipLine[] {
     const deeper: Here = { ...here, depth: here.depth + 1 };
     const said: TipLine[] = [];
     // Of a choice the player sees nothing of, only that it must not apply.
@@ -228,10 +239,14 @@ export class Words {
   private effect(key: string, value: Value, here: Here): TipLine[] {
     const kind = key.toLowerCase();
     if (here.hidden) this.followed++;
-    if (SILENT_EFFECTS.has(kind)) return [];
+    if (SILENT_EFFECTS.has(kind)) {
+      this.notes?.flag(kind, value, here);
+      return [];
+    }
     const words = EFFECT_KINDS[kind];
     if (words) {
-      const lines = words(value, here, this, key);
+      const read = () => words(value, here, this, key);
+      const lines = this.notes ? this.notes.follow(kind, value, here, read) : read();
       if (!lines) return [this.unknown(key, here)];
       return here.hidden || lines.length === 0 ? lines : [LineIcons.put(lines[0], this.icons.effect(kind, value)), ...lines.slice(1)];
     }
@@ -244,7 +259,10 @@ export class Words {
     }
     if (value instanceof Block) {
       const step = effectScope(key, value, here, this);
-      if (step) return this.into(step, value, here, (block, inner) => this.effects(block, inner, step.skip));
+      if (step) {
+        const read = () => this.into(step, value, here, (block, inner) => this.effects(block, inner, step.skip));
+        return this.notes ? this.notes.into(step, kind, value, here, read) : read();
+      }
     }
     return [this.unknown(key, here)];
   }
@@ -460,7 +478,7 @@ const STEERING: ReadonlySet<string> = new Set(["limit"]);
 
 /** Everything in a block, one after the other. An `else` may also sit inside
  * its own `if`; it then comes after it, where others write it. */
-function* chained(block: Block): IterableIterator<[string, Value]> {
+export function* chained(block: Block): IterableIterator<[string, Value]> {
   for (const [key, value] of block.entries()) {
     if (key === null) continue;
     const elses = value instanceof Block && /^(if|else_if)$/i.test(key) ? elsesOf(value) : null;

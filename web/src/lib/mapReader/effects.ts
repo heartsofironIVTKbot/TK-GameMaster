@@ -72,14 +72,14 @@ const TOOLTIP = /^\s*\$([A-Za-z0-9_]+)\$:?\s*\$RIGHT\|(.)=([^$]*)\$/;
 /** The keys of the texts that say what an effect is called, the best first. */
 export function labelKeys(key: string, loc: Localisation): string[] {
   const own = TOOLTIP.exec(loc.raw(`${key}_tt`) ?? "")?.[1];
-  return [...(own ? [own] : []), `MODIFIER_${key.toUpperCase()}`];
+  return [...(own ? [own] : []), `MODIFIER_${key.toUpperCase()}`, `modifier_${key}`];
 }
 
 const isWorse = (key: string) => WORSE_WHEN_HIGHER.has(key) || WORSE_ENDINGS.test(key) || WORSE_STARTS.test(key);
 
 function describe(key: string, loc: Localisation): Omit<Effect, "value"> | null {
   // A few labels have a place for the number, which we write ourselves.
-  const named = loc.get(`MODIFIER_${key.toUpperCase()}`)?.replace(/:?\s*\$[A-Z]+(?:\|[^$]*)?\$%*$/, "");
+  const named = (loc.get(`MODIFIER_${key.toUpperCase()}`) ?? loc.get(`modifier_${key}`))?.replace(/:?\s*\$[A-Z]+(?:\|[^$]*)?\$%*$/, "");
   const tooltip = TOOLTIP.exec(loc.raw(`${key}_tt`) ?? "");
   if (tooltip) {
     const [, labelKey, flag, format] = tooltip;

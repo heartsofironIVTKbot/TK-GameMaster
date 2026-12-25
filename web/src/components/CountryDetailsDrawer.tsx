@@ -31,6 +31,8 @@ interface CountryDetailsDrawerProps {
   minimized: boolean;
   /** Active scenario id (drives the scraped country data lookup). */
   scenarioId: ScenarioId;
+  /** Mods of the game that the map's data doesn't have. */
+  otherMods?: string[];
   onToggleMinimized: () => void;
   /** Close the panel (clears the selection). */
   onClose: () => void;
@@ -58,6 +60,7 @@ export default function CountryDetailsDrawer({
   ownerLabel,
   minimized,
   scenarioId = DEFAULT_SCENARIO,
+  otherMods,
   onToggleMinimized,
   onClose,
   statusTag,
@@ -169,6 +172,7 @@ export default function CountryDetailsDrawer({
           tag={selected.tag}
           nation={scenario.name}
           flagUrl={scenario.flagUrl || `/assets/flags/${scenario.tag}.png`}
+          otherMods={otherMods}
           className="h-8 shrink-0 px-3 sm:mx-4 sm:mt-4 sm:h-9 sm:flex-1"
         />
       </div>

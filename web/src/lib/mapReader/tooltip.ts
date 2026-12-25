@@ -6,9 +6,12 @@ import { holds, holdsForAbsent, type Answer, type World } from "./conditions.ts"
 import { plainName, type ScriptedText } from "./definitions.ts";
 import { effectValues, type Effect } from "./effects.ts";
 import { modifierText } from "./modifierWords.ts";
+import { COLOR_LETTER, formatNumber, paint } from "./numbers.ts";
 import type { SaveCountry, SaveFaction, SaveState } from "./saveData.ts";
 import { finishText } from "./scriptedText.ts";
 import { textIcon } from "./sprites.ts";
+
+export { formatNumber, paint };
 
 /** One line as players read it. The text keeps the game's color codes
  * (§Y…§!) and its icons (£{pol_power}), which the page turns into colors and
@@ -79,7 +82,6 @@ const COMMAND = /\[([^[\]]*)\]/g;
 const PICTURES = /£([A-Za-z0-9_|]+)(?:£(?![A-Za-z0-9_]))?|@[A-Z][A-Z0-9]{2}/g;
 /** `@$TAG$`: a flag again, chosen by a filling. */
 const FLAG_PLACE = /@\$[A-Za-z0-9_]+\$/g;
-const COLOR_LETTER = /[YHGRBWLTCOgbt]/;
 /** `some_variable:owner`, but not `var:faction_leader`. */
 const STEP = /^(?!var:\w+$)((?:var:)?[\w.@^]+):(owner|controller|overlord|capital|faction_leader)$/i;
 const UNKNOWN: Filled = { text: "", sure: false };
@@ -98,38 +100,6 @@ const HALF_COUNTER = new RegExp(`(\\([^()${GAP}]*[^()${GAP}\\s]),\\s*(?:§.)*cur
 const LAST_COUNTER = new RegExp(`(?:([.!](?:§!)?)\\s*|\\s*(?:\\n|\\\\n)\\s*)(?:§.)*(?:we |you |they )?current(?:ly)?\\b[^.\\n\\\\]*${GAP}[^.\\n\\\\]*\\.?(?=$|\\n|\\\\n)`, "gi");
 
 export type Fillings = Readonly<Record<string, string | number | undefined>>;
-
-/** A number the way the game's `|+=%1` style codes ask for it: + green when
- * positive (- the other way around), = with its sign, % as a percentage,
- * %% with a percent sign only, * with K and M for thousands and millions, a
- * digit for the decimals, a letter for the color. */
-export function formatNumber(value: number, format = ""): string {
-  const percent = format.includes("%%") ? "sign" : format.includes("%") ? "times" : null;
-  const digits = /\d/.exec(format)?.[0];
-  const full = percent === "times" ? value * 100 : value;
-  const [size, unit] = !format.includes("*") || Math.abs(full) < 1000 ? [1, ""] : Math.abs(full) < 1e6 ? [1000, "K"] : [1e6, "M"];
-  const shown = full / size;
-  const decimals = digits === undefined ? 2 : Number(digits);
-  let text = rounded(Math.abs(shown), decimals);
-  if (text.includes(".")) text = text.replace(/\.?0+$/, "");
-  const zero = Number(text) === 0;
-  // A plus sign only where the game writes one; a minus always.
-  const sign = zero ? "" : value < 0 ? "-" : format.includes("=") ? "+" : "";
-  const whole = `${sign}${text.replace(/\B(?=(\d{3})+(?!\d))/g, text.includes(".") ? "" : ",")}${unit}${percent ? "%" : ""}`;
-  const letter = COLOR_LETTER.exec(format)?.[0];
-  if (/[+-]/.test(format) && !zero) return paint(whole, value > 0 === !format.includes("-") ? "G" : "R");
-  return letter ? paint(whole, letter) : whole;
-}
-
-/** As the game rounds: what is exactly halfway goes to the even digit, 0.25 to
- * 0.2. Halfway there is only at eighths, quarters and the like. */
-function rounded(size: number, decimals: number): string {
-  const halfway = (size * 2 ** (decimals + 1)) % 2 === 1;
-  const below = Math.floor(size * 10 ** decimals);
-  return halfway && below % 2 === 0 ? (below / 10 ** decimals).toFixed(decimals) : size.toFixed(decimals);
-}
-
-export const paint = (text: string, color: string) => (text ? `§${color}${text}§!` : text);
 
 /** "Petr Pavel" or "Zhukov" and not GER_leader or rocketry. */
 const PLAIN_NAME = /\s|^\p{Lu}[\p{L}'’-]*\p{Ll}$/u;

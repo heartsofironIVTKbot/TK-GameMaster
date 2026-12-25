@@ -22,6 +22,15 @@ const QUOTE = 34;
 const BACKSLASH = 92;
 const NEWLINE = 10;
 
+/** Words of the game that mods also write with a capital: `Promote_leader = yes`,
+ * even the base game has a `Focus = x` in Hungary's tree. All in capitals is
+ * something else: a name inside a text. */
+const WITH_CAPITALS: ReadonlyMap<string, string> = new Map([
+  ["LIMIT", "limit"],
+  ...["always", "amount", "autonomous_state", "autonomy_state", "available", "character", "cost", "country_leader", "date", "days", "decision", "flag", "focus", "id", "idea", "ideology", "immediate", "instant_build", "level",
+    "limit", "modifier", "option", "popularity", "promote_leader", "ruling_party", "size", "slot", "target", "trait", "traits", "trigger", "type", "value", "var"].map((word): [string, string] => [word[0].toUpperCase() + word.slice(1), word]),
+]);
+
 function sliceText(bytes: Uint8Array, start: number, end: number): string {
   if (end - start > 64) return decoder.decode(bytes.subarray(start, end));
   let text = "";
@@ -90,6 +99,7 @@ export function parseText(bytes: Uint8Array, want: Want = true, start = 0): Bloc
         if (waiting) {
           // `a = b = c` never happens on purpose; the newest word is the key.
           key = block !== null ? waitingText() : "";
+          if (bytes[waitStart] >= 65 && bytes[waitStart] <= 90 && !waitQuoted) key = WITH_CAPITALS.get(key) ?? key;
           hasKey = true;
           waiting = false;
         }

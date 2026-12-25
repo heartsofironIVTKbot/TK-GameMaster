@@ -75,8 +75,8 @@ replaces ``history/states`` with its own renumbered 1143-state set).
 
 Scenarios that share asset filenames with vanilla should get their own
 asset root and URL prefix (``--output-assets`` / ``--url-prefix``), e.g.
-Road to 56 assets land in ``web/public/assets_rt56`` and the JSON references
-``/assets_rt56/...`` URLs.
+Kaiserreich assets land in ``web/public/assets_kr`` and the JSON references
+``/assets_kr/...`` URLs.
 
 DLC support
 -----------
@@ -100,16 +100,17 @@ Base game only (Vanilla 1936):
         --output-assets web/public/assets ^
         --url-prefix /assets
 
-With the Road to 56 Workshop mod (id 820260968):
+With a Workshop mod, e.g. Kaiserreich (id 1521695605):
 
     py scripts/hoi4_scraper.py ^
         --hoi4-path "C:\\...\\common\\Hearts of Iron IV" ^
-        --mod-path "C:\\...\\mod\\ugc_820260968.mod" ^
-        --output-json web/src/data/scenarios/road_to_56.json ^
-        --output-assets web/public/assets_rt56 ^
-        --url-prefix /assets_rt56
+        --mod-path "C:\\...\\mod\\ugc_1521695605.mod" ^
+        --output-json web/src/data/scenarios/kaiserreich.json ^
+        --output-assets web/public/assets_kr ^
+        --url-prefix /assets_kr
 
-Then regenerate the nation map with::
+Road to 56's nations are no longer made here: it comes in two versions, both
+from ``web/scripts/build-nation-panels.mjs``. Its nation map still is::
 
     py scripts/svg_to_geojson.py ^
         --mapping scripts/road_to_56_mapping.json ^

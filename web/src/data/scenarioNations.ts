@@ -48,6 +48,7 @@ type JsonModule = { default: unknown };
 const LOADERS: Record<ModeScenarioId, () => Promise<JsonModule>> = {
   vanilla_1936: () => import("./scenarios/vanilla_1936.json"),
   road_to_56: () => import("./scenarios/road_to_56.json"),
+  road_to_56_tk: () => import("./scenarios/road_to_56_tk.json"),
   kaiserreich: () => import("./scenarios/kaiserreich.json"),
   modern_md: () => import("./scenarios/modern_md.json"),
   modern_nv: () => import("./scenarios/modern_nv.json"),

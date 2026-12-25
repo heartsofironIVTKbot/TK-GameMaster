@@ -1,4 +1,5 @@
 /* eslint-disable @next/next/no-img-element -- small game pictures, already WebP */
+import { Check } from "lucide-react";
 import { memo } from "react";
 import { cornerOf, ICON, NAME, PLATE } from "@/lib/focusTrees/layout";
 import type { FocusEntry } from "@/lib/focusTrees/types";
@@ -21,13 +22,15 @@ interface FocusNodeProps {
   /** Of those found, the one it is at. */
   current: boolean;
   selected: boolean;
+  /** One of those the player is putting together. */
+  picked: boolean;
   /** The one the Tab key stops at. */
   inTabOrder: boolean;
 }
 
 const SAYS = { done: "completed", open: "can be started", closed: "not available yet" };
 
-function FocusNode({ focus, plate, icon, overlay, found, current, selected, inTabOrder }: FocusNodeProps) {
+function FocusNode({ focus, plate, icon, overlay, found, current, selected, picked, inTabOrder }: FocusNodeProps) {
   const { x, y } = cornerOf(focus);
   const long = focus.name.length > 36;
   return (
@@ -37,7 +40,7 @@ function FocusNode({ focus, plate, icon, overlay, found, current, selected, inTa
       data-focus={focus.id}
       tabIndex={inTabOrder ? 0 : -1}
       aria-label={`${focus.name}, ${SAYS[stateOf(focus)]}`}
-      aria-pressed={selected}
+      aria-pressed={selected || picked}
       className={`group/focus absolute cursor-pointer select-none outline-none transition-opacity duration-150 ${found === false ? "opacity-25" : ""}`}
       style={{ left: x + PLATE.x, top: y + TOP, width: PLATE.width, height: HEIGHT }}
     >
@@ -68,6 +71,11 @@ function FocusNode({ focus, plate, icon, overlay, found, current, selected, inTa
       >
         {focus.name}
       </span>
+      {picked && (
+        <span className="pointer-events-none absolute right-6 top-0 flex size-7 items-center justify-center rounded-full bg-[#ffbd00] shadow-[0_0_0_2px_#1d1a18]">
+          <Check aria-hidden strokeWidth={4} className="size-4 text-[#1d1a18]" />
+        </span>
+      )}
       <span aria-hidden className={`pointer-events-none absolute inset-x-1 bottom-0 h-0.5 bg-[#ffbd00] ${current ? "" : "hidden group-focus-visible/focus:block"}`} />
     </button>
   );

@@ -135,76 +135,78 @@ test("a section is shown whole when it stays readable, otherwise from its top", 
 
 // ─── The built-in maps ──────────────────────────────────────────────────────
 
-const out = new URL("../public/maps/focus/road_to_56/", import.meta.url);
-const files = fs.readdirSync(out);
-const treeOf = (tag) => JSON.parse(fs.readFileSync(new URL(files.find((name) => name.startsWith(tag)), out), "utf8"));
+for (const map of ["road_to_56", "road_to_56_tk"]) {
+  const out = new URL(`../public/maps/focus/${map}/`, import.meta.url);
+  const files = fs.readdirSync(out).filter((name) => !name.includes("-gains-"));
+  const treeOf = (tag) => JSON.parse(fs.readFileSync(new URL(files.find((name) => name.startsWith(tag)), out), "utf8"));
 
-test("Road to 56: every focus of every nation is in a section", () => {
-  for (const file of files) {
-    const { focuses, parts } = JSON.parse(fs.readFileSync(new URL(file, out), "utf8"));
-    const seen = new Set();
-    assert.equal(new Set(parts.map(({ kind }) => kind)).size, parts.length, file);
-    for (const { kind, focuses: own, paths } of parts) {
-      assert.ok(SECTION_NAMES[kind] && own.length > 0, `${file} ${kind}`);
-      const here = new Set(own);
-      assert.equal(here.size, own.length, `${file} ${kind}: no focus twice`);
-      for (const at of own) {
-        assert.ok(focuses[at], `${file} ${kind}: ${at}`);
-        seen.add(at);
+  test(`${map}: every focus of every nation is in a section`, () => {
+    for (const file of files) {
+      const { focuses, parts } = JSON.parse(fs.readFileSync(new URL(file, out), "utf8"));
+      const seen = new Set();
+      assert.equal(new Set(parts.map(({ kind }) => kind)).size, parts.length, file);
+      for (const { kind, focuses: own, paths } of parts) {
+        assert.ok(SECTION_NAMES[kind] && own.length > 0, `${file} ${kind}`);
+        const here = new Set(own);
+        assert.equal(here.size, own.length, `${file} ${kind}: no focus twice`);
+        for (const at of own) {
+          assert.ok(focuses[at], `${file} ${kind}: ${at}`);
+          seen.add(at);
+        }
+        for (const { name, level, focuses: inside } of paths) {
+          assert.ok(name && !name.includes("_") && level >= 0 && inside.length > 0, `${file} ${kind}: ${name}`);
+          assert.ok(inside.every((at) => here.has(at)), `${file} ${kind} ${name}: part of its section`);
+        }
       }
-      for (const { name, level, focuses: inside } of paths) {
-        assert.ok(name && !name.includes("_") && level >= 0 && inside.length > 0, `${file} ${kind}: ${name}`);
-        assert.ok(inside.every((at) => here.has(at)), `${file} ${kind} ${name}: part of its section`);
+      assert.equal(seen.size, focuses.length, file);
+    }
+  });
+
+  test(`${map}: the mod's own buttons lead into the section of that name`, () => {
+    const NAMES = [["politics", /^politics:/i], ["navy", /navy/i], ["air", /air ?force/i], ["army", /army|military|armed forces/i], ["economy", /economy/i]];
+    let checked = 0;
+    for (const file of files) {
+      const { focuses, parts, shortcuts } = JSON.parse(fs.readFileSync(new URL(file, out), "utf8"));
+      for (const { name, to } of shortcuts) {
+        const kind = NAMES.find(([, words]) => words.test(name))?.[0];
+        if (!kind) continue;
+        const at = focuses.findIndex(({ id }) => id === to);
+        assert.ok(part(parts, kind).focuses.includes(at), `${file}: ${name}`);
+        checked++;
       }
     }
-    assert.equal(seen.size, focuses.length, file);
-  }
-});
+    assert.ok(checked >= 40, `${checked} buttons`);
+  });
 
-test("Road to 56: the mod's own buttons lead into the section of that name", () => {
-  const NAMES = [["politics", /^politics:/i], ["navy", /navy/i], ["air", /air ?force/i], ["army", /army|military|armed forces/i], ["economy", /economy/i]];
-  let checked = 0;
-  for (const file of files) {
-    const { focuses, parts, shortcuts } = JSON.parse(fs.readFileSync(new URL(file, out), "utf8"));
-    for (const { name, to } of shortcuts) {
-      const kind = NAMES.find(([, words]) => words.test(name))?.[0];
-      if (!kind) continue;
-      const at = focuses.findIndex(({ id }) => id === to);
-      assert.ok(part(parts, kind).focuses.includes(at), `${file}: ${name}`);
-      checked++;
+  test(`${map}: the big nations' paths are there, each with its ideology`, () => {
+    const ideologyOf = (tag, name) => {
+      const path = part(treeOf(tag).parts, "politics").paths.find((one) => one.name === name);
+      assert.ok(path, `${tag}: ${name}`);
+      return path.ideology;
+    };
+    for (const [tag, name, ideology] of [
+      ["SOV", "The Centre", "communism"], ["SOV", "The Left Opposition", "communism"], ["SOV", "The Right Opposition", "communism"],
+      ["SOV", "Reconvene the Zemsky Sobor", "nonAligned"], ["SOV", "Solidify the Provisional Government", "democratic"], ["SOV", "Beaten, but not Defeated", undefined],
+      ["GER", "Historical", "fascism"], ["GER", "KPD in Coalition", "communism"], ["GER", "The Republik Restored", "democratic"], ["GER", "Coup Hitler", undefined],
+      ["USA", "Continue the New Deal", "democratic"], ["USA", "Suspend the Persecution", "communism"], ["USA", "America First", "fascism"],
+      ["ENG", "Democracy", "democratic"], ["ENG", "Fascism", "fascism"], ["ENG", "Communism", "communism"], ["ENG", "Monarchy", "nonAligned"],
+      ["FRA", "Radicalize the Left", "communism"], ["FRA", map === "road_to_56" ? "Form the Popular Front" : "Keep the System", "democratic"], ["FRA", "Far-Right Leagues", "fascism"], ["FRA", "Action Française", "nonAligned"],
+      ["ITA", "The Popular Front", "communism"], ["ITA", "Italian Socialism", "democratic"], ["ITA", "Convene the Grand Council", "fascism"],
+      ["JAP", "The Red Sun Rises for a New Era", "communism"], ["JAP", "Organize a General Election", "democratic"],
+    ]) assert.equal(ideologyOf(tag, name), ideology, `${tag}: ${name}`);
+    const special = (tag) => part(treeOf(tag).parts, "special").paths.map(({ name }) => name);
+    assert.ok(special("GER").includes("Inner Circle") && special("USA").includes("Congress") && special("SOV").includes("Political Paranoia"));
+    assert.ok(special("ENG").includes("Establish the ABDACOM") && special("ENG").includes("Colonies: Imperialism"));
+    const inSection = (tag, kind, name) => {
+      const { focuses, parts } = treeOf(tag);
+      return part(parts, kind).focuses.some((at) => focuses[at].name === name);
+    };
+    for (const [tag, kind, name] of [
+      ["GER", "air", "Dive Bombers"], ["GER", "navy", "U-Boat Efforts"], ["GER", "army", "Panzergrenadier"], ["GER", "economy", "The Four-Year Plan"],
+      ["ENG", "navy", "Destroyer Focus"], ["ENG", "economy", "The Shadow Scheme"], ["SOV", "army", "Soviet Artillery"], ["SOV", "economy", "Heavy Industry"], ["SOV", "navy", "Submarine Warfare"], ["USA", "economy", "WPA"], ["USA", "air", "Flying Fortresses"],
+    ]) assert.ok(inSection(tag, kind, name), `${tag} ${kind}: ${name}`);
+    for (const [tag, kind, name] of [["ENG", "economy", "Destroyer Focus"], ["ENG", "economy", "Fighter Command"], ["GER", "economy", "Dive Bombers"], ["SOV", "economy", "Sing Katyusha Sing!"]]) {
+      assert.ok(!inSection(tag, kind, name), `${tag}: ${name} is not ${kind}`);
     }
-  }
-  assert.ok(checked >= 40, `${checked} buttons`);
-});
-
-test("Road to 56: the big nations' paths are there, each with its ideology", () => {
-  const ideologyOf = (tag, name) => {
-    const path = part(treeOf(tag).parts, "politics").paths.find((one) => one.name === name);
-    assert.ok(path, `${tag}: ${name}`);
-    return path.ideology;
-  };
-  for (const [tag, name, ideology] of [
-    ["SOV", "The Centre", "communism"], ["SOV", "The Left Opposition", "communism"], ["SOV", "The Right Opposition", "communism"],
-    ["SOV", "Reconvene the Zemsky Sobor", "nonAligned"], ["SOV", "Solidify the Provisional Government", "democratic"], ["SOV", "Beaten, but not Defeated", undefined],
-    ["GER", "Historical", "fascism"], ["GER", "KPD in Coalition", "communism"], ["GER", "The Republik Restored", "democratic"], ["GER", "Coup Hitler", undefined],
-    ["USA", "Continue the New Deal", "democratic"], ["USA", "Suspend the Persecution", "communism"], ["USA", "America First", "fascism"],
-    ["ENG", "Democracy", "democratic"], ["ENG", "Fascism", "fascism"], ["ENG", "Communism", "communism"], ["ENG", "Monarchy", "nonAligned"],
-    ["FRA", "Radicalize the Left", "communism"], ["FRA", "Keep the System", "democratic"], ["FRA", "Far-Right Leagues", "fascism"], ["FRA", "Action Française", "nonAligned"],
-    ["ITA", "The Popular Front", "communism"], ["ITA", "Italian Socialism", "democratic"], ["ITA", "Convene the Grand Council", "fascism"],
-    ["JAP", "The Red Sun Rises for a New Era", "communism"], ["JAP", "Organize a General Election", "democratic"],
-  ]) assert.equal(ideologyOf(tag, name), ideology, `${tag}: ${name}`);
-  const special = (tag) => part(treeOf(tag).parts, "special").paths.map(({ name }) => name);
-  assert.ok(special("GER").includes("Inner Circle") && special("USA").includes("Congress") && special("SOV").includes("Political Paranoia"));
-  assert.ok(special("ENG").includes("Establish the ABDACOM") && special("ENG").includes("Colonies: Imperialism"));
-  const inSection = (tag, kind, name) => {
-    const { focuses, parts } = treeOf(tag);
-    return part(parts, kind).focuses.some((at) => focuses[at].name === name);
-  };
-  for (const [tag, kind, name] of [
-    ["GER", "air", "Dive Bombers"], ["GER", "navy", "U-Boat Efforts"], ["GER", "army", "Panzergrenadier"], ["GER", "economy", "The Four-Year Plan"],
-    ["ENG", "navy", "Destroyer Focus"], ["ENG", "economy", "The Shadow Scheme"], ["SOV", "army", "Soviet Artillery"], ["SOV", "economy", "Heavy Industry"], ["SOV", "navy", "Submarine Warfare"], ["USA", "economy", "WPA"], ["USA", "air", "Flying Fortresses"],
-  ]) assert.ok(inSection(tag, kind, name), `${tag} ${kind}: ${name}`);
-  for (const [tag, kind, name] of [["ENG", "economy", "Destroyer Focus"], ["ENG", "economy", "Fighter Command"], ["GER", "economy", "Dive Bombers"], ["SOV", "economy", "Sing Katyusha Sing!"]]) {
-    assert.ok(!inSection(tag, kind, name), `${tag}: ${name} is not ${kind}`);
-  }
-});
+  });
+}

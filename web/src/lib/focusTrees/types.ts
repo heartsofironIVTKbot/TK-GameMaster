@@ -3,6 +3,7 @@
 import type { Plates } from "../mapReader/focusTrees.ts";
 import type { FocusPart, FocusPath } from "../mapReader/focusParts.ts";
 import type { FocusEntry, NationFocuses } from "../mapReader/focusTexts.ts";
+import type { NationGains } from "../mapReader/gains.ts";
 import type { TipLine } from "../mapReader/tooltip.ts";
 
 export type { FocusEntry, FocusPart, FocusPath, Plates, TipLine };
@@ -25,11 +26,19 @@ export interface TextIcons {
 
 /** One nation's tree. Every picture is a name that `picture` of the source
  * the tree came from turns into an address. */
-export interface FocusTree extends NationFocuses {
+export interface FocusTree extends Omit<NationFocuses, "gains"> {
+  /** The name of the file that says what its focuses add up to. Without one,
+   * its paths can't be compared. */
+  gains?: string;
   /** The plates under the names; "" are the usual ones. */
   plates: Record<string, Plates<string | null>>;
   /** Those the tree uses, the most used first. */
   filterList: FocusFilter[];
   /** Those the tree's texts use. */
+  textIcons: TextIcons;
+}
+
+/** What a nation's focuses add up to: a file of its own. */
+export interface FocusGains extends NationGains {
   textIcons: TextIcons;
 }

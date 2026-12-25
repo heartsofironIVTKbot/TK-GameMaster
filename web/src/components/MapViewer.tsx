@@ -1756,6 +1756,7 @@ export default function MapViewer({
             ownerLabel={ownerLabel}
             minimized={drawerMinimized}
             scenarioId={scenarioId}
+            otherMods={games.find((game) => game.thread_id === selectedThread)?.version?.otherMods}
             onToggleMinimized={onToggleDrawer}
             onClose={onCloseDrawer}
           />

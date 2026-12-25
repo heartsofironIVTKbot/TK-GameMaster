@@ -81,7 +81,7 @@ export default function GGNationPanel({
             statusTag={{ label: status.text, className: status.chip }}
             ownerLabel={null}
             minimized={minimized}
-            scenarioId="road_to_56"
+            scenarioId="road_to_56_tk"
             onToggleMinimized={() => setMinimized((value) => !value)}
             onClose={onClose}
           />

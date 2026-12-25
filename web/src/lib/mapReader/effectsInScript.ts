@@ -18,7 +18,7 @@ const MAX_SIZE = 300;
 // sentence of its own, but later lines use their values.
 
 /** `{ x = 5 }` and `{ var = x value = 5 }` both occur. */
-function change(block: Block): { name: string; by: Value | undefined; tooltip: Value | undefined } | null {
+export function change(block: Block): { name: string; by: Value | undefined; tooltip: Value | undefined } | null {
   const tooltip = block.get("tooltip");
   const name = block.text("var") ?? block.text("which") ?? block.text("name");
   if (name !== undefined) return { name, by: block.get("value"), tooltip };
@@ -58,38 +58,36 @@ const setVariable = (temporary: boolean): Kind => (value, here, words) => {
   const what = value instanceof Block ? change(value) : null;
   if (!what) return [];
   const left = before(what.name, temporary, here, words);
-  const known = words.memory.value(what.by, here.scope, here.prev);
-  words.memory.write(what.name, known, temporary, here.scope, here.prev, what.by);
+  const { result: known, guess } = words.memory.guessing(() => words.memory.value(what.by, here.scope, here.prev));
+  words.memory.write(what.name, known, temporary, here.scope, here.prev, what.by, guess);
   return what.tooltip === undefined ? [] : aboutChange(what.tooltip, left, known, here, words);
 };
 
 const changeVariable = (step: keyof typeof STEPS, temporary: boolean): Kind => (value, here, words) => {
   const what = value instanceof Block ? change(value) : null;
   if (!what) return [];
-  const old = before(what.name, temporary, here, words);
-  const by = words.memory.value(what.by, here.scope, here.prev);
+  const { result: [old, by], guess } = words.memory.guessing(() => [before(what.name, temporary, here, words), words.memory.value(what.by, here.scope, here.prev)]);
   const assumed = words.memory.isAssumed(what.name, old, here.scope, here.prev);
   const unclear = assumed && isShare(step, by);
   const result = typeof old === "number" && typeof by === "number" && !unclear ? STEPS[step](old, by) : undefined;
-  words.memory.write(what.name, result, temporary, here.scope, here.prev, assumed ? what.by : undefined);
+  words.memory.write(what.name, result, temporary, here.scope, here.prev, assumed ? what.by : undefined, guess);
   return what.tooltip === undefined ? [] : aboutChange(what.tooltip, old, by, here, words);
 };
 
 const clampVariable = (temporary: boolean): Kind => (value, here, words) => {
   if (!(value instanceof Block)) return [];
   const name = value.text("var") ?? value.text("name") ?? "";
-  const old = before(name, temporary, here, words);
   const edge = (key: string) => (value.get(key) === undefined ? null : numberOf(value.get(key), words, here));
-  const [min, max] = [edge("min"), edge("max")];
+  const { result: { old, min, max }, guess } = words.memory.guessing(() => ({ old: before(name, temporary, here, words), min: edge("min"), max: edge("max") }));
   const known = typeof old === "number" && min !== undefined && max !== undefined;
-  words.memory.write(name, known ? Math.max(min ?? -Infinity, Math.min(max ?? Infinity, old)) : undefined, temporary, here.scope, here.prev);
+  words.memory.write(name, known ? Math.max(min ?? -Infinity, Math.min(max ?? Infinity, old)) : undefined, temporary, here.scope, here.prev, undefined, guess);
   return [];
 };
 
 const roundVariable = (temporary: boolean): Kind => (value, here, words) => {
   const name = asText(value instanceof Block ? value.get("var") : value) ?? "";
-  const old = before(name, temporary, here, words);
-  words.memory.write(name, typeof old === "number" ? Math.round(old) : undefined, temporary, here.scope, here.prev);
+  const { result: old, guess } = words.memory.guessing(() => before(name, temporary, here, words));
+  words.memory.write(name, typeof old === "number" ? Math.round(old) : undefined, temporary, here.scope, here.prev, undefined, guess);
   return [];
 };
 
@@ -250,7 +248,7 @@ function rounds(block: Block, count: number, begin: (round: number) => Here, wor
 /** Nobody can tell how often or with what: one round, with nothing known
  * about what it is about. */
 function anyRound(block: Block, here: Here, words: Words): TipLine[] {
-  const [lines] = words.memory.suppose([
+  const [lines] = words.perhaps([
     () => {
       for (const name of [block.text("value") ?? "v", block.text("index") ?? "i"]) words.memory.write(name, undefined, true, here.scope, here.prev);
       return words.effects(block, inside(here), LOOP_WORDS);
@@ -303,7 +301,7 @@ const scopeLoop: Kind = (value, here, words) => {
     });
   }
   const [any, name] = oneOf(items);
-  const [lines] = words.memory.suppose([() => words.effects(value, step(any), LOOP_WORDS)]);
+  const [lines] = words.perhaps([() => words.effects(value, step(any), LOOP_WORDS)]);
   return under(asTitle(title ?? `Every ${name} in a list`), lines, here);
 };
 
@@ -315,7 +313,7 @@ const randomInList: Kind = (value, here, words) => {
   if (!(value instanceof Block)) return null;
   const [scope, name] = oneOf(words.memory.list(value.text("array") ?? "", here.scope, here.prev));
   const inner: Here = { ...inside(here), scope, prev: here.scope, outer: here };
-  const [lines] = words.memory.suppose([() => words.effects(value, inner, LOOP_WORDS)]);
+  const [lines] = words.perhaps([() => words.effects(value, inner, LOOP_WORDS)]);
   if (lines.length === 0) return [];
   const limit = value.block("limit");
   const asked = limit && !here.hidden ? words.conditions(limit, { ...inside(inner), not: false, any: false }) : [];
@@ -333,7 +331,7 @@ const chanceTitle = (share: number, words: Words): string =>
 const random: Kind = (value, here, words) => {
   if (!(value instanceof Block)) return [];
   const chance = numberOf(value.get("chance"), words, here);
-  const [lines] = words.memory.suppose([() => words.effects(value, inside(here), RANDOM_WORDS)]);
+  const [lines] = words.perhaps([() => words.effects(value, inside(here), RANDOM_WORDS)]);
   return under(chance === undefined ? "Perhaps:" : chanceTitle(chance / 100, words), lines, here);
 };
 
@@ -360,7 +358,7 @@ const randomList: Kind = (value, here, words) => {
   const total = weights.reduce<number>((sum, weight) => sum + (weight ?? NaN), 0);
   const shown = options.filter((_option, index) => weights[index] !== 0);
   const deeper = inside(inside(here));
-  const outcomes = words.memory.suppose(shown.map(([, option]) => () => words.effects(option, deeper, RANDOM_WORDS)));
+  const outcomes = words.perhaps(shown.map(([, option]) => () => words.effects(option, deeper, RANDOM_WORDS)));
   if (outcomes.every((lines) => lines.length === 0)) return [];
   const nothing: TipLine[] = [{ depth: deeper.depth, text: words.tip.line("NO_EFFECT")?.text ?? "Nothing happens" }];
   const title = words.tip.line("RANDOM_LIST_EFFECT", { SIZE: shown.length })?.text ?? `One of ${shown.length} options will happen.`;
@@ -400,14 +398,16 @@ const metaEffect: Kind = (value, here, words) => {
   if (!text) return null;
   let known = true;
   const fillings = new Map<string, string>();
-  for (const [name, part] of (value as Block).entries()) {
-    if (name === null || part instanceof Block) continue;
-    fillings.set(name, (asText(part) ?? "").replace(/\[([^[\]]+)\]/g, (_whole, command: string) => {
-      const word = wordFor(command, here, words);
-      known &&= word !== undefined;
-      return word ?? "";
-    }));
-  }
+  const { guess } = words.memory.guessing(() => {
+    for (const [name, part] of (value as Block).entries()) {
+      if (name === null || part instanceof Block) continue;
+      fillings.set(name, (asText(part) ?? "").replace(/\[([^[\]]+)\]/g, (_whole, command: string) => {
+        const word = wordFor(command, here, words);
+        known &&= word !== undefined;
+        return word ?? "";
+      }));
+    }
+  });
   if (!known) return null;
   const put = (word: string) => word.replace(/\[([^[\]]+)\]/g, (whole, name: string) => fillings.get(name) ?? whole);
   const copy = (block: Block): Block => {
@@ -418,7 +418,8 @@ const metaEffect: Kind = (value, here, words) => {
     }
     return filled;
   };
-  return words.effects(copy(text), here);
+  const filled = copy(text);
+  return guess ? words.perhaps([() => words.effects(filled, here)])[0] : words.effects(filled, here);
 };
 
 // ---- Sentences of the mod itself.
@@ -468,7 +469,7 @@ function delay(block: Block, here: Here, words: Words): string {
 }
 
 /** An event speaks of its sender as FROM and of who gets it as ROOT. */
-function asReceiver<T>(here: Here, words: Words, read: () => T): T {
+export function asReceiver<T>(here: Here, words: Words, read: () => T): T {
   const before = [words.memory.from, words.tip.receiver];
   [words.memory.from, words.tip.receiver] = [words.tip.rootScope, here.scope.kind === "country" ? here.scope : null];
   const found = read();
@@ -526,7 +527,7 @@ const eventOption: Kind = (value, here, words) => {
   if (!option) return [{ depth: here.depth, text: "What a choice in an event does.", unsure: true }];
   return asReceiver(here, words, () => words.effects(option, here, OPTION_WORDS));
 };
-const OPTION_WORDS: ReadonlySet<string> = new Set(["name", "ai_chance", "trigger", "original_recipient_only", "exclusive", "fire_for_sender"]);
+export const OPTION_WORDS: ReadonlySet<string> = new Set(["name", "ai_chance", "trigger", "original_recipient_only", "exclusive", "fire_for_sender"]);
 
 /** Everyone a list of `is_character = x` allows, by name. */
 const characterList: Kind = (value, here, words) => {
@@ -563,7 +564,7 @@ const unlockDecision: Kind = (value, here, words) => {
   if (!chosen) return lines;
   const deeper = inside(here);
   const add = (title: string, block: Block | undefined) => {
-    const [found] = words.memory.suppose([() => (block ? words.effects(block, inside(deeper)) : NOTHING)]);
+    const [found] = words.perhaps([() => (block ? words.effects(block, inside(deeper)) : NOTHING)]);
     lines.push(...under(words.tip.line(title)?.text ?? "", found, deeper));
   };
   if (value.text("show_effect_tooltip") === "yes") {
@@ -591,7 +592,8 @@ const shortenFocus: Kind = (value, here, words) => {
   const cost = numberOf(value.get("cost"), words, here);
   const names = value.all("focus").flatMap(focusesIn).map((id) => focusName(id, here, words));
   if (cost === undefined || names.length === 0) return null;
-  const [ending, days] = [cost < 0 ? "_NEGATIVE" : "", Math.abs(cost) * 7];
+  // A focus costs weeks, but it gets cheaper by days.
+  const [ending, days] = [cost < 0 ? "_NEGATIVE" : "", Math.abs(cost)];
   if (names.length === 1) return words.say(`REDUCE_FOCUS_DAYS_EFFECT${ending}`, { FOCUS: names[0], DAYS: days }, here);
   const title = words.say(`REDUCE_FOCUS_DAYS_MULTIPLE_HEADER${ending}`, { DAYS: days }, here);
   return title && [...title, ...names.map((name) => ({ depth: here.depth + 1, text: paint(name, "Y") }))];

@@ -5,12 +5,16 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useDeferredValue, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import { preload } from "react-dom";
+import { addUp } from "@/lib/focusTrees/addUp";
 import { drawnPart, lookAt, NO_COVER, sameBox, type Cover, type Size } from "@/lib/focusTrees/camera";
+import { dateAfter, firstChoices, spanOf } from "@/lib/focusTrees/compare";
 import { boundsOf, boxOf, cornerOf, ICON, linesOf, nextTo, rivalsOf, touches, type Box, type Direction } from "@/lib/focusTrees/layout";
+import { Picker } from "@/lib/focusTrees/pick";
 import { indexOf, search, withFilters } from "@/lib/focusTrees/search";
 import { focusesIn, mainPiece, type Section } from "@/lib/focusTrees/sections";
 import { Stage } from "@/lib/focusTrees/stage";
 import type { FocusEntry, FocusTree } from "@/lib/focusTrees/types";
+import FocusCompare, { useFocusGains, type Side } from "./FocusCompare";
 import FocusDetails from "./FocusDetails";
 import { stateOf } from "./FocusFacts";
 import FocusFilters, { FilterIcon } from "./FocusFilters";
@@ -20,10 +24,13 @@ import FocusSections from "./FocusSections";
 import FocusTip from "./FocusTip";
 import { BAR, CORNERS, FRAME, LOOK, PANEL, SEARCH, TYPEWRITER } from "./look";
 import MiniMap, { type MiniMapHandle } from "./MiniMap";
+import PickBar from "./PickBar";
 import { IconsInTexts } from "./TipText";
 
 interface FocusTreeViewProps {
   tree: FocusTree;
+  /** Address of the tree's file; what its focuses add up to is next to it. */
+  file: string;
   picture: (name: string) => string;
   nation: string;
   /** Which moment of which mod the tree shows. */
@@ -66,7 +73,7 @@ function startOf({ opensAt, focuses }: FocusTree): { x: number; y: number } {
   return row[Math.floor((row.length - 1) / 2)] ?? { x: 0, y: 0 };
 }
 
-export default function FocusTreeView({ tree, picture, nation, note, flagUrl, back, onClose }: FocusTreeViewProps) {
+export default function FocusTreeView({ tree, file, picture, nation, note, flagUrl, back, onClose }: FocusTreeViewProps) {
   const { focuses, plates } = tree;
   const textIcons = useMemo(() => ({ ...tree.textIcons, sheet: picture(tree.textIcons.sheet) }), [tree.textIcons, picture]);
   // Here before the first box with icons opens.
@@ -214,6 +221,75 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
     // Not under the list of sections, which is above the tree on a phone.
     if (main) stage.current?.show(main.box, middleOf(main.top), isNarrow() ? 0 : SECTIONS_WIDTH);
   };
+
+  // ─── Comparing paths ─────────────────────────────────────────────────────
+  const [comparing, setComparing] = useState(false);
+  const [sides, setSides] = useState<[Side, Side] | null>(null);
+  /** The side whose focuses are being clicked together on the tree. */
+  const [picking, setPicking] = useState<number | null>(null);
+  /** Clicked, but ruled out by one that is picked. */
+  const [clash, setClash] = useState<{ wanted: string; instead: string } | null>(null);
+  const [gains, retryGains] = useFocusGains(file, tree.gains, sides !== null);
+  const picker = useMemo(() => (typeof gains === "string" ? new Picker(focuses) : new Picker(focuses, gains.order.rivals, gains.order.needs)), [focuses, gains]);
+  const compareButton = useRef<HTMLButtonElement | null>(null);
+  const changeSide = (at: number, next: Partial<Side>) => setSides((now) => now && [at === 0 ? { ...now[0], ...next } : now[0], at === 1 ? { ...now[1], ...next } : now[1]]);
+  const compare = () => {
+    const first = firstChoices(tree.parts, section);
+    if (!sides) setSides([{ choice: first[0], preferred: [], own: new Set() }, { choice: first[1], preferred: [], own: new Set() }]);
+    // Whoever looks at a path by now means that one.
+    else if (section?.path !== undefined && ![sides[0].choice, sides[1].choice].includes(first[0])) changeSide(0, { choice: first[0], preferred: [] });
+    showDetails(null);
+    setFiltersOpen(false);
+    setComparing(true);
+  };
+  const stopComparing = () => {
+    setComparing(false);
+    // Only there again once the window over it is gone.
+    requestAnimationFrame(() => compareButton.current?.focus());
+  };
+  const pick = (side: number, from: readonly string[]) => {
+    changeSide(side, { own: new Set(from) });
+    setPicking(side);
+    setComparing(false);
+    setClash(null);
+    requestAnimationFrame(() => toKeyboard(active));
+  };
+  const own = picking === null ? null : (sides?.[picking].own ?? null);
+  const stopPicking = () => {
+    // Without a single one there is nothing to show.
+    if (picking !== null && own?.size) changeSide(picking, { choice: "own", preferred: [] });
+    setPicking(null);
+    setClash(null);
+    setComparing(true);
+  };
+  /** With what it needs, or away with all that hangs on it. */
+  const togglePick = (id: string, swap = false) => {
+    if (picking === null || !own) return;
+    setActive(id);
+    setClash(null);
+    if (own.has(id)) return changeSide(picking, { own: picker.without(id, own) });
+    const next = picker.withNeeds([...own, id]);
+    const against = [...next].find((one) => !own.has(one) && [...picker.rivalsOf(one)].some((rival) => own.has(rival)));
+    if (!against) return changeSide(picking, { own: next });
+    const instead = [...picker.rivalsOf(against)].find((rival) => own.has(rival))!;
+    if (!swap) return setClash({ wanted: id, instead });
+    let left: ReadonlySet<string> = own;
+    for (const one of next) if (!own.has(one)) for (const rival of picker.rivalsOf(one)) if (left.has(rival)) left = picker.without(rival, left);
+    changeSide(picking, { own: new Set(picker.possible(picker.withNeeds([...left, id]), new Set([id])).focuses) });
+  };
+  /** Those that can't be had with what is picked. */
+  const ruledOut = useMemo(() => own && new Set([...own].flatMap((id) => [...picker.rivalsOf(id)]).filter((id) => !own.has(id))), [own, picker]);
+  const pickTime = useMemo(() => {
+    if (!own?.size || typeof gains === "string") return null;
+    const { days } = addUp(focuses, gains, own);
+    const end = dateAfter(gains.start.date, days);
+    return `${spanOf(days)}${end ? `, done on ${end}` : ""}`;
+  }, [own, gains, focuses]);
+  const foundOf = (id: string): boolean | null => {
+    if (own) return own.has(id) || (ruledOut?.has(id) ? false : null);
+    return foundIds ? foundIds.has(id) : inSection && !inSection.has(id) ? false : null;
+  };
+
   const ask = (text: string) => {
     setQuery(text);
     setStep(0);
@@ -271,10 +347,12 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
   };
   /** Esc closes one thing at a time. */
   const goBack = () => {
-    if (filtersOpen) {
+    if (comparing) stopComparing();
+    else if (filtersOpen) {
       setFiltersOpen(false);
       filtersButton.current?.focus();
-    } else if (selected) closeDetails();
+    } else if (picking !== null) stopPicking();
+    else if (selected) closeDetails();
     else if (query || chosen.size) {
       if (steps.current?.contains(document.activeElement)) searchBox.current?.focus();
       ask("");
@@ -310,7 +388,8 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
 
   return (
     // Can hold the keyboard, so that a click on nothing doesn't lose it.
-    <div tabIndex={-1} className="flex h-full flex-col bg-[#1d1a18] text-[#e6dfd0] outline-none" onKeyDown={onKey}>
+    <div tabIndex={-1} className="relative h-full bg-[#1d1a18] text-[#e6dfd0] outline-none" onKeyDown={onKey}>
+      <div inert={comparing} className="flex h-full flex-col">
       <header className="relative z-40 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 sm:px-5" style={BAR}>
         <img src={flagUrl} alt="" className="h-7 w-[42px] shrink-0 object-cover outline outline-1 outline-black/60 sm:h-8 sm:w-12 lg:-order-2" />
         <div className="min-w-0 flex-1 lg:-order-2">
@@ -399,6 +478,11 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
               Filters{chosen.size > 0 && ` (${chosen.size})`}
             </button>
           )}
+          {tree.gains && tree.parts.length > 0 && picking === null && (
+            <button ref={compareButton} type="button" onClick={compare} title="Which path gives more, how long it takes and what can go wrong" className={`h-9 whitespace-nowrap px-3 text-[13.5px] font-medium text-[#f3ecdc] ${BUTTON}`} style={PANEL}>
+              Compare
+            </button>
+          )}
           {filtersOpen && <FocusFilters filters={filters} chosen={chosen} picture={picture} onChange={choose} />}
         </div>
         <div className="hidden shrink-0 sm:flex">
@@ -428,7 +512,9 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
           onClick={(event) => {
             clearTimeout(waiting.current);
             const id = focusUnder(event.target);
-            if (id) select(id);
+            if (picking !== null) {
+              if (id && !stage.current?.dragging) togglePick(id);
+            } else if (id) select(id);
             else showDetails(null);
             setFiltersOpen(false);
           }}
@@ -447,9 +533,10 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
                 plate={plateOf(focus)}
                 icon={iconOf(focus)}
                 overlay={focus.overlay ? picture(focus.overlay) : null}
-                found={foundIds ? foundIds.has(focus.id) : inSection && !inSection.has(focus.id) ? false : null}
+                found={foundOf(focus.id)}
                 selected={focus.id === selected}
                 current={focus.id === hit}
+                picked={own?.has(focus.id) === true}
                 inTabOrder={focus.id === active}
               />
             ))}
@@ -461,13 +548,26 @@ export default function FocusTreeView({ tree, picture, nation, note, flagUrl, ba
           </IconsInTexts>
         )}
         <FocusSections tree={tree} chosen={section} iconOf={iconOf} onChoose={showSection} covered={open !== undefined} />
-        <MiniMap ref={miniMap} focuses={focuses} tree={bounds} found={foundIds ?? inSection} onGo={(point) => stage.current?.goTo(point, { jump: true })} />
+        <MiniMap ref={miniMap} focuses={focuses} tree={bounds} found={own ?? foundIds ?? inSection} onGo={(point) => stage.current?.goTo(point, { jump: true })} />
+        {picking !== null && (
+          <PickBar
+            count={own?.size ?? 0}
+            time={pickTime}
+            clash={clash && { wanted: nameOf(clash.wanted), instead: nameOf(clash.instead), onSwap: () => togglePick(clash.wanted, true) }}
+            onClear={() => changeSide(picking, { own: new Set() })}
+            onDone={stopPicking}
+          />
+        )}
         {open && (
           <IconsInTexts value={textIcons}>
             <FocusDetails focus={open} icon={iconOf(open)} kinds={kindsOf(open)} leadsTo={leadsTo.get(open.id) ?? []} nameOf={nameOf} isDone={isDone} onGo={(id) => select(id, true)} onClose={closeDetails} />
           </IconsInTexts>
         )}
       </div>
+      </div>
+      {comparing && sides && (
+        <FocusCompare tree={tree} gains={gains} picker={picker} picture={picture} nation={nation} sides={sides} onChange={changeSide} onPick={pick} onRetry={retryGains} onClose={stopComparing} />
+      )}
     </div>
   );
 }
