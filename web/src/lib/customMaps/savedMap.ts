@@ -6,7 +6,7 @@ import type { CountryScenarioData, IdeologyInfo, NationalSpirit, NationalSpiritE
 import type { MapCollection, MapFeature } from "../mapReader/customMap.ts";
 import type { Edition } from "../mapEditions/editionTypes.ts";
 import { FINGERPRINT, printOf, type LibraryMod, type LibraryPerson, type LibraryVersion, type StoredPack } from "../modLibrary/libraryTypes.ts";
-import { nameClashes } from "./nationNames.ts";
+import { LONGEST_NAME, nameClashes, plainName } from "./nationNames.ts";
 import { MAP_ID, type GameMap } from "./gameMap.ts";
 import { ICON_PLACE, TAG, TREE_PLACE, TREES_NAME } from "./savedTrees.ts";
 
@@ -15,8 +15,12 @@ export interface SavedNation {
   name: string;
   playable: boolean;
   major: boolean;
+  /** The game's own name, when the host gave it another one. */
+  gameName?: string;
   /** Only when the host picked another one than the game's. */
   color?: string;
+  /** And the game's own then. */
+  gameColor?: string;
 }
 
 export interface MapPart {
@@ -46,6 +50,9 @@ export interface SavedMap {
   pictures: MapPart[];
   /** The same of its focus trees. Maps from before there were any have none. */
   trees?: MapPart[];
+  /** The map whose picture and focus tree files these are, when this one is a
+   * changed copy of it. They stay for as long as a copy is there. */
+  partsOf?: string;
   /** The library copies whose focus icons its trees show. They stay in the
    * library for as long as the map is there. */
   icons?: StoredPack[];
@@ -121,11 +128,16 @@ const numbers = (value: unknown, most: number) =>
 
 function readNations(value: unknown): SavedNation[] {
   const nations = list(value, MAX_NATIONS).map((entry): SavedNation => {
-    const { tag, name, playable, major, color } = record(entry);
+    const { tag, name, gameName, playable, major, color, gameColor } = record(entry);
     if (typeof tag !== "string" || !TAG.test(tag)) return refuse("A nation on this map has a tag that can't be used.");
-    if (typeof name !== "string" || name !== name.trim() || !name || name.length > MAX_NAME) return refuse(`${tag} needs a name of at most ${MAX_NAME} letters.`);
+    if (typeof name !== "string" || name !== name.trim() || !name || name.length > LONGEST_NAME) return refuse(`${tag} needs a name of at most ${LONGEST_NAME} letters.`);
     if (/_coop|^_FILL_|^Filler/.test(name)) return refuse(`${name} is a name GameMaster keeps for itself.`);
-    return { tag, name, playable: playable === true, major: playable === true && major === true, ...(color !== undefined && { color: readColor(color) }) };
+    if (plainName(name) !== name) return refuse(`${tag} has signs in its name that can't be used.`);
+    const before = text(gameName, LONGEST_NAME);
+    return {
+      tag, name, ...(before && before !== name && { gameName: before }), playable: playable === true, major: playable === true && major === true,
+      ...(color !== undefined && { color: readColor(color), ...(gameColor !== undefined && { gameColor: readColor(gameColor) }) }),
+    };
   });
   if (new Set(nations.map((nation) => nation.tag)).size !== nations.length) refuse("Two nations on this map have the same tag.");
   const clash = nameClashes(nations)[0];

@@ -33,10 +33,11 @@ export default function FinishStep({
   onMods: () => void;
   onShowSaved: () => void;
 }) {
-  const { nations, name, rename, justSaved, saved, store, busy, lacking } = maker;
+  const { nations, name, rename, justSaved, saved, store, busy, lacking, editing, untouched } = maker;
   const playable = nations.filter((nation) => nation.playable);
   const majors = playable.filter((nation) => nation.major);
   const replaces = made.replaces?.removable ? made.replaces : null;
+  const staying = editing && !editing.removable ? editing : null;
   if (justSaved) {
     return (
       <div id="save-status" className="gm-plate bg-emerald-950/50 p-5 [--line:color-mix(in_oklab,var(--color-emerald-300)_40%,transparent)]">
@@ -46,8 +47,13 @@ export default function FinishStep({
           {saved?.playable ? "Every host on this server can now pick it under Map when they schedule a game." : "Games on this server can't be played on custom maps yet: they are still being tested."}
         </p>
         <p className="mt-2 text-[13px] text-ink-300">
-          {typeof justSaved.trees === "number" ? `Players can open the focus trees of ${count(justSaved.trees, "nation")} on it.` : `It has no focus trees. ${justSaved.trees}${justSaved.kept ? " The older map is still there too." : ""}`}
+          {typeof justSaved.trees === "number" ? `Players can open the focus trees of ${count(justSaved.trees, "nation")} on it.` : `It has no focus trees. ${justSaved.trees}${justSaved.older === "stays" && !editing ? " The older map is still there too." : ""}`}
         </p>
+        {editing && justSaved.older !== "replaced" && (
+          <p className="mt-2 text-[13px] text-ink-300">
+            {justSaved.older === "stays" ? "The older one is still on the list too." : "Someone changed or removed the older one in the meantime. Their version may be on the list next to yours."}
+          </p>
+        )}
         <div className="mt-4 flex flex-wrap gap-2">
           {saved?.playable && (
             <Link href="/schedule/new" className="gm-btn gm-btn-primary">
@@ -66,10 +72,10 @@ export default function FinishStep({
       id="save-map" className="space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (name.trim() && playable.length > 0 && !busy) store();
+        if (name.trim() && playable.length > 0 && !busy && !(editing && untouched)) store();
       }}
     >
-      <h2 className="gm-title text-[26px]">Name it and save</h2>
+      <h2 className="gm-title text-[26px]">{editing ? "Save the changes" : "Name it and save"}</h2>
       <label className="block">
         <span className="flex items-baseline justify-between text-[13px] font-semibold text-ink-200">
           Name, as players see it
@@ -99,7 +105,7 @@ export default function FinishStep({
           )}
         </Fact>
       </dl>
-      {lacking.paths.length > 0 && (
+      {!editing && lacking.paths.length > 0 && (
         <Note tone="warning" icon={TriangleAlert}>
           <p>
             {lacking.trees.length > 0
@@ -129,8 +135,10 @@ export default function FinishStep({
       <Note tone="info" icon={Info}>
         {replaces ? (
           <p>It takes the place of <b className="font-semibold">{replaces.name}</b> from {day(replaces.addedAt)}. Games already scheduled on that one keep it as it was.</p>
+        ) : staying ? (
+          <p>This becomes a map of yours. <b className="font-semibold">{staying.name}</b> stays on the list too, because {staying.addedBy} saved it.</p>
         ) : (
-          <p>A saved map can&apos;t be changed, so games on it never change either. To fix something later, save it again and remove the old one.</p>
+          <p>Games keep the map as it was when they were scheduled. To change something later, open the saved map and press Change it.</p>
         )}
       </Note>
     </form>

@@ -2,12 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { computePixelWorld, withWorldCopies, type PixelWorld } from "@/components/MapViewer";
-import { PictureShelf } from "@/components/customMaps/pictures";
-import { placeholderFlag, placeholderPortrait } from "@/data/scenarioData";
-import { suggestNations } from "@/lib/customMaps/finishMap";
+import { PictureShelf, SAVED_PICTURES, type Pictures } from "@/components/customMaps/pictures";
+import { customScenario, placeholderFlag, placeholderPortrait } from "@/data/scenarioData";
+import { loadScenarioNations } from "@/data/scenarioNations";
+import { choiceOf, suggestNations, withChoices, type Choice } from "@/lib/customMaps/finishMap";
 import { lookAlikes, onMap } from "@/lib/nationColors";
+import { openSaved, type ShownMap } from "@/lib/customMaps/openSaved";
 import { copiesOf, MAX_NAME, newerMods, type ListedMap, type Recipe, type SavedNation, type SavedScenario } from "@/lib/customMaps/savedMap";
-import { fetchSavedMaps, removeMap, type SavedMaps } from "@/lib/customMaps/savedMapClient";
+import { changeMap, fetchDrawing, fetchSavedMaps, removeMap, type SavedMaps } from "@/lib/customMaps/savedMapClient";
+import type { OlderMap } from "@/lib/customMaps/savedMapRequests";
 import { saveMap, type SavedResult } from "@/lib/customMaps/saveMap";
 import { useModUpdates, type Work } from "@/components/mods/useModUpdates";
 import { droppedEntries, readDropped } from "@/lib/mapReader/browserFolder";
@@ -40,16 +43,18 @@ export interface Save {
 export interface MadeMap {
   /** Counts the maps made. */
   number: number;
-  map: CustomMap;
+  map: ShownMap;
+  /** As it came out of the mod files. Null: a saved map, opened to change it. */
+  read: CustomMap | null;
   /** What the live map's nation panel would get. Pictures are still paths in the mod files. */
   scenario: SavedScenario;
   data: NationFeatureCollection;
   world: PixelWorld;
-  pictures: PictureShelf;
+  pictures: Pictures;
   /** The save and mods it was made with. */
   inputs: string;
   recipe: Recipe | null;
-  /** The saved map this is a newer version of. */
+  /** The saved map this is a newer version of, or a change to. */
   replaces: ListedMap | null;
 }
 
@@ -60,24 +65,23 @@ export interface Changes {
   lines: string[];
 }
 
-type Choice = Pick<SavedNation, "playable" | "major" | "color">;
-
-/** What the host decided about a nation. */
-const choiceOf = ({ playable, major, color }: Choice): Choice => ({ playable, major, ...(color && { color }) });
-
 function draw(map: CustomMap, nations: readonly SavedNation[]): Pick<MadeMap, "scenario" | "data" | "world"> {
   const site = toSiteMap(map, (path) => path, { flag: placeholderFlag, portrait: placeholderPortrait });
   // The names players will see: some get their tag added to stay apart.
   const names = new Map(nations.map(({ tag, name }) => [tag, name]));
-  const collection = {
-    ...site.map,
+  const collection: NationFeatureCollection = {
+    ...(site.map as NationFeatureCollection),
     features: site.map.features.map((feature) => {
       const name = names.get(feature.properties.tag);
       return name === undefined ? feature : { ...feature, properties: { ...feature.properties, name, slot_key: name } };
-    }),
-  } as NationFeatureCollection;
+    }) as NationFeatureCollection["features"],
+  };
+  return { scenario: { ...site.scenario, capitals: site.capitals }, ...inWorld(collection) };
+}
+
+function inWorld(collection: NationFeatureCollection): Pick<MadeMap, "data" | "world"> {
   const world = computePixelWorld(collection);
-  return { scenario: { ...site.scenario, capitals: site.capitals }, data: withWorldCopies(collection, world), world };
+  return { data: withWorldCopies(collection, world), world };
 }
 
 /** The same for the same copies of the same mods, focus trees included. */
@@ -123,7 +127,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
   const [changes, setChanges] = useState<Changes | null>(null);
   const [saved, setSaved] = useState<SavedMaps | null>(null);
   /** The last map saved, until something about it changes again. */
-  const [justSaved, setJustSaved] = useState<(SavedResult & { name: string; /** So is the map it should have replaced. */ kept: boolean }) | null>(null);
+  const [justSaved, setJustSaved] = useState<(SavedResult & { name: string; older: OlderMap }) | null>(null);
   /** Fingerprints the reader has open, so another save opens nothing again. */
   const opened = useRef("");
   /** What the host changed on this save's map. It outlives making the map again. */
@@ -223,13 +227,13 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
   const show = (current: MapReader, map: CustomMap, mods: readonly LibraryMod[], from: Save | null, replaces: ListedMap | null) => {
     const same = replaces !== null || (made !== null && chosen.current.save === (from?.key ?? null));
     if (!same) chosen.current = { save: from?.key ?? null, nations: new Map(), water: null };
-    const suggested = suggestNations(map).map((nation) => ({ ...nation, ...chosen.current.nations.get(nation.tag) }));
+    const suggested = withChoices(suggestNations(map), chosen.current.nations);
     made?.pictures.clear();
-    setMade({ number: (made?.number ?? 0) + 1, map, ...draw(map, suggested), pictures: new PictureShelf(current), inputs: inputsOf(from, mods),
+    setMade({ number: (made?.number ?? 0) + 1, map, read: map, ...draw(map, suggested), pictures: new PictureShelf(current), inputs: inputsOf(from, mods),
       recipe: from ? null : { mods: mods.slice(1).map((mod) => mod.key), copies: copiesOf(mods.map(newest)) }, replaces });
     setNations(suggested);
     setWater(chosen.current.water);
-    const before = made?.replaces ?? null;
+    const before = made?.read ? made.replaces : null;
     if (replaces && replaces !== before) setName(replaces.name);
     // Another map by now: the older one's name isn't its own.
     else if (!same || !name.trim() || (!replaces && name === before?.name)) setName(suggestName(from?.name ?? null, map.mods, map.date).slice(0, MAX_NAME));
@@ -270,7 +274,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
       const before = new Set(old.nations.map((nation) => nation.tag));
       const added = suggestNations(map).filter((nation) => !before.has(nation.tag));
       const playable = old.nations.every((nation) => nation.playable);
-      chosen.current = { save: null, nations: new Map([...old.nations, ...added.map(({ tag }) => ({ tag, playable, major: false }))].map((nation) => [nation.tag, choiceOf(nation)])), water: old.water ?? null };
+      chosen.current = { save: null, nations: new Map([...old.nations, ...added.map((nation) => ({ ...nation, playable, major: false }))].map((nation) => [nation.tag, choiceOf(nation)])), water: old.water ?? null };
       show(current, map, mods, null, old);
       setChanges(null);
       done = true;
@@ -283,6 +287,40 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
       return { tone: "good", text: ["Made again with the newest mods.", ...news, "Look it over, then save it."].join(" ") };
     });
     return done;
+  };
+
+  /** A saved map, opened to change it. Needs no mods, nor the save it was made
+   * from. Resolves to whether it is on the screen. */
+  const edit = async (old: ListedMap): Promise<boolean> => {
+    let done = false;
+    await run("Opening the map", async () => {
+      const [drawing, contents] = await Promise.all([fetchDrawing(old.id), loadScenarioNations(customScenario({ id: old.id, name: old.name, majorTags: [] }))]);
+      const scenario: SavedScenario = { ...contents, ideologies: contents.ideologies ?? {}, capitals: (contents.capitals ?? {}) as SavedScenario["capitals"] };
+      const map = openSaved(old, drawing, scenario);
+      made?.pictures.clear();
+      chosen.current = { save: `saved:${old.id}`, nations: new Map(), water: old.water ?? null };
+      setMade({ number: (made?.number ?? 0) + 1, map, read: null, scenario, ...inWorld(map.map as NationFeatureCollection), pictures: SAVED_PICTURES, inputs: "", recipe: null, replaces: old });
+      setNations(old.nations);
+      setWater(old.water ?? null);
+      setName(old.name);
+      setChanges(null);
+      setJustSaved(null);
+      done = true;
+      return null;
+    });
+    return done;
+  };
+
+  /** Off the screen, with everything that wasn't saved. */
+  const close = () => {
+    made?.pictures.clear();
+    chosen.current = { save: null, nations: new Map(), water: null };
+    setMade(null);
+    setNations([]);
+    setWater(null);
+    setName("");
+    setJustSaved(null);
+    setMessage(null);
   };
 
   /** What an update of a mod did to the map. Leaves the newer one on screen. */
@@ -305,17 +343,21 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
       return { tone: "good", text: "Compared. The map shows the newer version." };
     });
 
-  /** Playable, major or another color, for these nations. Only playable
-   * nations can be major. A null color is the game's own again. */
-  const choose = (tags: ReadonlySet<string>, patch: { playable?: boolean; major?: boolean; color?: string | null }) => {
+  /** Playable, major, another name or color, for these nations. Only playable
+   * nations can be major. A null name or color is the game's own again. */
+  const choose = (tags: ReadonlySet<string>, patch: { playable?: boolean; major?: boolean; name?: string | null; color?: string | null }) => {
     if (work) return; // What is being saved stays as it is.
     const next = nations.map((nation) => {
       if (!tags.has(nation.tag)) return nation;
       const major = patch.playable !== false && (patch.major ?? nation.major);
       const color = patch.color === undefined ? nation.color : (patch.color ?? undefined);
-      const choice = choiceOf({ playable: major || (patch.playable ?? nation.playable), major, color });
-      chosen.current.nations.set(nation.tag, choice);
-      return { tag: nation.tag, name: nation.name, ...choice };
+      const gameName = nation.gameName ?? nation.name;
+      const called = patch.name === undefined ? nation.name : (patch.name ?? gameName);
+      const now: SavedNation = {
+        tag: nation.tag, name: called, ...(called !== gameName && { gameName }), playable: major || (patch.playable ?? nation.playable), major, ...(color && { color }),
+      };
+      chosen.current.nations.set(nation.tag, choiceOf(now));
+      return now;
     });
     setNations(next);
     setJustSaved(null);
@@ -343,17 +385,34 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     setJustSaved(null);
   };
 
+  const storeChanges = ({ map, scenario }: MadeMap, old: ListedMap) =>
+    void run("Saving the map", async () => {
+      const title = name.trim();
+      const { id, older } = await changeMap(old.id, { name: title, nations, water });
+      // What is changed from here on is a change to the new one.
+      setMade((now) => now && { ...now, replaces: { ...old, id, name: title, date: map.date, nations, water: water ?? undefined, addedAt: Date.now(), removable: true } });
+      await showSaved();
+      const trees = Object.keys(scenario.trees?.places ?? {}).length;
+      setJustSaved({ id, trees: trees > 0 ? trees : "The older one had none either.", name: title, older });
+      return null;
+    });
+
   const store = () => {
     if (!made) return;
+    const { read } = made;
+    if (!read) {
+      if (made.replaces) storeChanges(made, made.replaces);
+      return;
+    }
     void run("Making the focus trees", async (current) => {
       const title = name.trim();
-      const result = await saveMap(current, made.map, title, nations, treesNote(made.map.date, made.map.mods), (text, done, total) => setWork({ text, done, total }), { recipe: made.recipe, water });
+      const result = await saveMap(current, read, title, nations, treesNote(read.date, read.mods), (text, done, total) => setWork({ text, done, total }), { recipe: made.recipe, water });
       // Without focus trees it isn't as good as the older one: both stay.
       const kept = made.replaces !== null && typeof result.trees !== "number";
       if (made.replaces?.removable && !kept) await removeMap(made.replaces.id).catch(() => {}); // Someone may have removed it already.
       setMade({ ...made, replaces: null });
       await showSaved();
-      setJustSaved({ ...result, name: title, kept });
+      setJustSaved({ ...result, name: title, older: kept ? "stays" : "replaced" });
       return null;
     });
   };
@@ -378,7 +437,11 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     match: save ? matchSaveMods(save.mods, library) : null,
     made,
     /** The map on screen was made from something else than what is picked now. */
-    stale: made !== null && made.inputs !== inputs,
+    stale: made !== null && made.read !== null && made.inputs !== inputs,
+    /** The saved map that is being changed. */
+    editing: made && !made.read ? made.replaces : null,
+    /** Nothing about it is different yet. */
+    untouched: made?.replaces ? nations === made.replaces.nations && water === (made.replaces.water ?? null) && name.trim() === made.replaces.name : false,
     nations,
     choose,
     water,
@@ -395,6 +458,8 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     withoutSave,
     make,
     renew,
+    edit,
+    close,
     compare,
     store,
   };

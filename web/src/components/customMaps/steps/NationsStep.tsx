@@ -19,7 +19,7 @@ export default function NationsStep({ maker, made, onSelect }: { maker: MapMaker
   const shown = nations.filter(
     (nation) =>
       (filter === "all" || (filter === "majors" ? nation.major : !nation.playable)) &&
-      (nation.name.toLowerCase().includes(needle) || nation.tag.toLowerCase() === needle),
+      (nation.name.toLowerCase().includes(needle) || nation.gameName?.toLowerCase().includes(needle) || nation.tag.toLowerCase() === needle),
   );
   const filters: { id: Filter; label: string; amount: number }[] = [
     { id: "all", label: "All", amount: nations.length },

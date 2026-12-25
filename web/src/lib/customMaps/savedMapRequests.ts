@@ -5,8 +5,9 @@ import { LibraryRequestError, type UploadMeter } from "../modLibrary/libraryRequ
 import type { LibraryStore } from "../modLibrary/libraryStore.ts";
 import { packsBehind, PART_SIZE, type LibraryPerson } from "../modLibrary/libraryTypes.ts";
 import { MAP_ID } from "./gameMap.ts";
-import { PICTURES_NAME, readContents, readSavedMap, SavedMapError, type ListedMap, type SavedMap } from "./savedMap.ts";
-import type { SavedMapStore } from "./savedMapStore.ts";
+import type { MapCollection } from "../mapReader/customMap.ts";
+import { mapAddress, PICTURES_NAME, readContents, readSavedMap, SavedMapError, type ListedMap, type SavedMap } from "./savedMap.ts";
+import type { SavedMapStore, StoredFile } from "./savedMapStore.ts";
 import { readTreeLine, TREES_NAME } from "./savedTrees.ts";
 
 const unpack = promisify(gunzip);
@@ -14,6 +15,8 @@ const pack = promisify(gzip);
 const DAY = 24 * 60 * 60 * 1000;
 /** Of the free 10 GB, next to the mods' LIBRARY_LIMIT: some 250 maps. */
 export const MAPS_LIMIT = 2.5e9;
+/** What a host changed on a saved map: a line for each nation. */
+export const CHANGE_SIZE = 200e3;
 /** The drawing and nations together, compressed and not. */
 export const DRAWING_SIZE = 12e6;
 const UNPACKED_SIZE = 80e6;
@@ -52,10 +55,14 @@ export async function acceptPart(
   if (await store.find(id)) refuse(409, "This map is saved already");
   if (!meter.add(person.id, bytes.length)) refuse(429, "You have added a lot today. Try again tomorrow.");
   const { places, file } = isTrees ? await packTrees(name, bytes) : { places: {}, file: bytes };
-  const stored = (await store.stored()).reduce((sum, part) => sum + part.size, 0);
-  if (stored + file.length > MAPS_LIMIT) refuse(507, "There is no room for more maps. Remove one you no longer need.");
+  await checkRoom(store, () => file.length);
   await store.putPart(id, name, file);
   return { places, size: file.length };
+}
+
+async function checkRoom(store: SavedMapStore, needed: (stored: readonly StoredFile[]) => number): Promise<void> {
+  const stored = await store.stored();
+  if (stored.reduce((sum, part) => sum + part.size, 0) + needed(stored) > MAPS_LIMIT) refuse(507, "There is no room for more maps. Remove one you no longer need.");
 }
 
 /** From one gzip of many nations to one of each, so that a player only loads
@@ -96,6 +103,56 @@ export async function acceptMap(store: SavedMapStore, library: Pick<LibraryStore
   });
 }
 
+/** What became of the map that was changed: off the list now, someone else's
+ * and still on it, or changed or removed by someone in the meantime. */
+export type OlderMap = "replaced" | "stays" | "gone";
+
+/** A saved map with other names, colors, water or playable nations. Games are
+ * played on the one there is, so this is a copy that takes its place on the
+ * list, for the same hosts. It is made here: only what changed is sent, and the
+ * pictures and focus trees stay where they are. */
+export async function changeMap(
+  store: SavedMapStore, person: MapUser & LibraryPerson, guildIds: readonly string[], id: string, sent: unknown, newId: string, now = Date.now(),
+): Promise<{ saved: SavedMap; older: OlderMap }> {
+  const old = await store.find(id);
+  if (!old || old.edition || !maySee(old, person, guildIds)) return refuse(404, "This map is gone.");
+  const [drawing, contents] = await Promise.all([store.text(id, "map"), store.text(id, "nations")]);
+  if (!drawing || !contents) return refuse(404, "This map is gone.");
+  const { name, nations, water } = (sent ?? {}) as Record<string, unknown>;
+  const map = JSON.parse(drawing) as MapCollection;
+  const replaces = !old.removedAt && mayRemove(old, person);
+  const before = new Map(old.nations.map((nation) => [nation.tag, nation]));
+  const gameColors = new Map(map.features.map(({ properties: { tag, color } }) => [tag, before.get(tag)?.gameColor ?? color]));
+  const saved = await refused(async (): Promise<SavedMap> => {
+    const read = readSavedMap(
+      { id: newId, name, date: old.date, mods: old.mods, nations, ...(water != null && { water }), pictures: old.pictures, ...(old.recipe && { recipe: old.recipe }) },
+      { id: person.id, name: person.name, guildId: replaces ? old.addedBy.guildId : person.guildId }, now,
+    );
+    return {
+      ...read, ...(old.trees && { trees: old.trees, icons: old.icons }), partsOf: old.partsOf ?? old.id,
+      nations: read.nations.map(({ tag, name: called, playable, major, color }) => {
+        const was = before.get(tag);
+        const gameName = was?.gameName ?? was?.name;
+        return { tag, name: called, ...(gameName !== called && { gameName }), playable, major, ...(color && { color, gameColor: gameColors.get(tag) }) };
+      }),
+    };
+  });
+  const colors = new Map(saved.nations.map((nation) => [nation.tag, nation.color ?? gameColors.get(nation.tag)]));
+  const files = await refused(async () => readContents({
+    map: { ...map, features: map.features.map((feature) => ({ ...feature, properties: { ...feature.properties, color: colors.get(feature.properties.tag) ?? feature.properties.color } })) },
+    scenario: JSON.parse(contents.replaceAll(`${mapAddress(id)}/`, `${mapAddress(newId)}/`)),
+  }, saved));
+  await checkRoom(store, (stored) => stored.filter((file) => file.id === id && !PICTURES_NAME.test(file.name) && !TREES_NAME.test(file.name)).reduce((sum, file) => sum + file.size, 0));
+  await store.save(saved, { map: files.map, nations: files.scenario });
+  if (!replaces) return { saved, older: old.removedAt ? "gone" : "stays" };
+  // The copy is safe by now: at worst both are on the list.
+  const older = await store.relabel({ ...old, removedAt: now }).then((): OlderMap => "replaced", (error: unknown): OlderMap => {
+    console.error("[custom-maps] the older map stayed on the list:", error);
+    return "stays";
+  });
+  return { saved, older };
+}
+
 export async function openSent(body: Uint8Array): Promise<{ about?: unknown; scenario?: unknown }> {
   if (body.length === 0 || body.length > DRAWING_SIZE) refuse(413, "This map is too big to save");
   try {
@@ -129,10 +186,13 @@ export async function checkArrived(store: SavedMapStore, library: Pick<LibrarySt
 /** Its own maker, and Host Management of the server it was saved on. */
 const mayRemove = (saved: SavedMap, person: MapUser) => saved.addedBy.id === person.id || (person.isStaff && saved.addedBy.guildId === person.guildId);
 
+/** Hosts of the server it was saved on, and its own maker. */
+const maySee = (saved: SavedMap, person: MapUser, guildIds: readonly string[]) => guildIds.includes(saved.addedBy.guildId) || saved.addedBy.id === person.id;
+
 /** Maps a host can use: those saved on any server they host on. */
 export async function mapsFor(store: SavedMapStore, person: MapUser, guildIds: readonly string[]): Promise<ListedMap[]> {
   return (await store.all())
-    .filter((saved) => !saved.edition && !saved.removedAt && (guildIds.includes(saved.addedBy.guildId) || saved.addedBy.id === person.id))
+    .filter((saved) => !saved.edition && !saved.removedAt && maySee(saved, person, guildIds))
     .sort((a, b) => b.addedAt - a.addedAt)
     .map((saved) => ({ ...saved, removable: mayRemove(saved, person) }))
     .map(({ id, name, date, mods, nations, water, addedAt, addedBy, recipe, removable }) => ({
@@ -151,7 +211,8 @@ export async function retireMap(store: SavedMapStore, person: MapUser, id: strin
 }
 
 /** Drop maps removed long ago, older editions of the built-in ones, and
- * pictures of maps that were never finished. `inUse`: of these maps, those
+ * pictures of maps that were never finished. A map stays for as long as a
+ * changed copy of it shows its pictures and focus trees. `inUse`: of these maps, those
  * players see now, however old they are. */
 export async function tidyMaps(store: SavedMapStore, inUse: (maps: readonly SavedMap[]) => Promise<Iterable<string>>, now = Date.now()): Promise<void> {
   const maps = await store.allNow(now);
@@ -166,5 +227,7 @@ export async function tidyMaps(store: SavedMapStore, inUse: (maps: readonly Save
   };
   const old = maps.filter((saved) => (saved.edition ? isOldEdition(saved) : saved.removedAt && now - saved.removedAt > KEEP_REMOVED)).map((saved) => saved.id);
   const left = (await store.stored()).filter((file) => !known.has(file.id) && now - file.putAt > DAY).map((file) => file.id);
-  for (const id of new Set([...old, ...left])) await store.remove(id);
+  const going = new Set([...old, ...left]);
+  const shared = new Set(maps.filter((saved) => !going.has(saved.id)).map((saved) => saved.partsOf));
+  for (const id of going) if (!shared.has(id)) await store.remove(id);
 }

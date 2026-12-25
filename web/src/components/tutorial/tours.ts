@@ -556,7 +556,7 @@ const CUSTOM_MAPS: Tour = {
       placement: "left",
       title: "Nations",
       body:
-        "Who can be reserved, and who is a **major**. Click a nation to see everything players will see.\n\n" +
+        "Who can be reserved, and who is a **major**. Click a nation to see everything players will see, or to give it **another name**.\n\n" +
         "For many at once, use the buttons at the top left of the map: they make every click switch **Playable** or **Major**, or give the nation a **Colour**. That one can also change the water.",
     },
     {
@@ -575,7 +575,7 @@ const CUSTOM_MAPS: Tour = {
       target: "maps.saved",
       placement: "top",
       title: "Saved maps",
-      body: "Click one to look at it, or to remove it. A saved map never changes, so games already scheduled on it are safe.",
+      body: "Click one to look at it, **change it** or remove it. Games already scheduled on it keep the map as it was.",
     },
   ],
 };

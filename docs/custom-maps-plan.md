@@ -89,17 +89,27 @@ server only for now (`CUSTOM_MAPS_GUILD_ID`).
 
 ### Games on a custom map
 
-1. **Nations** and **Finish** on the page: who is playable, who is a major, and
-   a name. Suggested: everyone playable, the usual seven majors, and the strongest
+1. **Nations** and **Finish** on the page: who is playable, who is a major, what
+   a nation is called, and the map's name. Suggested: everyone playable, the usual seven majors, and the strongest
    others in place of those that fell.
 2. **Schedule:** pick it under Map in the game setup. The nations, majors and
    locks follow the map. A preset still brings its rules, mods and access.
 3. Reserving, co-op, hot join, the Host Tool and voice channels use the map's nations.
 
-- A saved map never changes, and a game keeps its own copy of the nation list
-  from the day it is scheduled. Removing a map only takes it off the list; its
-  files stay 60 days for the games that have it.
-- Names that could be mistaken for each other get their tag: "China (CHI)".
+- A game keeps the map and its own copy of the nation list from the day it is
+  scheduled: a saved map's files never change. Removing a map only takes it off
+  the list; its files stay 60 days for the games that have it.
+- **Change it** on a saved map opens it again with everything as it was: names,
+  colours, the water and who can be played. It needs neither the mods nor the
+  save. Saving makes a copy that takes the older one's place, or stands next to
+  it when someone else saved that one. A copy has its own drawing and nations
+  (about 0.3 MB) and shows the pictures and focus trees of the first map
+  (`partsOf`), whose files stay for as long as a copy is there.
+- Names that could be mistaken for each other get their tag: "China (CHI)". A
+  host can give any nation another name. It is refused while it could be mixed up
+  with another nation's, because the name is the reservation (`nameProblem` in
+  `nationNames.ts`; the server checks again). Focus trees and national spirits
+  keep the mod's own names in their texts.
 - Not possible yet on a custom map: the Casino, drafts, Wanted.
 - A saved map is about 0.3 MB plus 1-4 MB of pictures and 1-18 MB of focus
   trees. Room: 6.5 GB for mods and 2.5 GB for maps, inside the free 10 GB. Reads go through a memory cache, so
@@ -183,7 +193,8 @@ has the same choice. If a nation ends up looking almost like its neighbour, the
 host is told which one. The tool's **Water** side colours the sea, the lakes and
 everything around the land. Both are saved with the map (`nations[].color` and
 `water`, checked by the server), drawn into the map players get, shown on its
-card, and kept by **Make it again**.
+card, and kept by **Make it again**. The game's own name and colour are kept
+next to the host's (`gameName`, `gameColor`), so both can be taken back later.
 
 ## The mod library
 
@@ -306,7 +317,7 @@ it out or locks it.
 
 **Custom maps** made from the start of the game remember their mods. When one is
 updated, the saved map offers "Make it again": the same nations stay playable,
-the host looks it over and saves, and it takes the older one's place. Nations the
+with the names and colours the host gave them, the host looks it over and saves, and it takes the older one's place. Nations the
 update added are named, and stay not playable if the host had chosen nations
 before. Games that are already scheduled keep the older one. A map made from a save needs that save
 again, because GameMaster doesn't keep saves.

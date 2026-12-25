@@ -2,7 +2,7 @@ import type { CustomMap } from "../mapReader/customMap.ts";
 import type { MapReader } from "../mapReader/workerClient.ts";
 import { editionAddress } from "../mapEditions/editionTypes.ts";
 import { readAnswer, sendPart } from "../modLibrary/libraryClient.ts";
-import { finishMap, packPictures } from "./finishMap.ts";
+import { finishMap, packPictures, withGameColors } from "./finishMap.ts";
 import type { MapTrees } from "./makeTrees.ts";
 import { mapAddress, type Recipe, type SavedNation } from "./savedMap.ts";
 
@@ -60,7 +60,7 @@ export async function saveMap(
 
   progress("Saving the map");
   const about = {
-    id, name, date: map.date, mods: map.mods, nations, pictures: [...files].map(([file, blob]) => ({ name: file, size: blob.size })),
+    id, name, date: map.date, mods: map.mods, nations: withGameColors(map, nations), pictures: [...files].map(([file, blob]) => ({ name: file, size: blob.size })),
     ...(trees && { trees: stored, packs: trees.packs }), ...(recipe && { recipe }), ...(water && { water }),
   };
   const finished = finishMap(map, about, places);

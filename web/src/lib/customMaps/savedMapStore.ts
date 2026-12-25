@@ -2,6 +2,8 @@
 // without one in a folder on the developer's PC (web/.mod-library/maps).
 //   map-list/<id>.json    what it is, one small file per map
 //   maps/<id>/<file>      drawing, nations, pictures and focus trees; never changed
+// A changed copy of a map has its own drawing and nations, and shows the
+// pictures and focus trees of the first one (partsOf).
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -162,7 +164,7 @@ export class SavedMapStore {
   }
 
   private async piece(saved: SavedMap, found: Piece | null): Promise<Uint8Array | null> {
-    const bytes = found && (await this.read(saved.id, found.name));
+    const bytes = found && (await this.read(saved.partsOf ?? saved.id, found.name));
     return bytes ? bytes.subarray(found.start, found.start + found.size) : null;
   }
 
@@ -179,8 +181,13 @@ export class SavedMapStore {
 
   /** Its nations, opened. */
   async scenario(id: string): Promise<SavedScenario | null> {
-    const bytes = await this.file(id, "nations");
-    return bytes && (JSON.parse((await unpack(bytes)).toString("utf8")) as SavedScenario);
+    const text = await this.text(id, "nations");
+    return text === null ? null : (JSON.parse(text) as SavedScenario);
+  }
+
+  async text(id: string, name: MapFile): Promise<string | null> {
+    const bytes = await this.file(id, name);
+    return bytes && (await unpack(bytes)).toString("utf8");
   }
 
   async stored(): Promise<StoredFile[]> {

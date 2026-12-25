@@ -17,8 +17,24 @@ export function nameClashes<T extends Named>(nations: readonly T[]): T[] {
   return nations.filter(({ name }) => (holders.get(canonicalName(name))?.size ?? 0) > 1 || canonicalName(name) === "");
 }
 
-const clean = (name: string) =>
-  name.replace(/[\p{C}_*~`|<>@#:\\]+/gu, " ").replace(/\s+/g, " ").trim().replace(/^Filler/, "The Filler").slice(0, 50).trim();
+export const LONGEST_NAME = 60;
+
+/** Without what Discord or GameMaster would read as something else. */
+export const plainName = (name: string) => name.replace(/[\p{C}_*~`|<>@#:\\]+/gu, " ").replace(/\s+/g, " ").trim();
+
+const clean = (name: string) => plainName(plainName(name).replace(/^Filler/, "The Filler").slice(0, 50));
+
+/** Why a host can't give a nation this name. Null: they can. */
+export function nameProblem(tag: string, name: string, nations: readonly Named[]): string | null {
+  if (name === "") return "It needs a name.";
+  if (name.length > LONGEST_NAME) return `It can have ${LONGEST_NAME} letters at most.`;
+  if (plainName(name) !== name) return "Leave out signs like * _ ~ | < > @ # and :";
+  if (/^filler/i.test(name)) return "GameMaster keeps names that start with Filler for itself.";
+  const [key, own] = [canonicalName(name), nationMatchKeys(tag, name, name)];
+  if (key === "") return "It needs letters from A to Z.";
+  const other = nations.find((nation) => nation.tag !== tag && (own.has(canonicalName(nation.name)) || nationMatchKeys(nation.tag, nation.name, nation.name).has(key)));
+  return other ? `Too close to ${other.name}: their reservations would get mixed up.` : null;
+}
 
 /** Tag → a name that belongs to it alone, as close to the game's as it can be. */
 export function uniqueNames(nations: readonly Named[]): Map<string, string> {

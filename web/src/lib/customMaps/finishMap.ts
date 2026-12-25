@@ -2,7 +2,7 @@
 import type { CustomMap } from "../mapReader/customMap.ts";
 import { toSiteMap } from "../mapReader/siteShape.ts";
 import { PART_SIZE } from "../modLibrary/libraryTypes.ts";
-import { uniqueNames } from "./nationNames.ts";
+import { nameClashes, uniqueNames } from "./nationNames.ts";
 import { pictureAddress, type MapContents, type SavedMap, type SavedNation } from "./savedMap.ts";
 
 /** The game's own majors, which players look for first. */
@@ -27,6 +27,33 @@ export function suggestNations(map: CustomMap): SavedNation[] {
   return nations
     .map(({ tag }) => ({ tag, name: names.get(tag) ?? tag, playable: true, major: majors.has(tag) }))
     .sort((a, b) => Number(b.major) - Number(a.major) || a.name.localeCompare(b.name));
+}
+
+/** What the host decided about a nation. A name or color only when it isn't
+ * the game's own. */
+export type Choice = Pick<SavedNation, "playable" | "major" | "color"> & { name?: string };
+
+export const choiceOf = ({ name, gameName, playable, major, color }: SavedNation): Choice => ({ playable, major, ...(color && { color }), ...(gameName && { name }) });
+
+/** The nations as the game has them, with what the host decided. */
+export function withChoices(nations: readonly SavedNation[], chosen: ReadonlyMap<string, Choice>): SavedNation[] {
+  let now = nations.map((nation): SavedNation => {
+    const choice = chosen.get(nation.tag);
+    const renamed = choice?.name && choice.name !== nation.name;
+    return { ...nation, ...choice, name: choice?.name ?? nation.name, ...(renamed && { gameName: nation.name }) };
+  });
+  // An update of the mods can bring a nation that has this name by itself.
+  for (;;) {
+    const taken = new Set(nameClashes(now).filter((nation) => nation.gameName).map((nation) => nation.tag));
+    if (taken.size === 0) return now;
+    now = now.map(({ gameName, ...nation }) => (taken.has(nation.tag) ? { ...nation, name: gameName ?? nation.name } : { ...nation, ...(gameName && { gameName }) }));
+  }
+}
+
+/** For changing the map later: the game's own colors where the host picked others. */
+export function withGameColors({ map }: Pick<CustomMap, "map">, nations: readonly SavedNation[]): SavedNation[] {
+  const own = new Map(map.features.map(({ properties }) => [properties.tag, properties.color]));
+  return nations.map((nation) => (nation.color ? { ...nation, gameColor: own.get(nation.tag) } : nation));
 }
 
 export interface PackedPictures {

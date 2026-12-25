@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, CalendarPlus, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeft, CalendarPlus, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import FocusTreeButton from "@/components/focus/FocusTreeButton";
@@ -15,7 +15,7 @@ import { count, day, gameDay } from "./words";
 export const scenarioOfSaved = ({ id, name, nations }: ListedMap): ScenarioId =>
   customScenario({ id, name, majorTags: nations.filter((nation) => nation.major).map((nation) => nation.tag) });
 
-/** A saved map, to look at. It can only be removed, never changed. */
+/** A saved map, to look at. */
 export default function SavedMapPanel({
   map,
   playable,
@@ -23,7 +23,9 @@ export default function SavedMapPanel({
   onSelect,
   onBack,
   onRemoved,
+  onChange,
   onRenew,
+  loses,
 }: {
   map: ListedMap;
   /** Games on this server can be played on it. */
@@ -32,11 +34,17 @@ export default function SavedMapPanel({
   onSelect: (tag: string | null, focus?: boolean) => void;
   onBack: () => void;
   onRemoved: () => Promise<void>;
+  /** Null: something else is being worked on. */
+  onChange: (() => void) | null;
   /** Null: its mods have nothing newer, or it was made from a save. */
   onRenew: (() => void) | null;
+  /** What isn't saved yet, and gone when another map takes its place. */
+  loses: string | null;
 }) {
   const scenarioId = scenarioOfSaved(map);
   const contents = useScenarioNations(scenarioId);
+  /** Waits for a yes, because something else would be lost. */
+  const [wants, setWants] = useState<"change" | "renew" | null>(null);
   const [asking, setAsking] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +70,22 @@ export default function SavedMapPanel({
       setRemoving(false);
     }
   };
+  const start = { change: onChange, renew: onRenew };
+  const press = (what: "change" | "renew") => (loses ? setWants(what) : start[what]?.());
+  const question = (what: "change" | "renew") =>
+    wants === what && loses ? (
+      <div role="alertdialog" aria-label={`Drop ${loses}?`} className="mt-2.5">
+        <p className="text-[13px] text-yellow-200">This drops {loses}.</p>
+        <div className="mt-2 flex gap-2">
+          <button type="button" disabled={!start[what]} onClick={() => start[what]?.()} className="gm-btn gm-btn-danger h-9 px-3 text-[13px]">
+            Go ahead
+          </button>
+          <button type="button" onClick={() => setWants(null)} className="gm-btn gm-btn-quiet h-9 px-3 text-[13px]">
+            Keep it
+          </button>
+        </div>
+      </div>
+    ) : null;
   const open = map.nations.filter((entry) => entry.playable);
   const facts: [string, string][] = [
     ["Shows", gameDay(map.date) ?? "The start of the game"],
@@ -86,12 +110,22 @@ export default function SavedMapPanel({
             </div>
           ))}
         </dl>
+        <div className="gm-cut bg-ink-900 px-3.5 py-3 [--cut:10px]">
+          <p className="text-[13px] text-ink-300">Names, colours, the water and who can be played. Games already scheduled on this map keep it as it is.</p>
+          {question("change") ?? (
+            <button type="button" disabled={!onChange} onClick={() => press("change")} className="gm-btn gm-btn-secondary mt-2.5 h-9 px-3 text-[13px]">
+              <Pencil aria-hidden strokeWidth={1.75} /> Change it
+            </button>
+          )}
+        </div>
         {onRenew && (
           <div className="gm-cut bg-sky-950/60 px-3.5 py-3 [--cut:10px]">
-            <p className="text-[13px] text-ink-100">Its mods were updated since. Make it again with the newest ones: the same nations stay playable, and you see it before you save.</p>
-            <button type="button" onClick={onRenew} className="gm-btn gm-btn-secondary mt-2.5 h-9 px-3 text-[13px]">
-              <RefreshCw aria-hidden strokeWidth={1.75} /> Make it again
-            </button>
+            <p className="text-[13px] text-ink-100">Its mods were updated since. Make it again with the newest ones: your names, colours and playable nations stay, and you see it before you save.</p>
+            {question("renew") ?? (
+              <button type="button" onClick={() => press("renew")} className="gm-btn gm-btn-secondary mt-2.5 h-9 px-3 text-[13px]">
+                <RefreshCw aria-hidden strokeWidth={1.75} /> Make it again
+              </button>
+            )}
           </div>
         )}
         <div>

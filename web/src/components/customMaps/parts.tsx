@@ -6,7 +6,7 @@ import { CircleAlert, CircleCheck, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Spinner } from "@/components/schedule/ui";
 import { placeholderFlag } from "@/data/scenarioData";
-import type { PictureShelf } from "./pictures";
+import type { Pictures } from "./pictures";
 import type { Message, Work } from "./useMapMaker";
 
 interface PickButtonProps {
@@ -195,7 +195,7 @@ export function Note({ tone, icon: Icon, children, id }: { tone: "warning" | "in
 }
 
 /** A nation's flag out of the mod files, fetched once it scrolls into view. */
-export function ShelfFlag({ shelf, path, tag, className = "h-5 w-8" }: { shelf: PictureShelf; path: string | null; tag: string; className?: string }) {
+export function ShelfFlag({ shelf, path, tag, className = "h-5 w-8" }: { shelf: Pictures; path: string | null; tag: string; className?: string }) {
   const box = useRef<HTMLSpanElement>(null);
   const [found, setFound] = useState<{ path: string; url: string | null } | null>(null);
   useEffect(() => {

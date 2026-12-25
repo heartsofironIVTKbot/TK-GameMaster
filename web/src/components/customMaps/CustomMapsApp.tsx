@@ -40,7 +40,7 @@ const STEPS: { id: StepId; label: string; icon: LucideIcon; needsMap: boolean }[
 const NONE: ReadonlySet<number> = new Set();
 
 /** Shown while files are dragged over the page: it takes them anywhere. */
-function DropOverlay({ busy }: { busy: boolean }) {
+function DropOverlay({ busy, editing }: { busy: boolean; editing: boolean }) {
   const kinds: { icon: LucideIcon; title: string; text: string }[] = [
     { icon: FileUp, title: "A save game", text: "Ends in .hoi4" },
     { icon: FolderPlus, title: "Your mods", text: "The folder 394360, or one mod" },
@@ -50,9 +50,9 @@ function DropOverlay({ busy }: { busy: boolean }) {
     <div className="pointer-events-none fixed inset-0 z-[6100] grid place-items-center bg-ink-950/85 p-6">
       <div aria-hidden className="absolute inset-4 border-2 border-dashed border-brand-400" />
       <div className="text-center">
-        <p className="gm-title text-[clamp(36px,6vw,64px)]">{busy ? "One thing at a time" : "Let go to add it"}</p>
-        {busy ? (
-          <p className="mt-3 text-ink-300">Something is still being worked on. Try again when it is done.</p>
+        <p className="gm-title text-[clamp(36px,6vw,64px)]">{busy || editing ? "One thing at a time" : "Let go to add it"}</p>
+        {busy || editing ? (
+          <p className="mt-3 text-ink-300">{busy ? "Something is still being worked on. Try again when it is done." : "You are changing a saved map. Save it or stop first."}</p>
         ) : (
           <ul className="mt-7 flex flex-wrap justify-center gap-x-9 gap-y-4 text-left">
             {kinds.map(({ icon: Icon, title, text }) => (
@@ -88,6 +88,8 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
   const [over, setOver] = useState(false);
   /** Phones: the panel lies over the map. */
   const [panelOpen, setPanelOpen] = useState(false);
+  /** Stopping would lose what was changed on this map: asked once more. */
+  const [wantsToStop, setWantsToStop] = useState<ListedMap | null>(null);
 
   const maker = useMapMaker(start, (kind) => {
     setViewing(null);
@@ -95,7 +97,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
     setStep(kind);
     if (kind === "save") setWantsSave(true);
   });
-  const { made, stale, game, save, work, busy, message, name, nations, justSaved, saved } = maker;
+  const { made, stale, game, save, work, busy, message, name, nations, justSaved, saved, editing, untouched } = maker;
 
   const select = useCallback((tag: string | null, move = false) => {
     setSelected(tag);
@@ -113,6 +115,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
   const goTo = (next: StepId) => {
     setStep(next);
     setSelected(null);
+    setWantsToStop(null);
   };
   const make = async () => {
     show(null);
@@ -128,23 +131,50 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
     setStep("finish");
   };
 
+  const change = async (map: ListedMap) => {
+    show(null);
+    if (!(await maker.edit(map))) return;
+    setTool("look");
+    goTo("nations");
+  };
+  /** Back to looking at the saved map. */
+  const stop = () => {
+    const back = saved?.maps.find((map) => map.id === editing?.id) ?? null;
+    maker.close();
+    goTo("save");
+    show(back);
+  };
+
+  const another = () => {
+    if (editing) maker.close();
+    goTo("save");
+  };
+
+  // Over once it is saved: from then on another map is being changed.
+  const stopping = editing !== null && wantsToStop === editing && !untouched && !busy;
+  const loses = !made || justSaved ? null : !editing ? "the new map that isn't saved yet" : untouched ? null : `your changes to ${editing.name}`;
   const done = made && looked.number === made.number ? looked.done : NONE;
   const unchecked = made ? made.map.doubts.length - done.size : 0;
-  const index = STEPS.findIndex((entry) => entry.id === step);
-  const canSave = name.trim() !== "" && nations.some((nation) => nation.playable);
+  // A saved map needs neither the save nor the mods it was made from.
+  const steps = editing ? STEPS.filter(({ id }) => id === "nations" || id === "finish") : STEPS;
+  const index = steps.findIndex((entry) => entry.id === step);
+  const canSave = name.trim() !== "" && nations.some((nation) => nation.playable) && !(editing && untouched);
   const picked = selected && made && !viewing && made.map.nations[selected] ? selected : null;
 
   // Without a save the map shows the first day, but only when that was asked for.
   const waitsForSave = wantsSave && !save;
   const canMake = !busy && game !== null && !waitsForSave;
   let status = "";
-  if (!game) status = "The library needs the game first";
+  if (editing) {
+    if (stopping) status = "Drop your changes?";
+    else if (step === "finish" && !justSaved) status = !name.trim() ? "It needs a name" : untouched ? "Nothing is changed yet" : "";
+  } else if (!game) status = "The library needs the game first";
   else if (waitsForSave) status = step === "mods" ? "Pick a save, or switch on the mods to play" : "";
   else if (stale) status = "The map is from before your last change";
   else if (step === "finish" && !justSaved && !name.trim()) status = "It needs a name";
   const makes = !made || stale;
 
-  const next = STEPS[index + 1];
+  const next = steps[index + 1];
   const nextButton = (primary: boolean) =>
     next && (
       <button type="button" disabled={next.needsMap && !made} onClick={() => goTo(next.id)} className={`gm-btn h-10 ${primary ? "gm-btn-primary" : "gm-btn-secondary px-3"}`}>
@@ -156,6 +186,11 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
       {made ? "Make it again" : "Make the map"}
     </button>
   );
+  const stopButton = editing && (
+    <button type="button" disabled={busy} onClick={() => (untouched ? stop() : setWantsToStop(editing))} className="gm-btn gm-btn-quiet h-10 px-3">
+      Stop
+    </button>
+  );
   let buttons;
   if (step === "save" || step === "mods") {
     buttons = (
@@ -164,16 +199,28 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
         {makes ? makeButton(true) : nextButton(true)}
       </>
     );
+  } else if (stopping) {
+    buttons = (
+      <>
+        <button type="button" onClick={() => setWantsToStop(null)} className="gm-btn gm-btn-quiet h-10 px-3">
+          Keep going
+        </button>
+        <button type="button" onClick={stop} className="gm-btn gm-btn-danger h-10 px-3">
+          Drop them
+        </button>
+      </>
+    );
   } else if (step === "finish") {
     buttons = justSaved ? (
-      <button type="button" onClick={() => goTo("save")} className="gm-btn gm-btn-secondary h-10">
+      <button type="button" onClick={another} className="gm-btn gm-btn-secondary h-10">
         Make another map
       </button>
     ) : (
       <>
         {stale && makeButton(false)}
+        {stopButton}
         <button type="submit" form="save-map" disabled={busy || !canSave} className="gm-btn gm-btn-primary h-10">
-          <Save aria-hidden strokeWidth={1.75} /> Save the map
+          <Save aria-hidden strokeWidth={1.75} /> {editing ? "Save changes" : "Save the map"}
         </button>
       </>
     );
@@ -181,6 +228,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
     buttons = (
       <>
         {stale && makeButton(false)}
+        {stopButton}
         {nextButton(true)}
       </>
     );
@@ -191,7 +239,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
   const dropped = useEffectEvent((event: DragEvent) => {
     event.preventDefault();
     setOver(false);
-    if (!busy && event.dataTransfer) maker.drop(event.dataTransfer.items);
+    if (!busy && !editing && event.dataTransfer) maker.drop(event.dataTransfer.items);
   });
   useEffect(() => {
     const dragged = (event: DragEvent) => {
@@ -213,7 +261,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
   }, []);
   const PageIcon = PAGE_ICONS.maps;
   const title = viewing ? viewing.name : made ? name.trim() || "New map" : "Custom maps";
-  const subtitle = viewing ? "Saved map" : made ? `New map${made.map.date ? `, ${gameDay(made.map.date)}` : ""}` : "Live maps from any mod and save";
+  const subtitle = viewing ? "Saved map" : editing ? "Changing a saved map" : made ? `New map${made.map.date ? `, ${gameDay(made.map.date)}` : ""}` : "Live maps from any mod and save";
   return (
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-ink-950 text-sm text-ink-100">
       <header className="relative z-[1100] flex h-14 shrink-0 items-center gap-3 border-b border-ink-800 bg-ink-950 px-3 sm:px-4">
@@ -261,6 +309,8 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
             <SavedMapPanel
               key={viewing.id} map={viewing} playable={saved?.playable ?? false} selected={selected} onSelect={select}
               onBack={() => show(null)}
+              onChange={busy ? null : () => void change(viewing)}
+              loses={loses}
               onRenew={!busy && newerMods(viewing, maker.library) ? () => void renew(viewing) : null}
               onRemoved={async () => {
                 await maker.showSaved();
@@ -270,7 +320,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
           ) : (
             <>
               <nav className="flex shrink-0 border-b border-ink-800 px-2" aria-label="Steps" data-tour="maps.steps">
-                {STEPS.map(({ id, label, icon: Icon, needsMap }, position) => {
+                {steps.map(({ id, label, icon: Icon, needsMap }, position) => {
                   const active = id === step;
                   const locked = needsMap && !made;
                   return (
@@ -340,7 +390,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
           )}
         </aside>
       </div>
-      {over && <DropOverlay busy={busy} />}
+      {over && <DropOverlay busy={busy} editing={editing !== null} />}
     </div>
   );
 }

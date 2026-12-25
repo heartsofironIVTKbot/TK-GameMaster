@@ -1,11 +1,13 @@
 "use client";
 
-import { ArrowLeft, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useMemo, type ReactNode } from "react";
+import { ArrowLeft, TriangleAlert, Undo2 } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import ColorPicker from "@/components/ColorPicker";
 import NationFacts from "@/components/NationFacts";
 import { Toggle } from "@/components/schedule/ui";
 import type { ResourceInfo } from "@/data/resources";
+import { LONGEST_NAME, nameProblem } from "@/lib/customMaps/nationNames";
+import type { SavedNation } from "@/lib/customMaps/savedMap";
 import { placeholderFlag, placeholderPortrait, type CountryScenarioData, type IdeologyInfo } from "@/data/scenarioData";
 import { Note } from "./parts";
 import { andList, usedColors } from "./words";
@@ -64,7 +66,67 @@ export function NationSheet({
   );
 }
 
-/** A nation of the map being made, with its two switches. */
+/** What players call the nation. It is also its reservation, so a name is only
+ * taken when it can't be mixed up with another nation's. */
+function NameField({ nation, nations, disabled, onRename }: { nation: SavedNation; nations: readonly SavedNation[]; disabled: boolean; onRename: (name: string | null) => void }) {
+  /** While typing. Null: as it is. */
+  const [typed, setTyped] = useState<string | null>(null);
+  /** The last name that couldn't be used, and why. */
+  const [refused, setRefused] = useState<string | null>(null);
+  const wanted = typed === null ? nation.name : typed.replace(/\s+/g, " ").trim();
+  const id = useId();
+  const problemOf = (name: string) => {
+    const wrong = name === nation.name ? null : nameProblem(nation.tag, name, nations);
+    return wrong && `“${name}” can't be used. ${wrong}`;
+  };
+  const problem = typed === null || wanted === "" ? null : problemOf(wanted);
+  const take = (name: string) => {
+    const wrong = problemOf(name);
+    if (wrong) setRefused(wrong);
+    else if (name !== nation.name) onRename(name === nation.gameName ? null : name);
+    setTyped(null);
+  };
+  const said = problem ?? refused;
+  // Leaving the field takes the name, and nothing may move then: that is often
+  // a click on something below.
+  return (
+    <div>
+      <div className="flex h-7 items-center justify-between gap-3">
+        <label htmlFor={id} className="shrink-0 text-[13px] font-semibold text-ink-100">Name, as players see it</label>
+        {nation.gameName && (
+          <button type="button" disabled={disabled} title={`Back to ${nation.gameName}`} onClick={() => take(nation.gameName ?? nation.name)} className="gm-btn gm-btn-quiet -mr-2 h-7 min-w-0 px-2 text-xs">
+            <Undo2 aria-hidden strokeWidth={1.75} /> <span className="truncate">Back to {nation.gameName}</span>
+          </button>
+        )}
+      </div>
+      <input
+        id={id} type="text" className="gm-input mt-1 w-full" value={typed ?? nation.name} maxLength={LONGEST_NAME} disabled={disabled} spellCheck={false} autoComplete="off"
+        aria-invalid={problem !== null || undefined} aria-describedby={said ? "name-problem" : undefined}
+        onChange={(event) => {
+          setTyped(event.target.value);
+          setRefused(null);
+        }}
+        // An emptied field is the name it had.
+        onBlur={() => (wanted === "" ? setTyped(null) : take(wanted))}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+          if (event.key !== "Escape" || typed === null) return;
+          // Only what was typed goes, not the panel around it.
+          event.stopPropagation();
+          setTyped(null);
+        }}
+      />
+      {said && (
+        <p id="name-problem" role="status" className="mt-1.5 flex items-start gap-2 text-xs text-yellow-200">
+          <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+          <span className="min-w-0 break-words">{said}</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A nation of the map being made, with what the host decides about it. */
 export default function NationPanel({ maker, made, tag, onBack }: { maker: MapMaker; made: MadeMap; tag: string; onBack: () => void }) {
   const nation = made.map.nations[tag];
   const choice = maker.nations.find((entry) => entry.tag === tag);
@@ -89,6 +151,7 @@ export default function NationPanel({ maker, made, tag, onBack }: { maker: MapMa
     <NationSheet name={choice?.name ?? nation.name} flagUrl={scenario.flagUrl} scenario={scenario} ideologies={made.scenario.ideologies} resources={made.scenario.resources} onBack={onBack}>
       {choice && (
         <div className="gm-cut space-y-3 bg-ink-900 p-3.5 [--cut:10px]">
+          <NameField nation={choice} nations={maker.nations} disabled={maker.work !== null} onRename={(name) => set({ name })} />
           <Toggle checked={choice.playable} onChange={(playable) => set({ playable })} label="Playable" description={choice.playable ? "Players can reserve it." : "On the map, but greyed out."} />
           <Toggle checked={choice.major} onChange={(major) => set({ major })} label="Major" description="Listed first, and follows the rules for majors." />
           <div className="border-t border-ink-800 pt-3">
