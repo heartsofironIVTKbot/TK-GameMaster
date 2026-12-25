@@ -1,4 +1,5 @@
 import { getPool } from "@/lib/db";
+import { writeKindsTable } from "./kindsTable";
 import { dateOf, idOf, isEveryones, modKey, sizeOf, type LibraryVersion } from "./libraryTypes.ts";
 
 /**
@@ -23,8 +24,10 @@ const DDL = `CREATE TABLE IF NOT EXISTS mod_library (
 
 let written = "";
 
-/** Never throws: only the update messages depend on it. */
+/** Never throws: only the update messages and the mod lists of games depend on
+ * it. */
 export async function writeLibraryTable(all: readonly LibraryVersion[]): Promise<void> {
+  await writeKindsTable(all);
   // Only what everyone has: a mod with an update that waits is still old.
   const versions = all.filter(isEveryones);
   const sorted = [...versions].sort((a, b) => idOf(a).localeCompare(idOf(b)));

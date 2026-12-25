@@ -2,7 +2,7 @@
 
 /** The Mods page: update them, and see what every server uses now. */
 
-import { CornerDownRight, FolderDown, Gamepad2, Library, RefreshCw, ShieldQuestion, Undo2, UserX } from "lucide-react";
+import { FolderDown, Gamepad2, Library, RefreshCw, ShieldQuestion, Undo2, UserX } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChoiceCard, Note } from "@/components/customMaps/parts";
 import { count, day } from "@/components/customMaps/words";
@@ -11,11 +11,12 @@ import SiteHeader from "@/components/site/SiteHeader";
 import { askAsOwner, type LibraryView, type OwnersAction } from "@/lib/modLibrary/libraryClient";
 import { dateOf, type LibraryMod, type OwnersView } from "@/lib/modLibrary/libraryTypes";
 import BuiltInMaps from "./BuiltInMaps";
+import { KindHeading, KindLine } from "./ModKinds";
 import ModUpdatesPanel from "./ModUpdatesPanel";
 import ParentSelect from "./ParentSelect";
 import { useBuiltInMaps, usesAny } from "./useBuiltInMaps";
 import { useModUpdates, type UploadKind } from "./useModUpdates";
-import { inOrder } from "./words";
+import { inGroups, kindIn, type ListedMod } from "./words";
 
 const SMALL = "gm-btn h-7 px-2.5 text-xs [--cut:6px]";
 
@@ -79,16 +80,17 @@ function Requests({ owner, busy, act }: { owner: OwnersView; busy: boolean; act:
   );
 }
 
-function ModLine({ mod, depth, owned, canUndo, busy, act }: {
-  mod: LibraryMod; depth: number; /** The whole list, for GameMaster's owner. */ owned: readonly LibraryMod[] | null; canUndo: boolean; busy: boolean; act: Act;
+function ModLine({ mod, depth, library, isOwner, canUndo, busy, act }: {
+  mod: LibraryMod; depth: number; library: readonly LibraryMod[]; /** GameMaster's owner can say what it goes on top of. */ isOwner: boolean; canUndo: boolean; busy: boolean; act: Act;
 }) {
   const [version] = mod.versions;
+  const { kind, text } = kindIn(mod, library);
   return (
     <li className="border-t border-ink-800 py-2 first:border-t-0" style={{ paddingLeft: depth * 20 }}>
       <div className="flex items-center gap-2">
-        {depth > 0 && <CornerDownRight aria-hidden className="h-4 w-4 shrink-0 text-ink-500" strokeWidth={1.75} />}
         <div className="min-w-0 flex-1">
           <p className="truncate text-[13.5px] font-semibold text-ink-100">{mod.name}</p>
+          {kind === "sub" && <KindLine kind={kind} text={text} />}
           <p className="text-[11.5px] text-ink-400">
             Version of {day(dateOf(version))}
             {version.addedBy && `, added by ${version.addedBy}`}
@@ -119,9 +121,9 @@ function ModLine({ mod, depth, owned, canUndo, busy, act }: {
           </button>
         )}
       </div>
-      {(version.news || owned) && (
+      {(version.news || isOwner) && (
         <details className="mt-1">
-          <summary className="cursor-pointer text-xs font-semibold text-ink-400 hover:text-ink-100">{owned ? "Details" : "What its last update changed"}</summary>
+          <summary className="cursor-pointer text-xs font-semibold text-ink-400 hover:text-ink-100">{isOwner ? "Details" : "What its last update changed"}</summary>
           {version.news && (
             <ul className="mt-1 space-y-0.5 text-xs text-ink-300">
               {version.news.map((line) => (
@@ -129,11 +131,11 @@ function ModLine({ mod, depth, owned, canUndo, busy, act }: {
               ))}
             </ul>
           )}
-          {owned && (
+          {isOwner && (
             <label className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-ink-400">
               Goes on top of
               <ParentSelect
-                own={mod.key} value={mod.parent} library={owned} disabled={busy} none label={`What ${mod.name} goes on top of`}
+                own={mod.key} value={mod.parent} library={library} disabled={busy} kinds label={`What ${mod.name} goes on top of`}
                 onChoose={(parent) => act({ action: "parent", key: mod.key, parent })}
               />
             </label>
@@ -203,11 +205,18 @@ export default function ModsApp({ start }: { start: LibraryView }) {
 
   const outdated = view.mods.filter((mod) => mod.outdated);
   const lacking = view.mods.filter((mod) => !mod.isGame && !mod.outdated && !mod.versions[0].focuses?.whole);
-  const mods = inOrder(view.mods);
+  const mods = inGroups(view.mods);
   const game = view.mods.find((mod) => mod.isGame);
   const isOwner = view.owner !== undefined;
   const isStart = entries.length === 0;
   const isGame = isOwner && !isStart && entries.every(({ key }) => key === "game");
+  const lines = (list: readonly ListedMod[]) => (
+    <ul>
+      {list.map(({ mod, depth }) => (
+        <ModLine key={mod.key} mod={mod} depth={depth} library={view.mods} isOwner={isOwner} canUndo={view.owner?.undoable.includes(mod.key) ?? false} busy={busy || acting} act={act} />
+      ))}
+    </ul>
+  );
   return (
     <div className="min-h-screen w-full text-ink-100">
       <SiteHeader page="mods" title="Mods" subtitle="Update them once, for every server" />
@@ -257,11 +266,20 @@ export default function ModsApp({ start }: { start: LibraryView }) {
               : lacking.length > 0 ? `${count(lacking.length, "mod lacks its", "mods lack their")} focus trees. Drop your mods folder once to add them.` : "Everything is up to date"
           }
         >
-          <ul id="library">
-            {mods.map(({ mod, depth }) => (
-              <ModLine key={mod.key} mod={mod} depth={depth} owned={view.owner ? view.mods : null} canUndo={view.owner?.undoable.includes(mod.key) ?? false} busy={busy || acting} act={act} />
-            ))}
-          </ul>
+          <div id="library" className="space-y-5">
+            {mods.main.length > 0 && (
+              <div>
+                <KindHeading kind="main" note={mods.main.some(({ depth }) => depth > 0) ? "Sub-mods stand under the mod they are made for: they change it or add to it, and only work together with it." : undefined} />
+                {lines(mods.main)}
+              </div>
+            )}
+            {mods.addon.length > 0 && (
+              <div>
+                <KindHeading kind="addon" />
+                {lines(mods.addon)}
+              </div>
+            )}
+          </div>
           {game && (
             <p className="mt-2 border-t border-ink-800 pt-2.5 text-xs text-ink-400">
               All of them on {game.name}, version of {day(dateOf(game.versions[0]))}, with every DLC. Reservations and custom maps stay as they are.

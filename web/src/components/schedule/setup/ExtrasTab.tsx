@@ -3,6 +3,7 @@
 import { BellRing, CircleOff, ClipboardCheck, Construction, Crosshair, Dices, Skull, Sparkles, Waves, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import ResourceListEditor from "@/components/presets/ResourceListEditor";
+import { kindsOn, KNOWN_MODS } from "@/lib/modKinds";
 import { PRESET_LIMITS, type ModeDefaults } from "@/lib/presetTypes";
 import { ADD_ONS, HOME_ONLY_ADD_ONS, LOGGING_MODES, addOnLocked, addOnOption } from "@/lib/scheduleOptions";
 import type { HostOption } from "@/lib/scheduleTypes";
@@ -54,6 +55,10 @@ export default function ExtrasTab({
     form.addOn && DRAFT_BLOCKED_ADDONS.has(form.addOn)
       ? `${addOnOption(form.addOn).label} games hand out nations by luck — they can't be drafts.`
       : null;
+  // Mods of the special game mode that aren't on the list yet.
+  const listedMods = kindsOn(form.mods ?? modeDefaults?.mods ?? []).map((mod) => mod?.id);
+  const lacking = (addOnOption(form.addOn).mods ?? []).filter((name) => !listedMods.some((id) => id && KNOWN_MODS[id]?.name === name));
+  const specialMods = lacking.length > 0 ? lacking : null;
   // The Casino: shown but not pickable yet — a click explains why.
   const [unavailable, setUnavailable] = useState<string | null>(null);
   useEffect(() => {
@@ -67,7 +72,7 @@ export default function ExtrasTab({
 
   return (
     <div className="space-y-3">
-      <SectionCard icon={Sparkles} title="Add-on" subtitle="Add-on games show purple on the calendar.">
+      <SectionCard icon={Sparkles} title="Special game mode" subtitle="Shown in purple on the calendar.">
         <div className="grid gap-1">
           {ADD_ONS.filter((addOn) => homeServer || !addOn.value || !HOME_ONLY_ADD_ONS.has(addOn.value)).map((addOn) => {
             const active = form.addOn === addOn.value;
@@ -239,6 +244,7 @@ export default function ExtrasTab({
             standard={modeDefaults?.mods ?? []}
             limit={PRESET_LIMITS.mods}
             onChange={(mods) => update({ mods })}
+            note={specialMods ? `A ${addOnOption(form.addOn).label} game also needs ${specialMods.join(" and ")}. Pick "Our own list" and add ${specialMods.length === 1 ? "it" : "them"}.` : undefined}
           />
         </>
       )}

@@ -94,11 +94,16 @@ export function gameState(
   return game.announced ? "announced" : "scheduled";
 }
 
+/** Casino, Zombies and Leviathan. People read "special game mode": for them an
+ * add-on is a kind of mod (modKinds.ts). Saved games and the bot call it
+ * `add_on` from before that. */
 export interface AddOnOption {
   value: string | null;
   label: string;
   emoji: string;
   description: string;
+  /** Mods the host has to put on the game's list, as Steam calls them. */
+  mods?: string[];
   /** Casino add-ons: 2-tier locks live on the Casino Host Panel. */
   casino?: boolean;
   /** Shown, but can't be picked yet (Casino integration, TommyKay only). */
@@ -118,7 +123,7 @@ const CASINO_READY = CASINO_ADDONS_LIVE || process.env.NODE_ENV === "development
 export const HOME_ONLY_ADD_ONS = new Set(["randomizer"]);
 
 export const ADD_ONS: AddOnOption[] = [
-  { value: null, label: "No add-on", emoji: "✨", description: "Standard game — players reserve on the map." },
+  { value: null, label: "None", emoji: "✨", description: "A normal game: players reserve on the map." },
   {
     value: "randomizer",
     label: "Casino",
@@ -127,8 +132,8 @@ export const ADD_ONS: AddOnOption[] = [
     casino: true,
     unavailable: !CASINO_READY,
   },
-  { value: "zombies", label: "Zombies", emoji: "🧟", description: "Submod required." },
-  { value: "leviathan", label: "Leviathan", emoji: "🔱", description: "Submod required." },
+  { value: "zombies", label: "Zombies", emoji: "🧟", description: "Players need the Zombies mod.", mods: ["Doomsday series: Zombies", "Doomsday series: Core"] },
+  { value: "leviathan", label: "Leviathan", emoji: "🔱", description: "Players need the Leviathan mod.", mods: ["Doomsday series: Leviathan", "Doomsday series: Core"] },
 ];
 
 /**

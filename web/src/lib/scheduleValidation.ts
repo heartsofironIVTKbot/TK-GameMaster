@@ -205,7 +205,7 @@ export function validateSchedulePayload(raw: unknown, nowSec: number): Validatio
 
   const addOn = input.add_on ?? null;
   if (addOn !== null && (typeof addOn !== "string" || !ADD_ON_VALUES.has(addOn))) {
-    issue("extras", "Unknown add-on.");
+    issue("extras", "Unknown special game mode.");
   }
   // Not-yet-live add-ons: the route refuses them for anyone but Host Management (addOnLocked).
   const casino = typeof addOn === "string" && Boolean(addOnOption(addOn).casino);
@@ -420,7 +420,7 @@ export function validateDraftSettings(
   if (raw === null || raw === undefined || raw === false) return { ok: true, value: null };
   const input = asRecord(raw);
   if (addOn && DRAFT_BLOCKED_ADDONS.has(addOn)) {
-    return { ok: false, error: "Draft games can't use the Casino add-on." };
+    return { ok: false, error: "Draft games can't be Casino games." };
   }
   const rawTeams = Array.isArray(input.teams) ? input.teams : [];
   if (rawTeams.length !== 2) return { ok: false, error: "A draft needs exactly two teams." };

@@ -4,6 +4,7 @@ import { isGame as isWholeGame, type FoundFolder, type PickedFolder } from "../m
 import type { ModInfo } from "../mapReader/gameFiles.ts";
 import type { PlannedPack } from "../mapReader/mapWorker.ts";
 import { libraryAddress, type MapReader } from "../mapReader/workerClient.ts";
+import { ANY_MOD, KNOWN_MODS } from "../modKinds.ts";
 import { fetchFromSteam, LibraryError, listVersion, sendPart, type ListedAnswer } from "./libraryClient.ts";
 import { isSameCopy, modKey, modsBelow, packsOf, printOf, type LibraryMod, type ListedVersion, type SteamMod, type StoredPack } from "./libraryTypes.ts";
 import type { ModNews } from "./modNews.ts";
@@ -33,18 +34,28 @@ export interface CheckedMod {
    * "same": the library has exactly these files. */
   state: "new" | "changed" | "same" | "old";
   news: ModNews | null;
-  /** What it seems to go on top of: a mod's key, or null. */
+  /** What it seems to go on top of: `LibraryMod.parent`. */
   parent: string | null;
+  /** Its files leave the map and the game's own folders alone. */
+  isExtra: boolean;
   /** The mods it needs, by Steam's word and its own. */
   needs: { ids: string[]; names: string[] };
 }
 
+/** Main mods bring their own map or clear folders of the game. What does
+ * neither can go with any of them. */
+export const looksExtra = ({ replacePaths }: Pick<ModInfo, "replacePaths">, paths: Iterable<string>) =>
+  replacePaths.length === 0 && ![...paths].some((path) => /^(map\/definition\.csv$|history\/states\/)/i.test(path));
+
 /** The mod among those it needs that is itself furthest up: TommyKay's needs
- * Road to 56 and the Roleplay mod, and the latter needs Road to 56 too. */
-export function suggestParent(ids: readonly string[], names: readonly string[], library: readonly LibraryMod[]): string | null {
+ * Road to 56 and the Roleplay mod, and the latter needs Road to 56 too.
+ * Without one, it is an add-on or a main mod. What is known about the mod
+ * (`key`) comes first, also when the mod it is made for isn't there yet. */
+export function suggestParent(ids: readonly string[], names: readonly string[], library: readonly LibraryMod[], isExtra = false, key = ""): string | null {
+  if (KNOWN_MODS[key]) return KNOWN_MODS[key].parent;
   const wanted = new Set(names.map((name) => name.toLowerCase()));
   const needed = library.filter((mod) => !mod.isGame && (ids.includes(mod.workshopId ?? "") || mod.versions.some(({ name }) => wanted.has(name.toLowerCase()))));
-  return needed.sort((a, b) => modsBelow(b.key, library).length - modsBelow(a.key, library).length)[0]?.key ?? null;
+  return needed.sort((a, b) => modsBelow(b.key, library).length - modsBelow(a.key, library).length)[0]?.key ?? (isExtra ? ANY_MOD : null);
 }
 
 /** Look at a mod's folder. `anyVersion`: go on although Steam has another. */
@@ -58,7 +69,7 @@ export async function checkMod(reader: MapReader, found: FoundFolder, info: ModI
     mod?.steam || !info.workshopId ? { mod: mod?.steam ?? null, needs: [] } : fetchFromSteam(info.workshopId).catch(() => ({ mod: null, needs: [], noAnswer: true })),
   ]);
   const steam = onSteam.mod;
-  const base = { size, mod, steam, news: null, needs: { ids: onSteam.needs, names: [] as string[] }, ...("noAnswer" in onSteam && onSteam.noAnswer && { noAnswer: true }) };
+  const base = { size, mod, steam, news: null, isExtra: false, needs: { ids: onSteam.needs, names: [] as string[] }, ...("noAnswer" in onSteam && onSteam.noAnswer && { noAnswer: true }) };
   // Nothing else is read: it would only be the wrong version.
   if (!anyVersion && steam && steam.size > 0 && steam.size !== size) return { ...base, folder: { name: found.name, files: new Map() }, state: "old", parent: null };
 
@@ -67,7 +78,8 @@ export async function checkMod(reader: MapReader, found: FoundFolder, info: ModI
   const trees = await reader.planPack(folder, true);
   const map = await reader.planPack(folder);
   base.needs.names = map.needs;
-  const parent = mod ? mod.parent : suggestParent(onSteam.needs, map.needs, library);
+  base.isExtra = looksExtra(info, folder.files.keys());
+  const parent = mod ? mod.parent : suggestParent(onSteam.needs, map.needs, library, base.isExtra, modKey({ ...info, isGame }));
   const live = everyonesCopy(mod);
   const isIn = (version: ListedVersion | null | undefined) => !!version && isSameCopy(version, { fingerprint: map.fingerprint, focuses: { ...trees, files: [] } });
   if (isIn(live)) return { ...base, folder, state: "same", parent };

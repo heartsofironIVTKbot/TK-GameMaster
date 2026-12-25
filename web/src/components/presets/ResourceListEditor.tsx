@@ -1,6 +1,9 @@
 "use client";
 
 import { ArrowDown, ArrowUp, ExternalLink, Plus, Puzzle, ScrollText, Trash2 } from "lucide-react";
+import { KindLine, KindsHelp } from "@/components/mods/ModKinds";
+import { useModKinds } from "@/components/mods/useModKinds";
+import { kindsOn } from "@/lib/modKinds";
 import type { ResourceEntry } from "@/lib/presetTypes";
 import { Segmented } from "@/components/schedule/ui";
 import { Count, Section } from "./parts";
@@ -41,6 +44,8 @@ export default function ResourceListEditor({
   const noun = isMods ? "mod" : "ruleset";
   const custom = entries !== null || !allowStandard;
   const list = entries ?? standard;
+  const known = useModKinds(isMods);
+  const kinds = isMods ? kindsOn(list, known) : [];
 
   const set = (index: number, patch: Partial<ResourceEntry>) =>
     onChange(list.map((entry, position) => (position === index ? { ...entry, ...patch } : entry)));
@@ -128,6 +133,8 @@ export default function ResourceListEditor({
                   }`}
                 />
                 {badLink && <p className="mt-1 text-[11px] text-rose-300">The link must start with https://</p>}
+                {kinds[index] && <KindLine {...kinds[index]} className="mt-1.5 text-xs" />}
+                {kinds[index]?.lacks && <p className="mt-1 text-xs text-yellow-200">It only works together with {kinds[index].lacks}. Put that one on the list too.</p>}
               </li>
             );
           })}
@@ -137,9 +144,12 @@ export default function ResourceListEditor({
           {list.map((entry, index) => (
             <li key={index} className="gm-cut flex items-center gap-2 bg-ink-950 px-3 py-2 text-[13px] [--cut:7px]">
               <ExternalLink aria-hidden className="h-3.5 w-3.5 shrink-0 text-ink-500" strokeWidth={1.75} />
-              <a href={entry.link} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate font-semibold text-sky-200 hover:underline">
-                {entry.name}
-              </a>
+              <div className="min-w-0 flex-1">
+                <a href={entry.link} target="_blank" rel="noreferrer" className="block truncate font-semibold text-sky-200 hover:underline">
+                  {entry.name}
+                </a>
+                {kinds[index] && <KindLine {...kinds[index]} className="mt-0.5 text-xs" />}
+              </div>
             </li>
           ))}
         </ul>
@@ -155,6 +165,7 @@ export default function ResourceListEditor({
           <Plus aria-hidden strokeWidth={2} /> Add a {noun} {list.length >= limit ? `(limit ${limit})` : ""}
         </button>
       )}
+      {isMods && <KindsHelp className="mt-3" />}
       {note && <p className="mt-2 text-[11px] text-ink-500">{note}</p>}
     </Section>
   );

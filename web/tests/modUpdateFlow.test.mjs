@@ -84,7 +84,7 @@ async function world(t, { days = 1, more = {} } = {}) {
     };
     const found = { name: "1234567", descriptor: "", weigh: async () => size, open: async () => ({ name: "1234567", files: new Map() }) };
     const library = await mods();
-    const checked = await checkMod(reader, found, { name: "Big Mod", workshopId: "1234567" }, library, () => {}, onlyHere);
+    const checked = await checkMod(reader, found, { name: "Big Mod", workshopId: "1234567", replacePaths: [], dependencies: [] }, library, () => {}, onlyHere);
     if (checked.state === "old") return "old";
     // As useModUpdates does.
     if (checked.state === "same" && !needsLook(checked.mod)) return "same";

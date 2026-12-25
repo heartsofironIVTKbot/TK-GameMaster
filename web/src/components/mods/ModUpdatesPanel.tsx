@@ -4,29 +4,44 @@ import { CircleAlert, CircleCheck, Clock3, FolderPlus, RefreshCw, ScanSearch, Tr
 import { Note, WorkBar } from "@/components/customMaps/parts";
 import { count, day } from "@/components/customMaps/words";
 import { Spinner } from "@/components/schedule/ui";
-import type { LibraryMod } from "@/lib/modLibrary/libraryTypes";
+import { ANY_MOD, kindOf, KINDS, type ModKind } from "@/lib/modKinds";
+import { nameKey, type LibraryMod } from "@/lib/modLibrary/libraryTypes";
 import FolderSteps from "./FolderSteps";
 import ModNewsTable from "./ModNewsTable";
 import type { ModEntry, ModUpdates, UploadKind } from "./useModUpdates";
 import ParentSelect from "./ParentSelect";
+import { parentName } from "./words";
 
+/** Main mod, sub-mod or add-on: GameMaster has a guess, the host knows. */
 function Kind({ entry, library, disabled, onChoose }: { entry: ModEntry; library: readonly LibraryMod[]; disabled: boolean; onChoose: (parent: string | null) => void }) {
-  const isSub = entry.parent !== null;
-  const choice = (label: string, on: boolean, parent: string | null) => (
-    <label className="flex cursor-pointer items-center gap-1.5">
-      <input type="radio" name={`kind-${entry.id}`} checked={on} disabled={disabled} onChange={() => onChoose(parent)} className="accent-brand-500" /> {label}
-    </label>
-  );
+  const chosen = kindOf(entry.parent);
+  const { names } = entry.checked!.needs;
+  const isThere = (name: string) => library.some((mod) => mod.versions.some((version) => nameKey(version.name) === nameKey(name)));
+  // The mod it's made for, if GameMaster doesn't have that.
+  const isAway = chosen === "sub" && entry.parent !== "game" && !library.some(({ key }) => key === entry.parent);
+  const lacks = isAway ? parentName(entry.parent, library) : names.length > 0 && !names.some(isThere) ? names.slice(0, 3).join(" or ") : null;
+  const parents: Record<ModKind, string | null> = { main: null, sub: chosen === "sub" ? entry.parent : "game", addon: ANY_MOD };
   return (
-    <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[12.5px] text-ink-200">
-      <legend className="sr-only">Is {entry.name} a main mod or a sub-mod?</legend>
-      {choice("Main mod", !isSub, null)}
-      {choice("Sub-mod", isSub, entry.parent ?? "game")}
-      {isSub && (
-        <label className="flex items-center gap-2">
-          <span className="text-ink-400">Goes on top of</span>
-          <ParentSelect own={entry.key} value={entry.parent} library={library} disabled={disabled} label={`What ${entry.name} goes on top of`} onChoose={onChoose} />
-        </label>
+    <fieldset disabled={disabled} className="space-y-2 text-[12.5px]">
+      <legend className="mb-1.5 font-semibold text-ink-100">What kind of mod is it?{!entry.isChosen && <span className="font-normal text-ink-400"> GameMaster&apos;s guess is marked.</span>}</legend>
+      {(Object.keys(KINDS) as ModKind[]).map((kind) => (
+        <div key={kind}>
+          <label className="flex cursor-pointer items-start gap-2">
+            <input type="radio" name={`kind-${entry.id}`} checked={chosen === kind} onChange={() => onChoose(parents[kind])} className="mt-0.5 shrink-0 accent-brand-500" />
+            <span className="text-ink-400">
+              <b className="font-semibold text-ink-100">{KINDS[kind].label}.</b> {KINDS[kind].text}
+            </span>
+          </label>
+          {kind === "sub" && chosen === "sub" && (
+            <label className="mt-1.5 flex flex-wrap items-center gap-2 pl-6">
+              <span className="text-ink-200">Made for</span>
+              <ParentSelect own={entry.key} value={entry.parent} library={library} disabled={disabled} label={`The mod ${entry.name} is made for`} onChoose={onChoose} />
+            </label>
+          )}
+        </div>
+      ))}
+      {lacks && (
+        <p className="text-yellow-200">It&apos;s made for {lacks}, which GameMaster doesn&apos;t have yet. Add that one first.</p>
       )}
     </fieldset>
   );

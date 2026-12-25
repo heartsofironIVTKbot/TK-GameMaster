@@ -3,11 +3,12 @@
 // What a browser says is in its files can't be checked: until a copy counts for
 // everyone, no other server ever gets files that this one sent.
 import { createHash } from "node:crypto";
+import { ANY_MOD, KNOWN_MODS } from "../modKinds.ts";
 import { decide, forEveryone, isFromSteam, reasonsToAsk, undo, type Arrival, type Sender, type SteamAnswer } from "./libraryReview.ts";
 import type { LibraryStore } from "./libraryStore.ts";
 import {
   everyonesCopies, everyoneSince, FINGERPRINT, idOf, isEveryones, isSameCopy, LIBRARY_LIMIT, liveCopy, MAX_NEWS, MAX_USES, modKey, ownCopy, packsBehind, packsOf, PART_NAME, PART_SIZE,
-  PERSON_LIMIT, printOf, requestsIn, without, WORKSHOP_ID, type BlockedPerson, type FocusPack, type LibraryPerson, type LibraryVersion, type StoredPack, type Waiting,
+  PERSON_LIMIT, printOf, requestsIn, storedParent, without, WORKSHOP_ID, type BlockedPerson, type FocusPack, type LibraryPerson, type LibraryVersion, type StoredPack, type Waiting,
 } from "./libraryTypes.ts";
 
 const MAX_FILES = 60;
@@ -136,9 +137,10 @@ export function readWorkshopId(body: unknown): string | null {
   return workshopId === null || (typeof workshopId === "string" && WORKSHOP_ID.test(workshopId)) ? workshopId : refuse(400, "Not a Workshop number");
 }
 
-/** Whether a mod can go on top of this. */
+/** Whether a mod can go on top of this. Of some it is known without having
+ * the mod they are made for. */
 const isParentOf = (parent: unknown, key: string, all: readonly LibraryVersion[]): parent is string | null =>
-  parent === null || parent === "game" || (parent !== key && all.some((other) => !other.isGame && modKey(other) === parent));
+  parent === null || parent === "game" || parent === ANY_MOD || (typeof parent === "string" && KNOWN_MODS[key]?.parent === parent) || (parent !== key && all.some((other) => !other.isGame && modKey(other) === parent));
 
 function readVersion(body: unknown, person: LibraryPerson, all: readonly LibraryVersion[], now: number): Omit<Arrival, "isChanged"> & { onlyHere: boolean } {
   const { name, isGame, filesDate, focuses, size, parent, news, big, onlyHere } = (body ?? {}) as Record<string, unknown>;
@@ -160,7 +162,7 @@ function readVersion(body: unknown, person: LibraryPerson, all: readonly Library
     version: {
       ...pack, name: name.trim(), workshopId, isGame, ...(trees && { focuses: trees }), filesDate: readDate(filesDate, now), addedAt: now,
       addedBy: { id: person.id, name: person.name, guildId: person.guildId },
-      ...(parent !== undefined && !isGame && { parent }), ...(lines.length > 0 && { news: lines }),
+      ...(parent !== undefined && !isGame && { parent: storedParent(parent, key) }), ...(lines.length > 0 && { news: lines }),
     },
     size: typeof size === "number" && Number.isSafeInteger(size) && size > 0 ? size : null,
     big: readLines(big, 5),
@@ -302,7 +304,7 @@ export function setParent(store: LibraryStore, key: string, parent: unknown): Pr
     const all = await store.versions();
     const versions = all.filter((version) => modKey(version) === key && !version.isGame);
     if (versions.length === 0 || !isParentOf(parent, key, all)) return refuse(400, "The mod it goes on top of isn't in the library");
-    for (const version of versions) await store.saveVersion({ ...version, parent });
+    for (const version of versions) await store.saveVersion({ ...version, parent: storedParent(parent, key) });
     return versions[0];
   });
 }

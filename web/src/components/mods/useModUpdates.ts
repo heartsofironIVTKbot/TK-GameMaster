@@ -94,8 +94,8 @@ function suggested(entries: readonly ModEntry[], library: readonly LibraryMod[])
   const all = withNew(library, entries);
   return entries.map((entry) => {
     if (!isNew(entry) || entry.isChosen) return entry;
-    const { ids, names } = entry.checked!.needs;
-    return { ...entry, parent: suggestParent(ids, names, all.filter(({ key }) => key !== entry.key)) };
+    const { needs: { ids, names }, isExtra } = entry.checked!;
+    return { ...entry, parent: suggestParent(ids, names, all.filter(({ key }) => key !== entry.key), isExtra, entry.key) };
   });
 }
 

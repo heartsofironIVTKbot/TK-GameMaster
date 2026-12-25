@@ -1,4 +1,5 @@
 // The mod library's list, as the server keeps it and the page shows it.
+import { ANY_MOD, kindOf, kindText, KNOWN_MODS } from "../modKinds.ts";
 
 export interface StoredPack {
   /** Where it is stored. GameMaster makes this up, not the browser that sends
@@ -81,8 +82,9 @@ export interface LibraryVersion extends StoredPack {
   addedBy?: LibraryPerson;
   /** Steam's date of the update this copy has, once Steam was asked. */
   steamDate?: number;
-  /** The mod it goes on top of: a key, "game" for the plain game. Null: a
-   * main mod. Not there for copies from before anyone was asked. */
+  /** The mod it goes on top of: a key, "game" for the plain game, "any" for
+   * an add-on. Null: a main mod. Not there for copies from before anyone was
+   * asked. */
   parent?: string | null;
   /** What it changed, as the host's browser worked it out. */
   news?: string[];
@@ -200,9 +202,16 @@ export function requestsIn(versions: readonly LibraryVersion[]): Request[] {
   // that is known best.
   open.sort((a, b) => Number(a.waiting.unsure ?? false) - Number(b.waiting.unsure ?? false) || a.waiting.since - b.waiting.since);
   const asked = open.filter(({ version }, index) => open.findIndex((other) => modKey(other.version) === modKey(version) && isSameCopy(other.version, version)) === index);
+  const nameOf = (parent: string) => (parent === "game" ? "the plain game" : versions.find((version) => !version.isGame && modKey(version) === parent)?.name ?? KNOWN_MODS[parent]?.name ?? null);
+  /** Nobody but the host has said what a new mod is. */
+  const kindLine = (version: LibraryVersion) => {
+    const parent = readParent(version.parent ?? null);
+    const kind = kindOf(parent);
+    return `Added as ${kind === "addon" ? "an add-on" : `a ${kindText(kind, parent && nameOf(parent)).replace(/^./, (letter) => letter.toLowerCase())}`}`;
+  };
   return asked.sort((a, b) => a.waiting.since - b.waiting.since).map(({ version, waiting, isNew }) => ({
     id: idOf(version), name: version.name, workshopId: version.workshopId, isNew,
-    reasons: waiting.reasons, news: version.news ?? [], addedBy: version.addedBy ?? NOBODY, since: waiting.since,
+    reasons: waiting.reasons, news: [...(isNew && !version.isGame ? [kindLine(version)] : []), ...(version.news ?? [])], addedBy: version.addedBy ?? NOBODY, since: waiting.since,
   }));
 }
 
@@ -212,7 +221,8 @@ export interface LibraryMod {
   name: string;
   workshopId: string | null;
   isGame: boolean;
-  /** What it goes on top of: another mod's key, or "game". Null: a main mod. */
+  /** What it goes on top of: another mod's key, "game", or "any" for an
+   * add-on. Null: a main mod. `kindOf` (modKinds.ts). */
   parent: string | null;
   /** What this server uses, then what everyone had before. */
   versions: ListedVersion[];
@@ -257,12 +267,15 @@ export const packsBehind = (version: Packs): StoredPack[] => packsOf(version).fl
 export const packSize = ({ files }: Pick<StoredPack, "files">) => files.reduce((sum, file) => sum + file.size, 0);
 export const sizeOf = (version: Packs) => packsOf(version).reduce((sum, pack) => sum + packSize(pack), 0);
 
+/** Stored for a main mod that KNOWN_MODS has as something else: null alone is
+ * also what mods have from before there were add-ons. Only the server's list
+ * has it, everyone else gets null. */
+const SAID_MAIN = "main";
+export const storedParent = (parent: string | null, key: string): string | null => (parent === null && KNOWN_MODS[key]?.parent ? SAID_MAIN : parent);
+const readParent = (parent: string | null) => (parent === SAID_MAIN ? null : parent);
+
 export const modKey = ({ isGame, workshopId, name }: Pick<LibraryVersion, "isGame" | "workshopId" | "name">) =>
   isGame ? "game" : workshopId ?? `name:${name.trim().toLowerCase()}`;
-
-/** What sub-mods from before anyone was asked go on top of: the Roleplay mod
- * on Road to 56, TommyKay's on that, and Their Finest Cope on Bruh. */
-const PARENTS: Record<string, string> = { "2790635823": "820260968", "3342783457": "2790635823", "3642935694": "2559317737" };
 
 /** Versions → one entry per mod, as one server sees them: the game first,
  * then by name. */
@@ -279,7 +292,8 @@ export function groupVersions(versions: readonly LibraryVersion[], steam: Readon
     const shown = all.filter((version, index) => all.findIndex((other) => printOf(other) === printOf(version)) === index);
     const own = theirs !== null && (!theirs.waiting || theirs.waiting.onlyHere === true);
     const onSteam = (workshopId && steam.get(workshopId)) || null;
-    const parent = isGame ? null : all.find((version) => version.parent !== undefined)?.parent ?? PARENTS[key] ?? null;
+    // Some were added before anyone was asked, or before there were add-ons.
+    const parent = isGame ? null : readParent(all.find((version) => version.parent !== undefined)?.parent ?? KNOWN_MODS[key]?.parent ?? null);
     return [{
       key, name, workshopId, isGame, parent, own, live: live && listed(live), steam: onSteam,
       versions: shown.map((version) => ({ ...listed(version), ...(version === theirs && { waitingFor: theirs.waiting?.reasons ?? [] }) })),
@@ -304,13 +318,15 @@ export function modsBelow(key: string, library: readonly LibraryMod[]): LibraryM
 }
 
 /** In the order they load: later ones change what earlier ones say. Each comes
- * after what it goes on top of. Where nobody said what that is, the big mods
- * come first: small ones are made to change them, not the other way round. */
+ * after what it goes on top of, and add-ons after everything else. Of several
+ * main mods the big ones come first: a small one is made to change them, not
+ * the other way round. */
 export function inLoadOrder(mods: readonly LibraryMod[], library: readonly LibraryMod[]): LibraryMod[] {
   const mainOf = (mod: LibraryMod) => modsBelow(mod.key, library)[0] ?? mod;
   const sizes = new Map<LibraryMod, number>();
   for (const mod of mods) sizes.set(mainOf(mod), (sizes.get(mainOf(mod)) ?? 0) + sizeOf(mod.versions[0]));
-  const sorted = [...mods].sort((a, b) => sizes.get(mainOf(b))! - sizes.get(mainOf(a))!);
+  const isExtra = (mod: LibraryMod) => mainOf(mod).parent === ANY_MOD;
+  const sorted = [...mods].sort((a, b) => Number(isExtra(a)) - Number(isExtra(b)) || sizes.get(mainOf(b))! - sizes.get(mainOf(a))!);
   return [...new Set(sorted.flatMap((mod) => [...modsBelow(mod.key, library), mod]))].filter((mod) => mods.includes(mod));
 }
 

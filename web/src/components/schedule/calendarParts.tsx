@@ -49,7 +49,7 @@ export function StateLegend({ shared = false }: { shared?: boolean }) {
       ))}
       <span className="inline-flex items-center gap-1.5">
         <i data-game-state="announced" className="gm-addon-edge h-3 w-[3px]" />
-        Add-on
+        Special game mode
       </span>
       <span aria-hidden className="h-3.5 w-px bg-ink-700" />
       <span className="inline-flex items-center gap-1.5">

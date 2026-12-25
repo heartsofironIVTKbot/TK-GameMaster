@@ -4,8 +4,11 @@ import { Pencil, ScrollText } from "lucide-react";
 import { CardTitle } from "./labels";
 import { useState } from "react";
 import ResourceListEditor from "@/components/presets/ResourceListEditor";
+import { KindLine } from "@/components/mods/ModKinds";
+import { useModKinds } from "@/components/mods/useModKinds";
 import { Spinner } from "@/components/schedule/ui";
 import type { GameControl } from "@/lib/gameControlTypes";
+import { kindsOn } from "@/lib/modKinds";
 import { PRESET_LIMITS, type ResourceEntry } from "@/lib/presetTypes";
 import { validateResourceList } from "@/lib/presetValidation";
 import { RequestResult } from "./AccessCard";
@@ -19,6 +22,7 @@ type Kind = "mods" | "rules";
  */
 export default function RulesModsCard({ game, onChanged }: { game: GameControl; onChanged: () => void }) {
   const request = useBotRequest(onChanged);
+  const known = useModKinds();
   const [draft, setDraft] = useState<{ kind: Kind; entries: ResourceEntry[] } | null>(null);
 
   // Close the editor once the bot has applied the change (render-time adjust).
@@ -36,6 +40,7 @@ export default function RulesModsCard({ game, onChanged }: { game: GameControl; 
   const column = (kind: Kind) => {
     const entries = game.resources[kind];
     const isMods = kind === "mods";
+    const kinds = isMods ? kindsOn(entries, known) : [];
     return (
       <div className="gm-cut [--cut:12px] border border-ink-800 bg-ink-950 p-3">
         <div className="flex items-center gap-2">
@@ -62,10 +67,11 @@ export default function RulesModsCard({ game, onChanged }: { game: GameControl; 
         ) : (
           <ul className="mt-2 space-y-1">
             {entries.map((entry, index) => (
-              <li key={`${entry.link}-${index}`} className="truncate text-xs">
-                                <a href={entry.link} target="_blank" rel="noreferrer" className="font-semibold text-sky-200 hover:underline">
+              <li key={`${entry.link}-${index}`} className="text-xs">
+                <a href={entry.link} target="_blank" rel="noreferrer" className="block truncate font-semibold text-sky-200 hover:underline">
                   {entry.name}
                 </a>
+                {kinds[index] && <KindLine {...kinds[index]} className="text-[11.5px]" />}
               </li>
             ))}
           </ul>

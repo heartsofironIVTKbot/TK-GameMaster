@@ -659,7 +659,7 @@ export default function PresetMakerApp({
                 standard={modeDefaults?.rules ?? []}
                 limit={PRESET_LIMITS.rules}
                 onChange={(rules) => update({ rules })}
-                note="Casino and All Add-ons games add the casino rules by themselves."
+                note="Casino games add the casino rules by themselves."
               />
               <ResourceListEditor
                 kind="mods"

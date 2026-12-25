@@ -273,8 +273,9 @@ servers send the same update, the owner gets one question. A no is for that
 update, whoever sends it, until Steam has a newer one. What an existing mod goes
 on top of is only changed by the owner.
 
-**Main mods and sub-mods.** A new mod is one or the other. A sub-mod names what
-it goes on top of, Vanilla included. GameMaster suggests it from what Steam lists
+**Main mods, sub-mods and add-ons.** A new mod is one of the three. A main mod
+changes the whole game. A sub-mod names what it goes on top of, the plain game
+included. An add-on goes with any mod, and loads after all others. GameMaster suggests it from what Steam lists
 as required. Switching a sub-mod on for a map switches on what is below it.
 
 **The game itself** is only taken from GameMaster's owner, and only with every

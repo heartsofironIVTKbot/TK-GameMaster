@@ -110,7 +110,7 @@ in `useMapMaker.ts`, apart from the look.
 
 **Mods** (`components/mods/`): two columns, dropping and updating on the left,
 what every server uses now on the right, with sub-mods indented under their main
-mod. Tags: green up to date, yellow has an update, sky only on your server. The
+mod and add-ons under a heading of their own. Tags: green up to date, yellow has an update, sky only on your server. The
 same panel sits in the Mods step of Custom maps. What changed is a table of
 nations with check marks, showing only the categories that changed. How to get
 the folder is three numbered steps (`FolderSteps.tsx`). Only GameMaster's owner
@@ -155,7 +155,7 @@ nation, the player's red tag, presence and marks.
 **The calendars** (`docs/design/calendar.html`): a game's colour is its
 status and nothing else: yellow scheduled, green announced, blue on-going,
 grey ended, red cancelled (`GameState` in `web/src/lib/scheduleOptions.ts`,
-`.gm-game` / `[data-game-state]` in `globals.css`). An add-on blends purple
+`.gm-game` / `[data-game-state]` in `globals.css`). A special game mode blends purple
 into the status colour. The mode is an icon: masks for Roleplay, a tank for
 Historical (`ModeIcon.tsx`; Lucide has no tank). Yours is the bottom-right
 corner filled green. A day with two or more games splits one card's space
@@ -268,6 +268,18 @@ grid, aurora) can be compared at `/lab/background` (dev only).
 
 **Logo:** `BrandMark` in `SiteMenu.tsx`, "GM" in stencil on a green cut
 plate, a stand-in until the real logo.
+
+## Kinds of mods and games
+
+The same words everywhere, on the website and in Discord (`web/src/lib/modKinds.ts`,
+copied in the bot as `KNOWN_MODS`):
+
+- **Main mod**: changes the whole game. You play with one at a time.
+- **Sub-mod**: made for one other mod, and only works together with it. Say which:
+  "Sub-mod of The Road to 56".
+- **Add-on**: brings something extra and goes with any mod, or with the plain game.
+- **Special game mode**: Casino, Zombies and Leviathan. Never "add-on": that is a
+  kind of mod. The code and the saved games still call it `add_on`.
 
 ## The shared menu and header
 

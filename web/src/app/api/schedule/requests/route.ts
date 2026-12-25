@@ -87,7 +87,7 @@ async function customMapFor(host: HostProfile, id: string | null, settings?: Slo
 /** The Casino is the Casino servers' only (TommyKay and its test server; the bot checks too). */
 function homeOnlyRefusal(host: HostProfile, addOn: string | null | undefined): string | null {
   if (!addOn || !HOME_ONLY_ADD_ONS.has(addOn)) return null;
-  if (!hasCasino(host.guild_id)) return "The Casino add-on is only available on TommyKay's server.";
+  if (!hasCasino(host.guild_id)) return "The Casino is only available on TommyKay's server.";
   // Not switched on yet: Host Management only (a test game).
   return addOnLocked(addOn, host.is_staff) ? "The Casino is currently unavailable." : null;
 }

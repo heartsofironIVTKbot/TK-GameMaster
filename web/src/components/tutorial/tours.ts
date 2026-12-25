@@ -140,7 +140,7 @@ const MAP_PLAYER: Tour = {
       target: "map.rulesMods",
       placement: "bottom",
       title: "Rules and mods",
-      body: "**Rules** opens the rules for this game. **Mods** lists the mods to subscribe to before it starts.",
+      body: "**Rules** opens the rules for this game. **Mods** lists the mods to subscribe to before it starts. You need all of them: a **sub-mod** only works together with the mod it's made for.",
     },
     {
       target: "site.menu",
@@ -464,7 +464,7 @@ const SETUP_TAB_STEPS = [
     placement: "left" as const,
     title: "Extras",
     body:
-      "Add-ons for special events, how attendance is logged, the reminder an hour before the start, a **draft** game " +
+      "**Special game modes** like the Casino or Zombies, how attendance is logged, the reminder an hour before the start, a **draft** game " +
       "with two captains, and the rules and mods.",
   },
   {
@@ -543,6 +543,7 @@ const CUSTOM_MAPS: Tour = {
       title: "Mods",
       body:
         "A save switches on its own mods by itself. If one isn't on the list yet, the first step says how to add it from your PC, or where to get it on Steam. It is then there for every host.\n\n" +
+        "A **main mod** changes the whole game, so you play with one at a time. A **sub-mod** is made for one other mod and stands under it. An **add-on** brings something extra and can go with any mod.\n\n" +
         "A **yellow line** means Steam has a newer version: drop its folder again.",
     },
     {

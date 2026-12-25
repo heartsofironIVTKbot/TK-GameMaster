@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, Puzzle, ScrollText, X } from "lucide-react";
+import { KindLine, KindsHelp } from "@/components/mods/ModKinds";
+import { useModKinds } from "@/components/mods/useModKinds";
+import { kindsOn } from "@/lib/modKinds";
 import type { ResourceEntry } from "@/lib/presetTypes";
 
 /**
@@ -59,6 +62,8 @@ export default function ResourceLinksDialog({
   onClose: () => void;
 }) {
   const copy = COPY[kind];
+  const known = useModKinds(kind === "mods");
+  const kinds = kind === "mods" ? kindsOn(entries, known) : [];
   const Icon = kind === "mods" ? Puzzle : ScrollText;
   const [picked, setPicked] = useState<Set<number>>(() => new Set(entries.map((_, index) => index)));
   const [blocked, setBlocked] = useState(0);
@@ -99,7 +104,7 @@ export default function ResourceLinksDialog({
               {copy.title}
             </h2>
             <p className="mt-1.5 text-sm text-ink-400">
-              {noGame ? "Pick a game first." : loading ? "Loading…" : entries.length === 0 ? copy.empty : copy.lead(entries.length)}
+              {noGame ? "Pick a game first." : loading ? "Loading…" : entries.length === 0 ? copy.empty : `${copy.lead(entries.length)}${kinds.some((mod) => mod?.kind === "sub") ? " You need all of them: a sub-mod only works together with the mod it's made for." : ""}`}
             </p>
           </div>
           <button ref={closeRef} type="button" onClick={onClose} aria-label="Close" className="gm-cut p-1.5 text-ink-400 [--cut:6px] hover:bg-ink-800 hover:text-ink-100">
@@ -123,7 +128,9 @@ export default function ResourceLinksDialog({
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-bold text-ink-100">{entry.name}</p>
-                    {siteOf(entry.link) && <p className="truncate text-[11px] text-ink-500">{siteOf(entry.link)}</p>}
+                    {kinds[index] ? (
+                      <KindLine {...kinds[index]} className="mt-0.5 text-xs" />
+                    ) : siteOf(entry.link) && <p className="truncate text-[11px] text-ink-500">{siteOf(entry.link)}</p>}
                   </div>
                   <a
                     href={entry.link}
@@ -157,6 +164,7 @@ export default function ResourceLinksDialog({
                 </button>
               </div>
             )}
+            {kinds.some((mod) => mod !== null) && <KindsHelp className="mt-4" />}
             {blocked > 0 && (
               <p role="status" className="mt-3 text-xs text-amber-200">
                 Your browser blocked {blocked === 1 ? "1 tab" : `${blocked} tabs`}. Allow pop-ups for this site, or open them one at a time with Open.
