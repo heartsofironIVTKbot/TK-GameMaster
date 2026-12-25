@@ -2855,13 +2855,101 @@ def _slot_resource_entries(slot: dict, mode: str, resource_type: str, casino: bo
     return entries
 
 
-def _game_resource_embed(resource_type: str, entries: list[dict], mode: str, game_timestamp) -> discord.Embed:
-    """The public mods / rules post of one game."""
+# What each mod is, by Steam Workshop id: (name, what it goes on top of).
+# None: a main mod. "any": an add-on, which goes with any mod. Else the mod a
+# sub-mod is made for. Keep identical to the website's (web/src/lib/modKinds.ts).
+ANY_MOD = "any"
+KNOWN_MODS = {
+    "820260968": ("The Road to 56", None),
+    "2790635823": ("The Road to 56 RP", "820260968"),
+    "3342783457": ("TommyKay R56RP Submod", "2790635823"),
+    "1521695605": ("Kaiserreich", None),
+    "3820086060": ("Kaiserreich FFA", "1521695605"),
+    "2777392649": ("Millennium Dawn", None),
+    "1827273767": ("Novum Vexillum", None),
+    "3350890356": ("The Fire Rises", None),
+    "3780172444": ("TFR MP Submod", "3350890356"),
+    "2559317737": ("Their Finest Bruh", None),
+    "3642935694": ("Their Finest Cope", "2559317737"),
+    "2566601386": ("Hearts of Oak 2", None),
+    "3516496049": ("Horstorical Multiplayer 2", None),
+    "3765324616": ("BFFU 2", None),
+    "2265420196": ("Old World Blues", None),
+    "1826643372": ("Equestria at War", None),
+    "1314446921": ("Lord of the Rings Mod", None),
+    "3274762952": ("Releasable RP States", ANY_MOD),
+    "1186201730": ("Doomsday series: Zombies", ANY_MOD),
+    "2220318569": ("Doomsday series: Leviathan", ANY_MOD),
+    "3820476687": ("Doomsday series: Core", ANY_MOD),
+}
+# The website writes what every mod in its library is to `mod_kinds`. Keep
+# identical to web/src/lib/modLibrary/kindsTable.ts.
+_MOD_KINDS_DDL = """CREATE TABLE IF NOT EXISTS mod_kinds (
+    workshop_id VARCHAR(12) NOT NULL PRIMARY KEY,
+    name VARCHAR(200) NOT NULL,
+    parent VARCHAR(220) NULL,
+    parent_name VARCHAR(200) NULL
+)"""
+
+
+def _read_mod_kinds_mysql() -> list:
+    conn = _db_get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(_MOD_KINDS_DDL)
+        cur.execute("SELECT workshop_id, name, parent, parent_name FROM mod_kinds")
+        rows = cur.fetchall()
+        conn.commit()
+        cur.close()
+        return rows
+    finally:
+        conn.close()
+
+
+async def _mod_kinds() -> dict:
+    """→ {workshop id: (name, parent, the parent's name or None)}. Without the
+    database: the mods everyone knows."""
+    kinds = {wid: (name, parent, None) for wid, (name, parent) in KNOWN_MODS.items()}
+    try:
+        rows = await asyncio.wait_for(_run_mysql_io(_read_mod_kinds_mysql, label="mod kinds read"), 8)  # no post waits long for it
+        kinds.update({str(wid): (str(name), parent, parent_name) for wid, name, parent, parent_name in rows})
+    except Exception as e:
+        print(f"[WARN] mod kinds not read: {type(e).__name__}: {e}")
+    return kinds
+
+
+def _mod_kind_lines(entries: list[dict], kinds: dict) -> list[str | None]:
+    """What each mod of a game's list is, in the website's words. None: unknown."""
+    def workshop_id(entry):
+        link = str(entry.get("link") or "")
+        found = re.search(r"[?&]id=(\d{5,12})(?!\d)", link) if "steamcommunity.com" in link.lower() else None
+        return found[1] if found else None
+
+    listed = {workshop_id(entry): str(entry.get("name") or "").strip() for entry in entries}
+    lines = []
+    for entry in entries:
+        kind = kinds.get(workshop_id(entry))
+        if kind is None:
+            lines.append(None)
+        elif kind[1] is None:
+            lines.append("Main mod")
+        elif kind[1] == ANY_MOD:
+            lines.append("Add-on")
+        else:
+            parent = "the plain game" if kind[1] == "game" else listed.get(kind[1]) or (kinds.get(kind[1]) or (kind[2],))[0]
+            lines.append(f"Sub-mod of {parent}" if parent else "Sub-mod")
+    return lines
+
+
+def _game_resource_embed(resource_type: str, entries: list[dict], mode: str, game_timestamp, kinds: dict | None = None) -> discord.Embed:
+    """The public mods / rules post of one game. `kinds`: `_mod_kinds()`."""
     is_mod = resource_type == "mods"
     icon = "🔗" if is_mod else "📜"
+    about = _mod_kind_lines(entries, kinds or {}) if is_mod else [None] * len(entries)
     description = "\n\n".join(
         f"{icon} [{discord.utils.escape_markdown(entry['name'])}]({entry['link']})"
-        for entry in entries
+        + (f"\n*{discord.utils.escape_markdown(line)}*" if line else "")
+        for entry, line in zip(entries, about)
     ) or ("*No mods are currently required.*" if is_mod else "*No rulesets are currently assigned.*")
     # Native <t:F> tag only — every reader sees their own localized full
     # date & time (no manually formatted date strings).
@@ -2873,6 +2961,7 @@ def _game_resource_embed(resource_type: str, entries: list[dict], mode: str, gam
     )
     embed.set_footer(text=(
         "Click the links above to subscribe on the Steam Workshop!"
+        + (" You need all of them: a sub-mod only works together with the mod it's made for." if any(line and line.startswith("Sub-mod") for line in about) else "")
         if is_mod else "Please read the rules carefully before the game begins!"
     ))
     return embed
@@ -2903,7 +2992,7 @@ async def post_mod_embed(guild: discord.Guild, game_mode: str, game_timestamp: i
         return None
 
     try:
-        msg = await channel.send(embed=_game_resource_embed("mods", entries, game_mode, game_timestamp))
+        msg = await channel.send(embed=_game_resource_embed("mods", entries, game_mode, game_timestamp, await _mod_kinds()))
         return msg.id
     except Exception as e:
         print(f"Failed to post mod embed: {e}")
@@ -15240,7 +15329,8 @@ async def _apply_game_resource_entries(guild, key: str, resource_type: str, entr
         if not channel_id:
             raise ModerationError(f"❌ No {resource_type} channel is set up for {game.get('mode')}.")
         channel = guild.get_channel(channel_id) or await guild.fetch_channel(channel_id)
-        embed = _game_resource_embed(resource_type, entries, game.get("mode", "Unknown"), game.get("start_timestamp"))
+        kinds = await _mod_kinds() if settings["is_mod"] else None
+        embed = _game_resource_embed(resource_type, entries, game.get("mode", "Unknown"), game.get("start_timestamp"), kinds)
 
         message = None
         message_id = game.get(settings["message_key"])
@@ -27516,10 +27606,11 @@ SCHEDULE_MODE_CHOICES = [
 ]
 
 
+# People read "special game mode": for them an add-on is a kind of mod (KNOWN_MODS).
 SCHEDULE_ADDON_CHOICES = [
     app_commands.Choice(name="🎲 Casino (currently unavailable)", value="randomizer"),
-    app_commands.Choice(name="🧟 Zombies (submod required)", value="zombies"),
-    app_commands.Choice(name="🔱 Leviathan (submod required)", value="leviathan"),
+    app_commands.Choice(name="🧟 Zombies (needs its mod)", value="zombies"),
+    app_commands.Choice(name="🔱 Leviathan (needs its mod)", value="leviathan"),
 ]
 
 # Add-ons that were removed: games scheduled with them keep their slot.
@@ -27868,7 +27959,7 @@ async def _announce_scheduled_game(guild, item: dict, posted: dict) -> None:
         addon_line = f"\n🎲 **CASINO PROTOCOL{rtype_label}** ({rm_label})"
         reserve_cmd = "/gamble"
     elif submod:
-        addon_line = f"\n{submod['emoji']} **{submod['label'].upper()} SUBMOD**"
+        addon_line = f"\n{submod['emoji']} **{submod['label'].upper()}**"
         reserve_cmd = None
     else:
         addon_line = ""
@@ -30515,7 +30606,7 @@ def _web_parse_draft(raw, mode: str, add_on, nation_layout):
     if not isinstance(raw, dict):
         return None, "❌ Invalid draft settings."
     if add_on in DRAFT_BLOCKED_ADDONS:
-        return None, "❌ Draft games can't use the Casino add-on."
+        return None, "❌ Draft games can't be Casino games."
     teams = raw.get("teams")
     if not isinstance(teams, list) or len(teams) != 2:
         return None, "❌ A draft needs exactly two teams."
@@ -30763,11 +30854,11 @@ async def _build_web_schedule_fields(payload: dict, keep_day: tuple | None = Non
 
     add_on = payload.get("add_on") or None
     if add_on is not None and add_on not in _WEB_SCHEDULE_ADDON_VALUES:
-        return None, f"❌ Unknown add-on: {add_on}."
+        return None, f"❌ Unknown special game mode: {add_on}."
     if add_on in _UNAVAILABLE_ADDONS and not staff:
         return None, "❌ The Casino is currently unavailable."
     if add_on in HOME_ONLY_ADDONS and cur_gid() not in CASINO_GUILD_IDS:
-        return None, "❌ The Casino add-on is only available on TommyKay's server."
+        return None, "❌ The Casino is only available on TommyKay's server."
 
     major_level = payload.get("major_lock_level") or "Trusted"
     minor_level = payload.get("minor_lock_level") or "All Users"
