@@ -5,7 +5,7 @@ import path from "node:path";
 import { Bucket, readBucketSettings } from "./bucket.ts";
 import { DiskCache } from "./diskCache.ts";
 import type { SaveCodes } from "../mapReader/binaryFormat.ts";
-import { FINGERPRINT, packsOf, PART_NAME, type LibraryVersion } from "./libraryTypes.ts";
+import { FINGERPRINT, idOf, packsBehind, PART_NAME, type BlockedPerson, type LibraryVersion } from "./libraryTypes.ts";
 
 export interface LibraryStore {
   versions(): Promise<LibraryVersion[]>;
@@ -19,9 +19,12 @@ export interface LibraryStore {
   parts(): Promise<StoredPart[]>;
   removeFile(fingerprint: string, name: string): Promise<void>;
   /** Off the list only: its files go with removeFile. */
-  unlist(fingerprint: string): Promise<void>;
+  unlist(id: string): Promise<void>;
   /** What the numbers in the game's normal saves mean. */
   saveCodes(): Promise<SaveCodes | null>;
+  /** People whose uploads are not taken any more. */
+  blocked(): Promise<BlockedPerson[]>;
+  saveBlocked(people: readonly BlockedPerson[]): Promise<void>;
 }
 
 export interface StoredPart {
@@ -32,6 +35,7 @@ export interface StoredPart {
 }
 
 const CODES = "save-codes.json";
+const BLOCKED = "blocked.json";
 /** For free, Backblaze sends 1 GB and answers 2,500 reads a day. Pictures are
  * asked for one by one and are tiny (some 6 KB), so a whole stretch around each
  * is read: this size takes about as much of the one limit as of the other. */
@@ -60,11 +64,11 @@ export class LocalLibraryStore implements LibraryStore {
   }
 
   saveVersion(version: LibraryVersion): Promise<void> {
-    return this.relist((versions) => [...versions.filter((known) => known.fingerprint !== version.fingerprint), version]);
+    return this.relist((versions) => [...versions.filter((known) => idOf(known) !== idOf(version)), version]);
   }
 
-  unlist(fingerprint: string): Promise<void> {
-    return this.relist((versions) => versions.filter((known) => known.fingerprint !== fingerprint));
+  unlist(id: string): Promise<void> {
+    return this.relist((versions) => versions.filter((known) => idOf(known) !== id));
   }
 
   async parts(): Promise<StoredPart[]> {
@@ -124,6 +128,19 @@ export class LocalLibraryStore implements LibraryStore {
     }
   }
 
+  async blocked(): Promise<BlockedPerson[]> {
+    try {
+      return JSON.parse(await fs.readFile(path.join(this.root, BLOCKED), "utf8")) as BlockedPerson[];
+    } catch (error) {
+      if (isMissing(error)) return [];
+      throw error;
+    }
+  }
+
+  saveBlocked(people: readonly BlockedPerson[]): Promise<void> {
+    return this.write(path.join(this.root, BLOCKED), JSON.stringify(people));
+  }
+
   private index(): string {
     return path.join(this.root, "versions.json");
   }
@@ -170,13 +187,13 @@ export class BucketLibraryStore implements LibraryStore {
   }
 
   saveVersion(version: LibraryVersion): Promise<void> {
-    if (!FINGERPRINT.test(version.fingerprint)) throw new Error("Not a library version");
-    return this.bucket.put(`versions/${version.fingerprint}.json`, new TextEncoder().encode(JSON.stringify(version)));
+    if (!FINGERPRINT.test(idOf(version))) throw new Error("Not a library version");
+    return this.bucket.put(`versions/${idOf(version)}.json`, new TextEncoder().encode(JSON.stringify(version)));
   }
 
-  unlist(fingerprint: string): Promise<void> {
-    if (!FINGERPRINT.test(fingerprint)) throw new Error("Not a library version");
-    return this.bucket.remove(`versions/${fingerprint}.json`);
+  unlist(id: string): Promise<void> {
+    if (!FINGERPRINT.test(id)) throw new Error("Not a library version");
+    return this.bucket.remove(`versions/${id}.json`);
   }
 
   async parts(): Promise<StoredPart[]> {
@@ -201,7 +218,7 @@ export class BucketLibraryStore implements LibraryStore {
     const key = this.file(fingerprint, name);
     // A listed pack never changes, so its list entry is enough.
     for (const { version } of this.known.values()) {
-      const listed = packsOf(version).find((pack) => pack.fingerprint === fingerprint)?.files.find((file) => file.name === name);
+      const listed = packsBehind(version).flatMap((pack) => (pack.fingerprint === fingerprint ? pack.files : [])).find((file) => file.name === name);
       if (listed) return listed.size;
     }
     return this.bucket.size(key);
@@ -224,6 +241,15 @@ export class BucketLibraryStore implements LibraryStore {
   async saveCodes(): Promise<SaveCodes | null> {
     const bytes = await this.bucket.get(CODES);
     return bytes && (JSON.parse(new TextDecoder().decode(bytes)) as SaveCodes);
+  }
+
+  async blocked(): Promise<BlockedPerson[]> {
+    const bytes = await this.bucket.get(BLOCKED);
+    return bytes ? (JSON.parse(new TextDecoder().decode(bytes)) as BlockedPerson[]) : [];
+  }
+
+  saveBlocked(people: readonly BlockedPerson[]): Promise<void> {
+    return this.bucket.put(BLOCKED, new TextEncoder().encode(JSON.stringify(people)));
   }
 
   private file(fingerprint: string, name: string): string {

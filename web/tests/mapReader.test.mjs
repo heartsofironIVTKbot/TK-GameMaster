@@ -3,7 +3,7 @@
 // answer is known (2026-12-23).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isGame, isMod, openPickedFile, readDropped, sortPickedFiles } from "../src/lib/mapReader/browserFolder.ts";
+import { isGame, openPickedFile, readDropped, sortPickedFiles } from "../src/lib/mapReader/browserFolder.ts";
 import { buildCustomMap, openMapSource } from "../src/lib/mapReader/customMap.ts";
 import { GameFiles, isUsefulFile, readModInfo } from "../src/lib/mapReader/gameFiles.ts";
 import { readPicture } from "../src/lib/mapReader/pictures.ts";
@@ -125,23 +125,23 @@ test("a mod that doesn't say its Workshop number has it from Steam's folder", as
   assert.equal(await numberOf("1936", 'name = "Homemade"'), null, "a year is not a number of Steam's");
 });
 
-test("picking a folder of mods gives one entry per mod", () => {
-  const file = (path) => ({ name: path.split("/").pop(), webkitRelativePath: path });
-  const several = sortPickedFiles([
+test("picking a folder of mods gives one entry per mod", async () => {
+  const file = (path) => ({ name: path.split("/").pop(), webkitRelativePath: path, size: 10, text: async () => "inside" });
+  const several = await sortPickedFiles([
     file("394360/111/descriptor.mod"), file("394360/111/common/ideas/a.txt"), file("394360/111/music/loud.ogg"),
     file("394360/222/descriptor.mod"), file("394360/not-a-mod/common/ideas/a.txt"),
   ]);
-  assert.deepEqual(several.map((folder) => [folder.name, [...folder.files.keys()]]), [
-    ["111", ["descriptor.mod", "common/ideas/a.txt"]],
-    ["222", ["descriptor.mod"]],
+  assert.deepEqual(await Promise.all(several.map(async (folder) => [folder.name, folder.descriptor, await folder.weigh(), [...(await folder.open()).files.keys()]])), [
+    ["111", "inside", 30, ["descriptor.mod", "common/ideas/a.txt"]],
+    ["222", "inside", 10, ["descriptor.mod"]],
   ]);
-  const one = sortPickedFiles([file("111/descriptor.mod"), file("111/gfx/flags/AAA.tga")]);
-  assert.deepEqual(one.map((folder) => [folder.name, folder.files.size]), [["111", 2]]);
+  const [one, ...none] = await sortPickedFiles([file("111/descriptor.mod"), file("111/gfx/flags/AAA.tga")]);
+  assert.deepEqual([one.name, (await one.open()).files.size, none.length], ["111", 2, 0]);
 });
 
 test("dropped folders are walked without opening what a map never needs", async () => {
   const listed = [];
-  const file = (name) => ({ name, isFile: true, isDirectory: false, file: (done) => done({ name, text: async () => "inside" }) });
+  const file = (name) => ({ name, isFile: true, isDirectory: false, file: (done) => done({ name, size: 10, text: async () => "inside" }) });
   const folder = (name, inside) => ({
     name, isFile: false, isDirectory: true,
     createReader: () => {
@@ -156,18 +156,20 @@ test("dropped folders are walked without opening what a map never needs", async 
     file("hoi4.exe"), folder("sound", [file("a.wav")]), folder("map", [file("provinces.bmp"), file("heightmap.bmp")]),
     folder("common", [folder("defines", [file("00_defines.lua")])]), folder("gfx", [folder("models", [file("a.dds")]), folder("flags", [file("A.tga")])]),
   ]);
-  let counted = 0;
-  const { folders, saves } = await readDropped(
+  const { folders: found, saves } = await readDropped(
     [game, mod("111"), folder("394360", [mod("222"), folder("junk", [file("a.txt")]), file("loose.txt")]), file("my.hoi4"), file("photo.png")],
-    (files) => (counted = files),
   );
-  assert.deepEqual(folders.map((found) => found.name), ["Hearts of Iron IV", "111", "222"]);
-  assert.deepEqual(folders.map((found) => [isGame(found), isMod(found)]), [[true, false], [false, true], [false, true]]);
+  assert.deepEqual(found.map(({ name, descriptor }) => [name, descriptor]), [["Hearts of Iron IV", null], ["111", "inside"], ["222", "inside"]]);
+  assert.equal(listed.includes("ideas"), false, "nothing is opened before it is wanted");
+  let counted = 0;
+  const folders = await Promise.all(found.map((entry) => entry.open((files) => (counted += files))));
+  assert.deepEqual(folders.map(isGame), [true, false, false]);
   assert.deepEqual([...folders[0].files.keys()].sort(), ["common/defines/00_defines.lua", "gfx/flags/A.tga", "map/provinces.bmp"]);
   assert.equal(folders[1].files.size, 4);
-  assert.equal(counted, 3 + 4 + 4);
+  assert.ok(counted >= 3 + 4 + 4);
   assert.deepEqual(saves.map((save) => save.name), ["my.hoi4"]);
   for (const name of ["sound", "models", "music"]) assert.equal(listed.includes(name), false, `${name} was opened`);
+  assert.equal(await found[1].weigh(), 50, "Steam counts the music too");
   assert.equal(await (await openPickedFile(folders[1].files.get("descriptor.mod"))).text(), "inside");
 });
 

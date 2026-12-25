@@ -412,7 +412,7 @@ test("text written back is read the same", () => {
 
 async function copyOf(folder, plan) {
   const planned = await plan(folder);
-  const parts = await makePack(folder, planned, async (bytes) => bytes);
+  const { parts } = await makePack(folder, planned, async (bytes) => bytes);
   const texts = [...parts].filter(([name]) => name.startsWith(planned.kind ? "trees-" : "texts-")).map(([, part]) => part);
   const open = () => openPack(planned.fingerprint, texts, async (name, start, size) => new Uint8Array(await parts.get(name).slice(start, start + size).arrayBuffer()));
   return { planned, open };

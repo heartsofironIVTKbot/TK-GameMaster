@@ -1,5 +1,7 @@
 // The page's side of mapWorker.ts: ask for a map, get a map.
-import { packSize, type ListedVersion, type StoredPack } from "../modLibrary/libraryTypes.ts";
+import { packSize, printOf, type ListedVersion, type StoredPack } from "../modLibrary/libraryTypes.ts";
+import type { ModNews } from "../modLibrary/modNews.ts";
+import type { MadePack } from "../modLibrary/modPack.ts";
 import { openPickedFile, type PickedFolder } from "./browserFolder.ts";
 import type { FolderListing, ModListing, PackListing, PlannedPack, WorkerReply, WorkerRequest } from "./mapWorker.ts";
 
@@ -18,11 +20,12 @@ export const libraryAddress = (fingerprint: string) => `${window.location.origin
 /** The parts with its texts, in order. Their size makes the browser ask again
  * when the same mod was removed and added by someone whose browser packs it
  * differently: it keeps what it has seen for a year. */
-function packListing({ fingerprint, files }: StoredPack): PackListing {
+function packListing(pack: StoredPack): PackListing {
+  const { fingerprint, files } = pack;
   const number = (name: string) => Number(name.split("-")[1]);
   const texts = files.filter(({ name }) => /^(texts|trees)-/.test(name)).sort((a, b) => number(a.name) - number(b.name));
   const size = packSize({ files: texts });
-  return { fingerprint, address: libraryAddress(fingerprint), texts: texts.map(({ name }) => `${name}?${size}`) };
+  return { fingerprint, print: printOf(pack), address: libraryAddress(fingerprint), texts: texts.map(({ name }) => `${name}?${size}`) };
 }
 
 export class MapReader {
@@ -87,9 +90,16 @@ export class MapReader {
   }
 
   /** The library's copy of the folder planned last. Converting thousands of
-   * pictures takes a while. */
-  async makePack(): Promise<Map<string, Blob>> {
-    return (await this.ask<"packed">({ type: "pack" })).parts;
+   * pictures takes a while: what `older` has already is left out. */
+  async makePack(older: StoredPack | null = null): Promise<MadePack> {
+    return (await this.ask<"packed">({ type: "pack", older: older && packListing(older) })).pack;
+  }
+
+  /** What the folder planned last changes about the library's copy of that
+   * mod. `below`: the game and the mods it goes on top of. */
+  async news(folder: PickedFolder, before: ListedVersion, below: readonly ListedVersion[], trees: boolean): Promise<ModNews> {
+    const listing = (version: ListedVersion) => this.listing(version) as ModListing;
+    return (await this.ask<"news">({ type: "news", below: below.map(listing), before: listing(before), after: this.folderListing(folder), trees })).news;
   }
 
   stop(): void {

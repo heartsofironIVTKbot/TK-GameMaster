@@ -17,7 +17,7 @@ import { sizeOfIcon } from "../src/lib/focusTrees/finishTree.ts";
 import { buildCustomMap, openMapSource, startOf } from "../src/lib/mapReader/customMap.ts";
 import { openFocusSource, readMapFocuses } from "../src/lib/mapReader/focusTexts.ts";
 import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
-import { acceptFile, tidyLibrary, UploadMeter } from "../src/lib/modLibrary/libraryRequests.ts";
+import { acceptFile, placeOf, tidyLibrary, UploadMeter } from "../src/lib/modLibrary/libraryRequests.ts";
 import { LocalLibraryStore } from "../src/lib/modLibrary/libraryStore.ts";
 import { LIBRARY_LIMIT } from "../src/lib/modLibrary/libraryTypes.ts";
 import { makePack, openPack, planFocusPack, planPack, withFocuses } from "../src/lib/modLibrary/modPack.ts";
@@ -90,7 +90,7 @@ async function copies(library, old = false) {
     for (const plan of [planPack, planFocusPack]) {
       const planned = { ...(await plan(folder)) };
       if (old) delete planned.whole;
-      const parts = await makePack(folder, planned, async (bytes, frames, strip) => webpOf(strip ? "t" : "i", 20 + (bytes.length % 50)));
+      const { parts } = await makePack(folder, planned, async (bytes, frames, strip) => webpOf(strip ? "t" : "i", 20 + (bytes.length % 50)));
       const files = [];
       for (const [name, part] of parts) {
         await library.putFile(planned.fingerprint, name, new Uint8Array(await part.arrayBuffer()));
@@ -231,7 +231,7 @@ test("the library keeps the icons of saved maps, whatever else has to go", () =>
     library.parts = real;
     const bytes = webpOf("n");
     const hash = Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex");
-    await assert.rejects(acceptFile(library, HOST, new UploadMeter(), fingerprint, "icons-0", bytes, hash, inUse), { status: 409 });
+    await assert.rejects(acceptFile(library, HOST, new UploadMeter(), fingerprint, "icons-0", bytes, hash, new Set([placeOf(HOST.guildId, fingerprint)])), { status: 410 });
     // Once the map is gone, so are they.
     await store.relabel({ ...saved, removedAt: 1 });
     await tidyMaps(store);

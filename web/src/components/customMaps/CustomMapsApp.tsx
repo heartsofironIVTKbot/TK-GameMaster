@@ -14,7 +14,7 @@ import { BrandMark, MenuButton, PAGE_ICONS, ViewerAvatar } from "@/components/si
 import { useViewer } from "@/components/site/viewer";
 import { useTutorialFacts } from "@/components/tutorial/TutorialProvider";
 import type { ListedMap } from "@/lib/customMaps/savedMap";
-import type { LibraryMod } from "@/lib/modLibrary/libraryTypes";
+import type { LibraryView } from "@/lib/modLibrary/libraryClient";
 import NationPanel from "./NationPanel";
 import { MessageStrip, WorkBar } from "./parts";
 import SavedMapPanel from "./SavedMapPanel";
@@ -43,7 +43,7 @@ const NONE: ReadonlySet<number> = new Set();
 function DropOverlay({ busy }: { busy: boolean }) {
   const kinds: { icon: LucideIcon; title: string; text: string }[] = [
     { icon: FileUp, title: "A save game", text: "Ends in .hoi4" },
-    { icon: FolderPlus, title: "Mod folders", text: "Named like 820260968" },
+    { icon: FolderPlus, title: "Your mods", text: "The folder 394360, or one mod" },
     { icon: Gamepad2, title: "The game folder", text: "Hearts of Iron IV" },
   ];
   return (
@@ -72,7 +72,7 @@ function DropOverlay({ busy }: { busy: boolean }) {
 }
 
 /** `start`: what the library held when the page opened. */
-export default function CustomMapsApp({ start }: { start: LibraryMod[] }) {
+export default function CustomMapsApp({ start }: { start: LibraryView }) {
   const viewer = useViewer();
   useTutorialFacts({ helpInBar: true });
   const [step, setStep] = useState<StepId>("save");

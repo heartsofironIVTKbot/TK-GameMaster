@@ -92,7 +92,7 @@ test("copies in the library give the same trees as the folders", { skip: missing
 /** With only the first bytes of every picture. */
 async function copyOf(folder, plan) {
   const planned = await plan(folder);
-  const parts = await makePack(folder, planned, async (bytes) => bytes.slice(0, 50));
+  const { parts } = await makePack(folder, planned, async (bytes) => bytes.slice(0, 50));
   const texts = [...parts].filter(([name]) => name.startsWith(planned.kind ? "trees-" : "texts-")).map(([, part]) => part);
   return openPack(planned.fingerprint, texts, async (name, start, size) => new Uint8Array(await parts.get(name).slice(start, start + size).arrayBuffer()));
 }

@@ -33315,7 +33315,7 @@ async def audit_trail_retention_loop():
 # Custom maps are on trial: only this server hears about them (TommyKay's
 # test server). Once they're open to all, make it GUILD_ID.
 CUSTOM_MAPS_GUILD_ID = 1434977277115891725
-CUSTOM_MAPS_URL = f"{WEB_SITE_URL}/custom-maps"
+MODS_URL = f"{WEB_SITE_URL}/mods"
 STEAM_DETAILS_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"
 STEAM_DETAILS_AT_ONCE = 100
 # Keep identical to the website's (web/src/lib/modLibrary/libraryTable.ts).
@@ -33414,8 +33414,8 @@ def _mod_updates_embed(updates: list) -> discord.Embed:
     )
     embed.add_field(
         name="To update a copy",
-        value="Start the game's launcher once so Steam downloads the update, then drop the mod's folder on the Custom maps page. "
-              "Any host or mod developer can do it. Maps already made stay as they are.",
+        value="Open the Mods page, drop your Steam mods folder (394360) on it, and press Update. "
+              "GameMaster opens only the mods that need it. Maps already made stay as they are.",
         inline=False,
     )
     return embed
@@ -33434,7 +33434,7 @@ async def _check_mod_updates() -> int:
         if channel is None:
             return 0
         view = discord.ui.View(timeout=None)
-        view.add_item(discord.ui.Button(label="Open Custom maps", style=discord.ButtonStyle.link, url=CUSTOM_MAPS_URL))
+        view.add_item(discord.ui.Button(label="Update mods", style=discord.ButtonStyle.link, url=MODS_URL))
         await channel.send(embed=_mod_updates_embed(updates), view=view)
     # Only once it was sent: a failed message is tried again the next day.
     await _run_mysql_io(_save_mod_notices_mysql, updates, label="mod update notices")
@@ -33450,6 +33450,246 @@ async def mod_library_update_loop():
             print(f"🗺️ Mod library: told staff about {announced} update(s) on Steam")
     except Exception as e:
         print(f"⚠️ mod library check failed: {type(e).__name__}: {e}")
+
+
+# Any host can update the website's copies of mods. An update that looks unusual
+# waits in `mod_update_reviews` until one of GameMaster's owners (bot_owners)
+# answers it in a DM; the website reads the answer. Until then the update only
+# works on the server that added it. Keep the table identical to the website's.
+_MOD_REVIEWS_DDL = """CREATE TABLE IF NOT EXISTS mod_update_reviews (
+    review_id CHAR(64) NOT NULL PRIMARY KEY,
+    mod_name VARCHAR(200) NOT NULL,
+    workshop_id VARCHAR(12) NULL,
+    is_new TINYINT(1) NOT NULL DEFAULT 0,
+    reasons JSON NOT NULL,
+    news JSON NOT NULL,
+    added_by VARCHAR(32) NOT NULL,
+    added_by_name VARCHAR(64) NOT NULL,
+    guild_id VARCHAR(32) NOT NULL,
+    guild_name VARCHAR(100) NULL,
+    created_at BIGINT NOT NULL,
+    status VARCHAR(12) NOT NULL DEFAULT 'pending',
+    asked_at BIGINT NULL,
+    decided_by VARCHAR(32) NULL,
+    decided_at BIGINT NULL,
+    told_at BIGINT NULL,
+    INDEX idx_mod_update_reviews_status (status, asked_at)
+)"""
+MOD_REVIEWS_AT_ONCE = 5
+MOD_REVIEW_LINES = 12
+MOD_REVIEW_RETRY_SEC = 600
+_mod_reviews_table_ready = False
+# (review id, created at) asked in a DM but not marked in the database yet, so a failed write never sends the DM twice.
+_mod_reviews_asked: set[tuple] = set()
+# No owner could be reached: when to try again (0 = the last DM arrived).
+_mod_reviews_retry_at = 0.0
+
+
+def _read_mod_reviews_mysql() -> tuple[list, list, list]:
+    """→ (updates to ask about, answered ones whose host wasn't told yet, the owners' ids)."""
+    global _mod_reviews_table_ready
+    if not _mod_reviews_table_ready:
+        _guild_settings_query_mysql(_MOD_REVIEWS_DDL, commit=True)
+        _mod_reviews_table_ready = True
+    waiting = _guild_settings_query_mysql(
+        "SELECT * FROM mod_update_reviews WHERE status = 'pending' AND asked_at IS NULL ORDER BY created_at LIMIT %s",
+        (MOD_REVIEWS_AT_ONCE,), fetch="all",
+    ) or []
+    answered = _guild_settings_query_mysql(
+        "SELECT * FROM mod_update_reviews WHERE status IN ('approved', 'declined') AND told_at IS NULL "
+        "ORDER BY decided_at LIMIT %s",
+        (MOD_REVIEWS_AT_ONCE,), fetch="all",
+    ) or []
+    owners = (_guild_settings_query_mysql("SELECT user_id FROM bot_owners", fetch="all") or []) if waiting else []
+    return waiting, answered, [int(row["user_id"]) for row in owners if str(row["user_id"]).isdigit()]
+
+
+def _mark_mod_review_mysql(review: dict, column: str) -> None:
+    """Only the question that was read: added again since then, the row is a new one (same id, later created_at)."""
+    assert column in ("asked_at", "told_at")
+    _guild_settings_query_mysql(
+        f"UPDATE mod_update_reviews SET {column} = %s WHERE review_id = %s AND created_at = %s",
+        (int(time.time()), review["review_id"], review["created_at"]), commit=True,
+    )
+
+
+def _decide_mod_review_mysql(review_id: str, decision: str, user_id: int) -> tuple[str, dict | None]:
+    """An owner's answer → (what came of it, the review): "refused" (not an
+    owner), "gone", "late" (answered before; the review says how) or "done"."""
+    if not _guild_settings_query_mysql("SELECT user_id FROM bot_owners WHERE user_id = %s", (str(user_id),), fetch="one"):
+        return "refused", None
+    find = "SELECT * FROM mod_update_reviews WHERE review_id = %s"
+    review = _guild_settings_query_mysql(find, (review_id,), fetch="one")
+    if not review:
+        return "gone", None
+    now = int(time.time())
+    # One conditional statement: when two owners press at once, only one finds it pending.
+    changed = _guild_settings_query_mysql(
+        "UPDATE mod_update_reviews SET status = %s, decided_by = %s, decided_at = %s "
+        "WHERE review_id = %s AND status = 'pending'",
+        (decision, str(user_id), now, review_id), fetch="rowcount", commit=True,
+    )
+    if changed:
+        return "done", {**review, "status": decision, "decided_by": str(user_id), "decided_at": now}
+    review = _guild_settings_query_mysql(find, (review_id,), fetch="one")
+    return ("late", review) if review else ("gone", None)
+
+
+def _untrusted_line(text, limit: int = 200) -> str:
+    """Text from a host's browser as one plain line: no formatting, mentions or links."""
+    line = re.sub(r"\s+", " ", str(text or "")).strip()
+    line = "".join(char for char in line if char.isprintable())
+    if len(line) > limit:
+        line = line[: limit - 1].rstrip() + "…"
+    line = re.sub(r"([\\*_~|`\[\]<])", r"\\\1", line).replace("://", ":\u200b//")
+    return discord.utils.escape_mentions(line)
+
+
+def _mod_review_lines(value, empty: str) -> str:
+    """A JSON list of sentences as one embed field; what doesn't fit is counted."""
+    try:
+        lines = json.loads(value) if isinstance(value, (str, bytes, bytearray)) else value
+    except ValueError:
+        lines = None
+    if not isinstance(lines, list):
+        return "This list could not be read."
+    lines = [line for line in map(_untrusted_line, lines) if line]
+    shown: list[str] = []
+    for line in lines[:MOD_REVIEW_LINES]:
+        if sum(len(one) + 3 for one in shown) + len(line) + 3 > 1000:  # a field holds 1024; the rest is for "and more"
+            break
+        shown.append(f"• {line}")
+    if len(lines) > len(shown):
+        shown.append(f"…and {len(lines) - len(shown)} more")
+    return "\n".join(shown) or empty
+
+
+def _mod_review_embed(review: dict) -> discord.Embed:
+    """The owner's DM about one update: waiting, approved or declined."""
+    status = review.get("status")
+    waiting = "New mod waiting for you" if review.get("is_new") else "Update waiting for you"
+    title, color = {
+        "approved": ("Approved", EmbedColor.SUCCESS),
+        "declined": ("Declined", EmbedColor.DANGER),
+    }.get(status, (waiting, EmbedColor.INFO))
+    server = _untrusted_line(review.get("guild_name"), 100)
+    about = f"**{_untrusted_line(review.get('added_by_name'), 64)}**{f' from **{server}**' if server else ''} added it. "
+    about += {
+        "approved": "It works for everyone now.",
+        "declined": "It was not taken over for everyone.",
+    }.get(status, "It already works on their own server. Everyone else gets it once you approve it.")
+    workshop_id = str(review.get("workshop_id") or "")
+    if re.fullmatch(r"[0-9]{1,12}", workshop_id):
+        about += f"\n[Open its Workshop page](https://steamcommunity.com/sharedfiles/filedetails/?id={workshop_id})"
+    embed = discord.Embed(title=f"{title}: {_untrusted_line(review.get('mod_name'), 100)}", description=about, color=color)
+    embed.add_field(name="Why I'm asking", value=_mod_review_lines(review.get("reasons"), "No reason was given."), inline=False)
+    embed.add_field(name="What changed", value=_mod_review_lines(review.get("news"), "Nothing the map shows has changed."), inline=False)
+    return embed
+
+
+class ModReviewButton(discord.ui.DynamicItem[discord.ui.Button],
+                      template=r"modreview:(?P<choice>approve|decline):(?P<review>[0-9a-f]{64})"):
+    """Approve / Decline on the owners' DM about a mod update (restart-proof)."""
+
+    def __init__(self, choice: str, review_id: str):
+        self.choice, self.review_id = choice, review_id
+        super().__init__(discord.ui.Button(
+            label="Approve" if choice == "approve" else "Decline",
+            style=discord.ButtonStyle.success if choice == "approve" else discord.ButtonStyle.danger,
+            custom_id=f"modreview:{choice}:{review_id}",
+        ))
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match, /):
+        return cls(match["choice"], match["review"])
+
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        decision = "approved" if self.choice == "approve" else "declined"
+        try:
+            outcome, review = await _run_mysql_io(
+                _decide_mod_review_mysql, self.review_id, decision, interaction.user.id, label="mod update decision",
+            )
+        except Exception as e:
+            print(f"⚠️ mod update decision failed: {type(e).__name__}: {e}")
+            return await _interaction_notice(interaction, "That could not be saved. Please try again in a minute.")
+        if outcome == "refused":
+            return await _interaction_notice(interaction, "Only GameMaster's owner can decide this.")
+        if outcome == "gone":
+            return await _interaction_notice(interaction, "This update no longer exists.")
+        if outcome == "done":
+            with guild_scope(review["guild_id"]):  # in the log of the server that added it
+                audit_event(
+                    "maps", f"mod_{decision}",
+                    f"{interaction.user.display_name} {decision} {review['mod_name']} for the mod library",
+                    actor_id=interaction.user.id, actor_name=interaction.user.display_name,
+                    target_id=review["added_by"], target_name=review["added_by_name"],
+                    details={"review_id": self.review_id, "workshop_id": review["workshop_id"]},
+                )
+        try:
+            await interaction.edit_original_response(embed=_mod_review_embed(review), view=None)
+        except Exception as e:
+            print(f"[WARN] mod update DM not edited: {e}")
+        if outcome == "late":
+            by = f" by <@{review['decided_by']}>" if review.get("decided_by") else ""
+            await _interaction_notice(interaction, f"This was already {review['status']}{by}. Nothing changed.")
+
+
+async def _mod_review_dm(user_id, **message) -> str | None:
+    """Send a DM. → None when it arrived, else why it didn't (closed DMs are normal, so nothing is printed)."""
+    try:
+        user = bot.get_user(int(user_id)) or await bot.fetch_user(int(user_id))
+        await asyncio.wait_for(user.send(**message), timeout=8.0)
+        return None
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+
+
+async def _ask_about_mod_updates(waiting: list, owners: list) -> None:
+    """DM each owner about the updates that wait. Marked as asked once a DM arrived."""
+    global _mod_reviews_retry_at
+    for review in waiting:
+        review_id = review["review_id"]
+        question = (review_id, review["created_at"])
+        if question not in _mod_reviews_asked:
+            if time.time() < _mod_reviews_retry_at:
+                continue
+            problems = []
+            for owner in owners:
+                view = discord.ui.View(timeout=None)
+                view.add_item(ModReviewButton("approve", review_id))
+                view.add_item(ModReviewButton("decline", review_id))
+                problems.append(await _mod_review_dm(owner, embed=_mod_review_embed(review), view=view))
+            if None not in problems:
+                if not _mod_reviews_retry_at:  # said once, until a DM arrives again
+                    print(f"⚠️ mod updates wait for approval, but no owner could be reached: {'; '.join(problems) or 'no owners known'}")
+                _mod_reviews_retry_at = time.time() + MOD_REVIEW_RETRY_SEC
+                continue
+            _mod_reviews_retry_at = 0.0
+            _mod_reviews_asked.add(question)
+        await _run_mysql_io(_mark_mod_review_mysql, review, "asked_at", label="mod update asked")
+        _mod_reviews_asked.discard(question)
+
+
+async def _tell_mod_hosts(answered: list) -> None:
+    """Tell the person who added an update what became of it, once."""
+    for review in answered:
+        # Marked first: a DM that can't be delivered is never tried again.
+        await _run_mysql_io(_mark_mod_review_mysql, review, "told_at", label="mod update told")
+        end = "is live for everyone now." if review["status"] == "approved" else "was not taken over for everyone. It stays off."
+        await _mod_review_dm(review["added_by"], content=f"Your update of {_untrusted_line(review['mod_name'])} {end}")
+
+
+@tasks.loop(seconds=30)
+async def mod_update_review_loop():
+    await bot.wait_until_ready()
+    try:
+        waiting, answered, owners = await _run_mysql_io(_read_mod_reviews_mysql, label="mod update reviews read")
+        # The answers first: a problem with asking never holds them up.
+        await _tell_mod_hosts(answered)
+        await _ask_about_mod_updates(waiting, owners)
+    except Exception as e:
+        print(f"⚠️ mod update reviews failed: {type(e).__name__}: {e}")
 
 
 # Web requests that write their own audit rows (roster handlers, game
@@ -38276,6 +38516,11 @@ async def on_ready():
         bot.add_dynamic_items(VipNoticeButton, VipNotMeButton)
     except Exception as e:
         print(f"⚠️ Could not register VIP buttons: {e}")
+    # Restart-proof Approve / Decline on the owners' DM about a mod update.
+    try:
+        bot.add_dynamic_items(ModReviewButton)
+    except Exception as e:
+        print(f"⚠️ Could not register mod update buttons: {e}")
 
     print(f"✅ Logged in as {bot.user} (ID: {bot.user.id})")
 
@@ -38319,6 +38564,9 @@ async def on_ready():
             audit_trail_retention_loop.start()
         if not mod_library_update_loop.is_running():
             mod_library_update_loop.start()
+            loops_started += 1
+        if not mod_update_review_loop.is_running():
+            mod_update_review_loop.start()
             loops_started += 1
         if not web_schedule_request_loop.is_running():
             web_schedule_request_loop.start()

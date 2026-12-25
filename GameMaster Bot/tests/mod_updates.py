@@ -78,7 +78,7 @@ check("one mod is behind Steam", run() == 1)
 text = sent[0]["embed"].description
 check("the message names it with both dates", "The Road to 56" in text and f"<t:{12 * 86400}:D>" in text and f"<t:{10 * 86400}:D>" in text, text)
 check("up to date and hidden mods are not in it", "Millennium" not in text and "Hidden" not in text, text)
-check("it links to the page", sent[0]["view"].children[0].url.endswith("/custom-maps"))
+check("it links to the page", sent[0]["view"].children[0].url.endswith("/mods"))
 check("only the trial server is told", set(scopes) == {1434977277115891725}, scopes)
 check("the same update is not announced twice", run() == 0 and len(sent) == 1)
 steam["820260968"] = 13 * DAY

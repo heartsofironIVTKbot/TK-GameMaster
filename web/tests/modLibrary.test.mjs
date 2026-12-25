@@ -12,12 +12,12 @@ import { readSave } from "../src/lib/mapReader/saveData.ts";
 import { Bucket, readBucketSettings, signRequest, UsedUpError } from "../src/lib/modLibrary/bucket.ts";
 import { DiskCache } from "../src/lib/modLibrary/diskCache.ts";
 import { libraryAccess } from "../src/lib/modLibrary/libraryAccess.ts";
-import { acceptFile, acceptVersion, readRange, tidyLibrary, UploadMeter } from "../src/lib/modLibrary/libraryRequests.ts";
+import { acceptFile, acceptVersion, newId, placeOf, readRange, tidyLibrary, UploadMeter } from "../src/lib/modLibrary/libraryRequests.ts";
 import { BucketLibraryStore, getLibraryStore, LocalLibraryStore } from "../src/lib/modLibrary/libraryStore.ts";
-import { groupVersions, LIBRARY_LIMIT, matchSaveMods, PART_SIZE, PERSON_LIMIT } from "../src/lib/modLibrary/libraryTypes.ts";
+import { groupVersions, LIBRARY_LIMIT, liveCopy, matchSaveMods, PART_SIZE, PERSON_LIMIT } from "../src/lib/modLibrary/libraryTypes.ts";
 import { compareMaps, describeChanges } from "../src/lib/modLibrary/mapChanges.ts";
 import { DamagedPackError, makePack, openPack, planPack } from "../src/lib/modLibrary/modPack.ts";
-import { fetchSteamDates } from "../src/lib/modLibrary/steamUpdates.ts";
+import { fetchNeeded, fetchSteamMods } from "../src/lib/modLibrary/steamUpdates.ts";
 import { baseGame, memoryFolder, saveText, tga, toBytes } from "./support/fakeGame.mjs";
 
 const asIs = async (bytes) => bytes;
@@ -25,7 +25,7 @@ const textsOf = (parts) => [...parts].filter(([name]) => name.startsWith("texts-
 
 async function pack(folder, convert = asIs) {
   const plan = await planPack(folder);
-  const parts = await makePack(folder, plan, convert);
+  const { parts } = await makePack(folder, plan, convert);
   const readPart = async (name, start, size) => new Uint8Array(await parts.get(name).slice(start, start + size).arrayBuffer());
   return { plan, parts, readPart, open: () => openPack(plan.fingerprint, textsOf(parts), readPart) };
 }
@@ -174,28 +174,33 @@ test("the newest copy counts, and Steam's date tells when it is outdated", () =>
   const old = version({ fingerprint: "b".repeat(64), filesDate: 50, addedAt: 9, name: "Old Name" });
   const game = version({ fingerprint: "c".repeat(64), isGame: true, workshopId: null, name: "Hearts of Iron IV" });
   const local = version({ fingerprint: "d".repeat(64), workshopId: null, name: "Homemade" });
-  const mods = groupVersions([old, version(), local, game], new Map([["1234567", 100]]));
+  const onSteam = (updated) => new Map([["1234567", { name: "Mod", updated, size: 1 }]]);
+  const mods = groupVersions([old, version(), local, game], onSteam(100));
   assert.deepEqual(mods.map((entry) => [entry.key, entry.versions.length, entry.outdated]), [["game", 1, false], ["name:homemade", 1, false], ["1234567", 2, false]]);
   assert.equal(mods[2].name, "Mod", "an older copy added later does not become the current one");
-  assert.equal(groupVersions([version()], new Map([["1234567", 101]]))[0].outdated, true);
+  assert.equal(groupVersions([version()], onSteam(101))[0].outdated, true);
+  assert.equal(groupVersions([version({ steamDate: 101 })], onSteam(101))[0].outdated, false, "Steam's own date goes before the files'");
   const { found, missing } = matchSaveMods(["old name", "Homemade ", "Unknown"], mods);
   assert.deepEqual([found.map((entry) => entry.key), missing], [["1234567", "name:homemade"], ["Unknown"]]);
 });
 
-test("Steam is asked for dates only, and hidden mods are left out", async () => {
+test("Steam is asked for names, dates and sizes, and hidden mods are left out", async () => {
   const asked = [];
   const steam = async (url, { body }) => {
     const ids = [...body].filter(([key]) => key.startsWith("published")).map(([, id]) => id);
     asked.push(ids.length);
-    return Response.json({ response: { publishedfiledetails: ids.map((id) => (id === "55555" ? { publishedfileid: id, result: 9 } : { publishedfileid: id, result: 1, time_updated: 5 })) } });
+    return Response.json({ response: { publishedfiledetails: ids.map((id) => (id === "55555" ? { publishedfileid: id, result: 9 } : { publishedfileid: id, result: 1, time_updated: 5, title: ` Mod ${id} `, file_size: "123" })) } });
   };
   const many = Array.from({ length: 130 }, (_, index) => String(100000 + index));
-  const dates = await fetchSteamDates([...many, "55555", "100000", "not a number"], steam);
+  const mods = await fetchSteamMods([...many, "55555", "100000", "not a number"], steam);
   assert.deepEqual(asked, [100, 31]);
-  assert.equal(dates.size, 130);
-  assert.equal(dates.get("100001"), 5000);
-  assert.equal((await fetchSteamDates([], steam)).size, 0);
-  await assert.rejects(fetchSteamDates(["100000"], async () => new Response("", { status: 503 })));
+  assert.equal(mods.size, 130);
+  assert.deepEqual(mods.get("100001"), { name: "Mod 100001", updated: 5000, size: 123 });
+  assert.equal((await fetchSteamMods([], steam)).size, 0);
+  const page = '<div class="panel">id=999999</div><div class="requiredItemsContainer" id="RequiredItems"><a href="https://steamcommunity.com/workshop/filedetails/?id=2790635823"></a><a href="x/filedetails/?id=820260968"></a></div><div class="panel"><a href="x/filedetails/?id=1234567"></a></div>';
+  assert.deepEqual(await fetchNeeded("3342783457", async () => new Response(page)), ["2790635823", "820260968"]);
+  assert.deepEqual(await fetchNeeded("820260968", async () => new Response("<html></html>")), []);
+  await assert.rejects(fetchSteamMods(["100000"], async () => new Response("", { status: 503 })));
 });
 
 const settings = { keyId: "id", appKey: "secret", bucket: "my-bucket", endpoint: "s3.eu-central-003.backblazeb2.com" };
@@ -323,10 +328,11 @@ for (const kind of ["folder", "bucket"]) test(`the server only stores whole, hon
   const body = { fingerprint: print, name: " Mod ", workshopId: "1234567", isGame: false, files: [{ name: "texts-0", size: 3 }], filesDate: 100 };
   const refused = (status, work) => assert.rejects(work, (error) => error.status === status);
   const niko = { id: "42", name: "Niko", guildId: "1" };
+  const accept = (to, sent, now) => acceptVersion(to, { ...niko, isOwner: true, doubt: null }, sent, "hidden", now);
   const meter = new UploadMeter();
 
   assert.deepEqual(await store.versions(), []);
-  await refused(409, acceptVersion(store, niko, body, 1000));
+  await refused(424, accept(store, body, 1000));
   await refused(400, acceptFile(store, niko, meter, print, "texts-0", bytes, "0".repeat(64)));
   await refused(400, acceptFile(store, niko, meter, print, "texts-0", bytes, null));
   await refused(413, acceptFile(store, niko, meter, print, "texts-0", new Uint8Array(PART_SIZE + 1), sha));
@@ -334,67 +340,72 @@ for (const kind of ["folder", "bucket"]) test(`the server only stores whole, hon
     await refused(404, acceptFile(store, niko, meter, where, name, bytes, sha));
   }
   await acceptFile(store, niko, meter, print, "texts-0", bytes, sha);
-  await refused(409, acceptVersion(store, niko, { ...body, files: [{ name: "texts-0", size: 4 }] }, 1000));
+  await refused(424, accept(store, { ...body, files: [{ name: "texts-0", size: 4 }] }, 1000));
   for (const wrong of [
     null, { ...body, fingerprint: "x" }, { ...body, name: " " }, { ...body, name: "x".repeat(201) }, { ...body, workshopId: "1; drop" }, { ...body, isGame: "yes" },
     { ...body, filesDate: "today" }, { ...body, files: [] }, { ...body, files: [{ name: "pictures-0", size: 3 }] }, { ...body, files: [body.files[0], body.files[0]] },
     { ...body, files: [{ name: "../x", size: 3 }] }, { ...body, files: [null] },
-  ]) await refused(400, acceptVersion(store, niko, wrong, 1000));
+  ]) await refused(400, accept(store, wrong, 1000));
   assert.deepEqual(await store.versions(), []);
 
-  const { version: added, added: isNew } = await acceptVersion(store, niko, { ...body, filesDate: 5000 }, 1000);
-  assert.deepEqual(added, { ...body, name: "Mod", filesDate: 1000, addedAt: 1000, addedBy: niko }, "a clock running ahead is corrected");
+  const { version: added, added: isNew } = await accept(store, { ...body, filesDate: 5000 }, 1000);
+  const place = (letter) => placeOf("1", letter.repeat(64));
+  const isAt = { fingerprint: place("a"), print };
+  assert.deepEqual(added, { ...body, ...isAt, id: newId({ ...body, ...isAt }), name: "Mod", filesDate: 1000, addedAt: 1000, liveAt: 1000, addedBy: niko }, "a clock running ahead is corrected");
   await refused(409, acceptFile(store, niko, meter, print, "texts-0", bytes, sha));
   assert.equal(isNew, true);
-  const again = await acceptVersion(store, { ...niko, name: "Someone else" }, { ...body, name: "Renamed", filesDate: 1500 }, 2000);
+  const again = await accept(store, { ...body, name: "Renamed", filesDate: 1500 }, 2000);
   assert.deepEqual([again.version.filesDate, again.added], [1500, false]);
   assert.deepEqual(await store.versions(), [{ ...added, filesDate: 1500 }], "only the date of a known version moves");
-  assert.equal((await acceptVersion(store, niko, { ...body, filesDate: 5 }, 2000)).version.filesDate, 1500);
-  assert.deepEqual([...(await store.readFile(print, "texts-0", 1, 2))], [2, 3]);
+  assert.equal((await accept(store, { ...body, filesDate: 5 }, 2000)).version.filesDate, 1500);
+  assert.deepEqual([...(await store.readFile(place("a"), "texts-0", 1, 2))], [2, 3]);
 
-  // Focus trees come along with a new version, or later with a known one.
+  // Focus trees come along with a new version, or later with a known map: then
+  // the two are a copy of their own.
   const pack = (letter, size = 3, filesDate = 100) => ({ fingerprint: letter.repeat(64), files: [{ name: "trees-0", size }], filesDate });
-  await refused(409, acceptVersion(store, niko, { ...body, focuses: pack("7") }, 2000));
+  await refused(424, accept(store, { ...body, focuses: pack("7") }, 2000));
   await acceptFile(store, niko, meter, "7".repeat(64), "trees-0", bytes, sha);
-  await refused(409, acceptVersion(store, niko, { ...body, focuses: pack("7", 4) }, 2000));
+  await refused(424, accept(store, { ...body, focuses: pack("7", 4) }, 2000));
   for (const wrong of [null, {}, pack("x"), { ...pack("7"), files: [] }, { ...pack("7"), files: [{ name: "icons-0", size: 3 }] }, { ...pack("7"), files: body.files }, { ...pack("7"), filesDate: "x" }]) {
-    await refused(400, acceptVersion(store, niko, { ...body, focuses: wrong }, 2000));
+    await refused(400, accept(store, { ...body, focuses: wrong }, 2000));
   }
   assert.equal((await store.versions())[0].focuses, undefined);
-  const withTrees = await acceptVersion(store, niko, { ...body, focuses: { ...pack("7"), more: 1 }, filesDate: 5 }, 2000);
-  assert.deepEqual([withTrees.added, withTrees.trees], [false, true]);
-  assert.deepEqual(await store.versions(), [{ ...added, filesDate: 1500, focuses: pack("7") }]);
+  const stored = (letter) => ({ ...pack(letter), fingerprint: place(letter), print: letter.repeat(64) });
+  const withTrees = await accept(store, { ...body, focuses: { ...pack("7"), more: 1 }, filesDate: 5 }, 2000);
+  assert.deepEqual([withTrees.added, withTrees.trees], [true, true]);
+  assert.deepEqual((await store.versions()).sort((a, b) => a.addedAt - b.addedAt), [
+    { ...added, filesDate: 1500 }, { ...added, id: withTrees.version.id, filesDate: 5, addedAt: 2000, liveAt: 2000, focuses: stored("7") },
+  ]);
   await refused(409, acceptFile(store, niko, meter, "7".repeat(64), "trees-0", bytes, sha));
-  assert.equal(await store.fileSize("7".repeat(64), "trees-0"), 3);
+  assert.equal(await store.fileSize(place("7"), "trees-0"), 3);
   await acceptFile(store, niko, meter, "8".repeat(64), "trees-0", bytes, sha);
-  const treesOf = async (focuses) => {
-    const { version, trees } = await acceptVersion(store, niko, { ...body, filesDate: 1600, focuses }, 3000);
-    return [version.focuses.fingerprint[0], (version.earlier ?? []).map((old) => old.fingerprint[0]).join(""), trees];
+  const treesOf = async (focuses, now) => {
+    const { version, added, trees } = await accept(store, { ...body, filesDate: 1600, focuses }, now);
+    return [liveCopy(await store.versions(), "1234567").focuses.print[0], version.focuses.print[0], added, trees];
   };
-  assert.deepEqual(await treesOf(pack("8", 3, 90)), ["7", "", false], "older trees change nothing, however new the rest is");
-  assert.deepEqual(await treesOf(undefined), ["7", "", false], "nor does a page from before there were trees");
-  assert.deepEqual(await treesOf(pack("8", 3, 110)), ["8", "7", true], "newer ones do, and the old ones stay for open pages");
-  assert.deepEqual(await treesOf(pack("7", 3, 120)), ["7", "8", true], "and back again, without sending them twice");
+  assert.deepEqual(await treesOf(pack("8", 3, 110), 3001), ["8", "8", true, true], "other trees are another copy, and the old one stays for open pages");
+  assert.deepEqual(await treesOf(pack("7", 3, 120), 3002), ["7", "7", false, false], "and back again, without sending them twice");
 
-  const repacked = await acceptVersion(store, niko, { ...body, focuses: pack("7", 4, 125) }, 3000);
-  assert.deepEqual(repacked.version.focuses, pack("7", 3, 125), "the stored files count");
+  const repacked = await accept(store, { ...body, focuses: pack("7", 4, 125) }, 3003);
+  assert.deepEqual(repacked.version.focuses, stored("7"), "the stored files count");
 
   // Two hosts sending the same pack: browsers zip differently, so one at a time.
   const other = { ...niko, id: "43" };
   await acceptFile(store, niko, meter, "6".repeat(64), "trees-0", bytes, sha);
   await refused(423, acceptFile(store, other, meter, "6".repeat(64), "trees-0", bytes, sha));
-  assert.equal(meter.mayStore("6".repeat(64), other.id, Date.now() + 4 * 60_000), false);
-  assert.equal(meter.mayStore("6".repeat(64), other.id, Date.now() + 6 * 60_000), true, "the first one went away");
+  assert.equal(meter.mayStore(place("6"), other.id, Date.now() + 4 * 60_000), false);
+  assert.equal(meter.mayStore(place("6"), other.id, Date.now() + 6 * 60_000), true, "the first one went away");
 
   // Two hosts at the same moment: neither undoes what the other one did.
   await acceptFile(store, niko, meter, "9".repeat(64), "trees-0", bytes, sha);
-  await Promise.all([acceptVersion(store, niko, { ...body, focuses: pack("9", 3, 130) }, 4000), acceptVersion(store, niko, { ...body, filesDate: 3500 }, 4000)]);
-  const [both] = await store.versions();
-  assert.deepEqual([both.focuses.fingerprint[0], both.filesDate], ["9", 3500]);
+  await Promise.all([accept(store, { ...body, focuses: pack("9", 3, 130) }, 4000), accept(store, { ...body, focuses: pack("9", 3, 130), filesDate: 3500 }, 4001)]);
+  const both = liveCopy(await store.versions(), "1234567");
+  assert.deepEqual([both.focuses.print[0], both.filesDate], ["9", 3500]);
 
+  const before = (await store.versions()).length;
   const more = ["b", "c", "d", "e"].map((letter) => version({ fingerprint: letter.repeat(64) }));
   await Promise.all(more.map((entry) => store.saveVersion(entry)));
-  assert.equal((await store.versions()).length, 5, "several hosts adding at once lose nothing");
+  assert.equal((await store.versions()).length, before + 4, "several hosts adding at once lose nothing");
 });
 
 test("a mod is downloaded once for everyone, in stretches", async (t) => {

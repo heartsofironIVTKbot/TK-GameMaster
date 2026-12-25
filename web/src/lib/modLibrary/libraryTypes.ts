@@ -1,36 +1,88 @@
 // The mod library's list, as the server keeps it and the page shows it.
 
 export interface StoredPack {
+  /** Where it is stored. GameMaster makes this up, not the browser that sends
+   * it: every server's files have a place of their own until they count for
+   * everyone (libraryRequests.ts, `placeOf`). */
   fingerprint: string;
+  /** What is in it, by the word of whoever sent it: PackInfo's fingerprint.
+   * Not there for packs from before 25 December 2026, where it is the same. */
+  print?: string;
   files: { name: string; size: number }[];
+  /** Copies whose pictures it shows too: an update only brings what is new.
+   * Only their picture parts are listed here. */
+  uses?: StoredPack[];
 }
 
 /** A mod's focus trees. */
 export interface FocusPack extends StoredPack {
   /** Like a version's own: which of two is newer. */
   filesDate: number;
-  /** As in PackInfo. Copies made before 26 December 2026 aren't. */
+  /** As in PackInfo. Copies made before 25 December 2026 aren't. */
   whole?: true;
 }
 
-/** One stored copy of a mod. Never changed once stored: an update is a new
- * version, so a game keeps the exact map it was scheduled with. */
+/** What Steam says about a mod. */
+export interface SteamMod {
+  name: string;
+  /** When it was last updated, in milliseconds. */
+  updated: number;
+  /** Of everything in its folder, in bytes. */
+  size: number;
+}
+
+/** Why a copy doesn't count for every server yet. */
+export interface Waiting {
+  /** Why the owner is asked, in words. */
+  reasons: string[];
+  /** Those of them about what it changes on the map. They stay true whoever
+   * sends the same files again. */
+  big?: string[];
+  since: number;
+  /** A host only wants it on their own server: nobody is asked. */
+  onlyHere?: true;
+  /** The server that sent it is new or small. */
+  unsure?: true;
+}
+
+/** What is in a pack, wherever it is stored. */
+export const printOf = ({ print, fingerprint }: Pick<StoredPack, "print" | "fingerprint">) => print ?? fingerprint;
+
+/** One stored copy of a mod: exactly these files of its map part and its focus
+ * trees. Other files are another copy, so each has its own yes, no and undo,
+ * and a game keeps the exact map it was scheduled with. */
 export interface LibraryVersion extends StoredPack {
+  /** Of its entry in the list. Not there for those from before 25 December
+   * 2026: `idOf`. */
+  id?: string;
   name: string;
   workshopId: string | null;
   isGame: boolean;
-  /** Copies added before there were focus trees have none until someone adds
-   * the mod again. */
+  /** Copies added before there were focus trees have none. */
   focuses?: FocusPack;
-  /** Trees that newer ones took the place of, kept while there is room. */
+  /** Older trees that saved maps may show icons of: once, an entry got new
+   * ones in place. */
   earlier?: FocusPack[];
-  /** When the newest file in the host's copy was written, in milliseconds.
-   * Steam writes a mod's files right after downloading an update, so this
-   * tells which of two copies is newer. */
+  /** When the newest file in the host's copy was written, in milliseconds. */
   filesDate: number;
   addedAt: number;
   /** Not there for the first few, which came straight from Niko's PC. */
   addedBy?: LibraryPerson;
+  /** Steam's date of the update this copy has, once Steam was asked. */
+  steamDate?: number;
+  /** The mod it goes on top of: a key, "game" for the plain game. Null: a
+   * main mod. Not there for copies from before anyone was asked. */
+  parent?: string | null;
+  /** What it changed, as the host's browser worked it out. */
+  news?: string[];
+  /** When every server got it, the last time: `everyoneSince`. */
+  liveAt?: number;
+  waiting?: Waiting;
+  /** Servers that use it instead of everyone's copy, and since when. */
+  servers?: Record<string, number>;
+  /** The owner said no, or went back to an older one. Nobody gets it any more,
+   * except where `servers` or `waiting` say so: those came after the no. */
+  declinedAt?: number;
 }
 
 export interface LibraryPerson {
@@ -40,10 +92,108 @@ export interface LibraryPerson {
   guildId: string;
 }
 
-/** A version as browsers see it: who added it by name only. */
-export type ListedVersion = Omit<LibraryVersion, "addedBy"> & { addedBy: string | null };
+/** Someone whose uploads are not taken any more. */
+export interface BlockedPerson {
+  id: string;
+  name: string;
+  at: number;
+}
 
-export const listed = ({ addedBy, ...version }: LibraryVersion): ListedVersion => ({ ...version, addedBy: addedBy?.name ?? null });
+/** A version as browsers see it: who added it by name only. */
+export type ListedVersion = Omit<LibraryVersion, "addedBy" | "waiting" | "servers" | "liveAt" | "declinedAt"> & {
+  addedBy: string | null;
+  /** Why it only counts for this server so far. Empty: it was asked for. */
+  waitingFor?: string[];
+};
+
+export function without<T extends object, K extends keyof T>(from: T, ...keys: K[]): Omit<T, K> {
+  const rest = { ...from };
+  for (const key of keys) delete rest[key];
+  return rest;
+}
+
+export const listed = (version: LibraryVersion): ListedVersion =>
+  ({ ...without(version, "addedBy", "waiting", "servers", "liveAt", "declinedAt"), addedBy: version.addedBy?.name ?? null });
+
+export const idOf = ({ id, fingerprint }: Pick<LibraryVersion, "id" | "fingerprint">) => id ?? fingerprint;
+/** Whether two copies of a mod say they are the same. */
+export const isSameCopy = (one: Pick<LibraryVersion, "print" | "fingerprint" | "focuses">, other: Pick<LibraryVersion, "print" | "fingerprint" | "focuses">) =>
+  printOf(one) === printOf(other) && (one.focuses && printOf(one.focuses)) === (other.focuses && printOf(other.focuses));
+
+/** The date of Steam's update says best how new a copy is: anyone's PC can
+ * have a wrong clock. */
+export const dateOf = ({ steamDate, filesDate }: Pick<LibraryVersion, "steamDate" | "filesDate">) => steamDate ?? filesDate;
+
+/** Whether every server has or had it: also when the owner is asked about
+ * going back to it. */
+export const isEveryones = ({ liveAt, waiting, declinedAt }: LibraryVersion) => !declinedAt && (liveAt !== undefined || !waiting);
+/** For entries from before this was noted, the newer files won. */
+export const everyoneSince = ({ liveAt, filesDate }: LibraryVersion) => liveAt ?? filesDate;
+
+/** The copies every server had or has, the current one first. */
+export const everyonesCopies = (versions: readonly LibraryVersion[], key: string): LibraryVersion[] =>
+  versions.filter((version) => modKey(version) === key && isEveryones(version)).sort((a, b) => everyoneSince(b) - everyoneSince(a) || b.addedAt - a.addedAt);
+
+/** The copy of this mod everyone gets. */
+export const liveCopy = (versions: readonly LibraryVersion[], key: string): LibraryVersion | null => everyonesCopies(versions, key)[0] ?? null;
+
+/** Everyone got a copy after this one was sent that is at least as new. */
+const isPast = (version: LibraryVersion, sent: number, live: LibraryVersion | null) =>
+  live !== null && everyoneSince(live) > sent && (live.steamDate ?? 0) >= (version.steamDate ?? 0);
+
+/** What a server uses instead of everyone's copy: what it sent or asked for
+ * last, until the next update for everyone. */
+export function ownCopy(versions: readonly LibraryVersion[], key: string, guildId: string): LibraryVersion | null {
+  const live = liveCopy(versions, key);
+  const sentAt = ({ servers }: LibraryVersion) => servers?.[guildId] ?? 0;
+  const [last] = versions.filter((version) => modKey(version) === key && sentAt(version) > 0).sort((a, b) => sentAt(b) - sentAt(a));
+  if (!last || (live && isSameCopy(last, live))) return null;
+  // Asked for as it is, or waiting for the owner's yes.
+  const isOver = last.waiting && !last.waiting.onlyHere ? isPast(last, sentAt(last), live) : live !== null && everyoneSince(live) > sentAt(last);
+  return isOver ? null : last;
+}
+
+/** Something the owner has to say yes or no to. */
+export interface Request {
+  /** Of the copy that is waiting. */
+  id: string;
+  name: string;
+  workshopId: string | null;
+  isNew: boolean;
+  reasons: string[];
+  news: string[];
+  addedBy: LibraryPerson;
+  since: number;
+}
+
+/** What only GameMaster's owner gets to see. */
+export interface OwnersView {
+  requests: Request[];
+  /** Keys of the mods whose last update can be taken back. */
+  undoable: string[];
+  blocked: BlockedPerson[];
+}
+
+const NOBODY: LibraryPerson = { id: "0", name: "Someone", guildId: "0" };
+
+export function requestsIn(versions: readonly LibraryVersion[]): Request[] {
+  const open = versions.flatMap((version) => {
+    const { waiting } = version;
+    if (!waiting || waiting.onlyHere) return [];
+    const live = liveCopy(versions, modKey(version));
+    // Withdrawn once whoever sent it moved on to another copy.
+    if ((live && isSameCopy(version, live)) || !version.servers || isPast(version, waiting.since, live)) return [];
+    return [{ version, waiting, isNew: live === null }];
+  });
+  // Several servers sent the same: one question, about the files of the server
+  // that is known best.
+  open.sort((a, b) => Number(a.waiting.unsure ?? false) - Number(b.waiting.unsure ?? false) || a.waiting.since - b.waiting.since);
+  const asked = open.filter(({ version }, index) => open.findIndex((other) => modKey(other.version) === modKey(version) && isSameCopy(other.version, version)) === index);
+  return asked.sort((a, b) => a.waiting.since - b.waiting.since).map(({ version, waiting, isNew }) => ({
+    id: idOf(version), name: version.name, workshopId: version.workshopId, isNew,
+    reasons: waiting.reasons, news: version.news ?? [], addedBy: version.addedBy ?? NOBODY, since: waiting.since,
+  }));
+}
 
 export interface LibraryMod {
   /** Steam Workshop number, "game", or the name for mods not on Steam. */
@@ -51,14 +201,27 @@ export interface LibraryMod {
   name: string;
   workshopId: string | null;
   isGame: boolean;
-  /** Newest first. */
+  /** What it goes on top of: another mod's key, or "game". Null: a main mod. */
+  parent: string | null;
+  /** What this server uses, then what everyone had before. */
   versions: ListedVersion[];
-  /** When Steam last got an update. Null: not on Steam, or hidden there. */
-  steamDate: number | null;
+  /** The copy everyone has. */
+  live: ListedVersion | null;
+  /** This server asked for another copy than everyone's. */
+  own: boolean;
+  /** Null: not on Steam, or hidden there. */
+  steam: SteamMod | null;
   /** Steam has something newer than the library. */
   outdated: boolean;
 }
 
+/** Of what the page and the server say to each other. Raised when pages that
+ * are still open from before must be loaded again. */
+export const LIBRARY_VERSION = "2";
+/** How many older packs one may show pictures of. Past that it is sent whole. */
+export const MAX_USES = 20;
+/** Lines about what an update changed. */
+export const MAX_NEWS = 40;
 /** Mods are sent and stored in pieces of at most this many bytes. */
 export const PART_SIZE = 8 * 1024 * 1024;
 /** Backblaze gives 10 GB for free. Nothing is taken past this and MAPS_LIMIT
@@ -74,10 +237,11 @@ export const WORKSHOP_ID = /^\d{5,12}$/;
 
 type Packs = StoredPack & Pick<LibraryVersion, "focuses" | "earlier">;
 
-/** Every pack stored for a version. */
-export const packsOf = ({ fingerprint, files, focuses, earlier = [] }: Packs): StoredPack[] => [
-  { fingerprint, files }, ...(focuses ? [focuses] : []), ...earlier,
-];
+/** Every pack stored for a version. One without files was removed to make room. */
+export const packsOf = ({ fingerprint, print, files, uses, focuses, earlier = [] }: Packs): StoredPack[] =>
+  [{ fingerprint, files, ...(print && { print }), ...(uses && { uses }) }, ...(focuses ? [focuses] : []), ...earlier].filter((pack) => pack.files.length > 0);
+/** Those, and the ones whose pictures they show. */
+export const packsBehind = (version: Packs): StoredPack[] => packsOf(version).flatMap((pack) => [pack, ...(pack.uses ?? [])]);
 
 export const packSize = ({ files }: Pick<StoredPack, "files">) => files.reduce((sum, file) => sum + file.size, 0);
 export const sizeOf = (version: Packs) => packsOf(version).reduce((sum, pack) => sum + packSize(pack), 0);
@@ -85,17 +249,47 @@ export const sizeOf = (version: Packs) => packsOf(version).reduce((sum, pack) =>
 export const modKey = ({ isGame, workshopId, name }: Pick<LibraryVersion, "isGame" | "workshopId" | "name">) =>
   isGame ? "game" : workshopId ?? `name:${name.trim().toLowerCase()}`;
 
-/** Versions → one entry per mod: the game first, then by name. */
-export function groupVersions(versions: readonly LibraryVersion[], steamDates: ReadonlyMap<string, number> = new Map()): LibraryMod[] {
-  const byKey = new Map<string, ListedVersion[]>();
-  for (const version of versions) byKey.set(modKey(version), [...(byKey.get(modKey(version)) ?? []), listed(version)]);
-  const mods = [...byKey].map(([key, list]): LibraryMod => {
-    const sorted = [...list].sort((a, b) => b.filesDate - a.filesDate || b.addedAt - a.addedAt);
-    const [{ name, workshopId, isGame, filesDate }] = sorted;
-    const steamDate = (workshopId && steamDates.get(workshopId)) || null;
-    return { key, name, workshopId, isGame, versions: sorted, steamDate, outdated: steamDate !== null && steamDate > filesDate };
+/** What sub-mods from before anyone was asked go on top of: the Roleplay mod
+ * on Road to 56, TommyKay's on that, and Their Finest Cope on Bruh. */
+const PARENTS: Record<string, string> = { "2790635823": "820260968", "3342783457": "2790635823", "3642935694": "2559317737" };
+
+/** Versions → one entry per mod, as one server sees them: the game first,
+ * then by name. */
+export function groupVersions(versions: readonly LibraryVersion[], steam: ReadonlyMap<string, SteamMod> = new Map(), guildId = ""): LibraryMod[] {
+  const mods = [...new Set(versions.map(modKey))].flatMap((key): LibraryMod[] => {
+    const everyones = everyonesCopies(versions, key);
+    const live = everyones[0] ?? null;
+    const theirs = ownCopy(versions, key, guildId);
+    const first = theirs ?? live;
+    if (!first) return [];
+    const { name, workshopId, isGame } = first;
+    const all = [first, ...everyones.filter((version) => version !== first)];
+    // The same map with other focus trees shows nothing older.
+    const shown = all.filter((version, index) => all.findIndex((other) => printOf(other) === printOf(version)) === index);
+    const own = theirs !== null && (!theirs.waiting || theirs.waiting.onlyHere === true);
+    const onSteam = (workshopId && steam.get(workshopId)) || null;
+    const parent = isGame ? null : all.find((version) => version.parent !== undefined)?.parent ?? PARENTS[key] ?? null;
+    return [{
+      key, name, workshopId, isGame, parent, own, live: live && listed(live), steam: onSteam,
+      versions: shown.map((version) => ({ ...listed(version), ...(version === theirs && { waitingFor: theirs.waiting?.reasons ?? [] }) })),
+      outdated: onSteam !== null && onSteam.updated > dateOf(own ? (live ?? first) : first),
+    }];
   });
   return mods.sort((a, b) => Number(b.isGame) - Number(a.isGame) || a.name.localeCompare(b.name));
+}
+
+/** The mods this one goes on top of, the first to load first, without the
+ * game. Mods can name each other: each only counts once. */
+export function modsBelow(key: string, library: readonly LibraryMod[]): LibraryMod[] {
+  const below: LibraryMod[] = [];
+  let next = library.find((mod) => mod.key === key)?.parent ?? null;
+  while (next && next !== "game" && next !== key && !below.some((mod) => mod.key === next)) {
+    const mod = library.find((entry) => entry.key === next);
+    if (!mod) break;
+    below.unshift(mod);
+    next = mod.parent;
+  }
+  return below;
 }
 
 export interface SaveMods {

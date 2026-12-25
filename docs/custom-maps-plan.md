@@ -76,11 +76,12 @@ the page ticks the mods it was played with and names the ones that are missing.
 - A stored version never changes. An update is a new version, so a scheduled
   game can keep the map it has.
 - Adding a version the library already has sends nothing.
-- The newest copy counts, judged by when Steam wrote its files.
+- The newest copy that everyone may use counts, by Steam's own date. See "When a
+  mod updates".
 
 **Who may use it:** hosts, and members with a server's Developer role (Server
 setup → Tickets). Every mod and map notes who added it, and the audit log too.
-The page is `/custom-maps`. It has no menu link yet. How it looks: `docs/branding.md`.
+The pages are `/custom-maps` and `/mods`. How they look: `docs/branding.md`.
 
 **Daily Steam check:** the bot compares the library with Steam once a day and
 tells Host Management which mods have a newer version, once per update. Test
@@ -209,20 +210,65 @@ the live site.
 
 ### When a mod updates
 
-1. The bot asks Steam once a day when each mod last changed. Free, no key needed
-   (tested 23 Dec: the dates match the copies installed on Niko's PC).
-2. If one changed, Host Management gets a message: "Road to 56 updated on
-   17.12.2026. Update the map?"
-3. Anyone in Host Management who has the mod picks its folder. Steam has already
-   downloaded the new version for them.
-4. GameMaster shows only what changed ("1 new nation, 3 states changed owner,
-   12 spirits changed") and they press Publish.
-5. Scheduled games keep the version they started with unless the host switches.
+Any host can do it, on the page `/mods` or in the Mods step of Custom maps:
 
-A saved map keeps the focus trees of the day it was made. Step 3 needs a person because Steam has no free way for the bot to
-download the mod itself. Optional later: a small helper on Niko's PC that does
-steps 3-4 whenever the PC is on. Mods hidden on Steam can't be watched
-("Europe vs Africa" is one), so those are updated by hand.
+1. The bot asks Steam once a day what changed and posts it with an **Update
+   mods** button. Test server only for now (`CUSTOM_MAPS_GUILD_ID`).
+2. The host drops their whole Steam mods folder (`394360`). Only the mods that
+   have an update are opened. **Check everything** opens all of them.
+3. GameMaster compares the copy with the one it has and shows which nations
+   changed, in five categories: nation, statistics, national ideas, focus tree,
+   map. The host ticks nothing.
+4. **Update** sends all texts, but only the pictures that are new. The rest is
+   read from the older copies.
+
+| Measured with Road to 56 on Niko's PC | |
+| --- | --- |
+| Going through the whole mods folder and comparing the one with an update | 26 s |
+| What is sent | about 15 MB instead of 77 |
+
+**What counts for everyone.** An ordinary update is live at once. GameMaster's
+owner is asked first, by Discord message with Approve and Decline (also on
+`/mods`), when:
+
+- it isn't what Steam has under that number, or Steam shows no new update;
+- the mod is new to GameMaster, or hidden on Steam;
+- the change is big: nations disappear, many states change owner, or one of the
+  strongest nations gets a new name, flag or leader;
+- the server is new to GameMaster or very small.
+
+Until then the update already works on the host's own server. Nothing is ever
+overwritten: the owner can undo an update with one click, and block a person.
+
+Every exact copy (map files plus focus trees) is an entry of its own in the
+library, with its own yes and no, and undo only ever goes back to something
+everyone had before. A server's own copy lasts until the next update for
+everyone.
+
+What a server sends is stored in a place of its own, which the website picks.
+Other servers get those files only once the copy counts for everyone. In the
+list, `fingerprint` is that place and `print` says what is in it. When two
+servers send the same update, the owner gets one question. A no is for that
+update, whoever sends it, until Steam has a newer one. What an existing mod goes
+on top of is only changed by the owner.
+
+**Main mods and sub-mods.** A new mod is one or the other. A sub-mod names what
+it goes on top of, Vanilla included. GameMaster suggests it from what Steam lists
+as required. Switching a sub-mod on for a map switches on what is below it.
+
+**The game itself** is only taken from GameMaster's owner, and only with every
+DLC that the copy before had.
+
+Games and maps that exist stay as they are. A person is needed because Steam has
+no free way for the bot to download a mod itself. Mods hidden on Steam can't be
+watched ("Europe vs Africa" is one), so those are updated by hand.
+
+Code: `web/src/lib/modLibrary/` (`libraryReview.ts` has the rules, `modNews.ts`
+the comparison, `updateMod.ts` the steps), `web/src/components/mods/`, and
+`mod_update_review_loop` in the bot. New table: `mod_update_reviews`.
+
+Not there yet: the 14 built-in maps still come from Niko's PC, presets don't warn
+when a nation is gone, and custom maps aren't made again after an update.
 
 ## What the tests showed
 

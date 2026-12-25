@@ -49,6 +49,9 @@ const USEFUL = [
   /^map\/(definition\.csv|continent\.txt|provinces\.bmp)$/,
 ];
 const DLC_FOLDER = /^(integrated_)?dlc\/[^/]+\//;
+/** The DLCs a copy of the game has, such as "dlc043_gotterdammerung". The game
+ * keeps some of them in two places, and moves them from one to the other. */
+export const dlcsOf = (files: Iterable<string>): Set<string> => new Set([...files].map((path) => DLC_FOLDER.exec(path.toLowerCase())?.[0].split("/")[1] ?? "").filter(Boolean));
 /** Big folders with nothing a map needs. */
 const NEVER_USEFUL = /(^|\/)(music|sound|soundtrack|movies|models|entities|particles|fx|loadingscreens|train_gfx_database|\.git|\.vscode)(\/|$)/;
 
@@ -111,12 +114,17 @@ const STEAM_FOLDER = /^\d{8,12}$/;
 
 export async function readModInfo(folder: SourceFolder): Promise<ModInfo> {
   const file = folder.files.find((path) => path.toLowerCase() === "descriptor.mod");
-  const info: ModInfo = { name: folder.name, workshopId: null, replacePaths: [], dependencies: [] };
-  if (!file) return info;
-  const descriptor = parseText(await folder.read(file));
-  info.name = descriptor.text("name")?.trim() || folder.name;
+  return readDescriptor(folder.name, file ? await folder.read(file) : null);
+}
+
+/** What a mod says about itself. Null: it has no descriptor.mod. */
+export function readDescriptor(folderName: string, contents: Uint8Array | null): ModInfo {
+  const info: ModInfo = { name: folderName, workshopId: null, replacePaths: [], dependencies: [] };
+  if (!contents) return info;
+  const descriptor = parseText(contents);
+  info.name = descriptor.text("name")?.trim() || folderName;
   // Some mods (Equestria at War) don't say their own number.
-  info.workshopId = descriptor.text("remote_file_id") || (STEAM_FOLDER.test(folder.name) ? folder.name : null);
+  info.workshopId = descriptor.text("remote_file_id") || (STEAM_FOLDER.test(folderName) ? folderName : null);
   info.replacePaths = descriptor.all("replace_path").map((path) => cleanPath(asText(path) ?? "")).filter(Boolean);
   info.dependencies = (descriptor.block("dependencies")?.items() ?? []).map((name) => (asText(name) ?? "").trim());
   return info;

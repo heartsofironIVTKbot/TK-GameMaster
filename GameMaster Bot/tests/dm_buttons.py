@@ -143,7 +143,7 @@ async def run():
     store.add_task = tasks.append
     classes = [
         cls for cls in vars(gm).values()
-        if isinstance(cls, type) and issubclass(cls, discord.ui.DynamicItem) and cls is not discord.ui.DynamicItem
+        if isinstance(cls, type) and issubclass(cls, discord.ui.DynamicItem) and cls not in (discord.ui.DynamicItem, gm.ModReviewButton)
     ]
     store.add_dynamic_items(*classes)
 

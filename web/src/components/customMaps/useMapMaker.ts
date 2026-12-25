@@ -8,22 +8,18 @@ import { suggestNations } from "@/lib/customMaps/finishMap";
 import { MAX_NAME, type SavedNation, type SavedScenario } from "@/lib/customMaps/savedMap";
 import { fetchSavedMaps, type SavedMaps } from "@/lib/customMaps/savedMapClient";
 import { saveMap, type SavedResult } from "@/lib/customMaps/saveMap";
-import { droppedEntries, isGame, isMod, readDropped, sortPickedFiles, type PickedFolder } from "@/lib/mapReader/browserFolder";
+import { useModUpdates, type Work } from "@/components/mods/useModUpdates";
+import { droppedEntries, readDropped } from "@/lib/mapReader/browserFolder";
 import type { CustomMap } from "@/lib/mapReader/customMap";
 import { toSiteMap } from "@/lib/mapReader/siteShape";
 import { MapReader } from "@/lib/mapReader/workerClient";
-import { addToLibrary, fetchLibrary } from "@/lib/modLibrary/libraryClient";
-import { matchSaveMods, type LibraryMod, type ListedVersion } from "@/lib/modLibrary/libraryTypes";
+import type { LibraryView } from "@/lib/modLibrary/libraryClient";
+import { dateOf, matchSaveMods, modsBelow, type LibraryMod, type ListedVersion } from "@/lib/modLibrary/libraryTypes";
 import { compareMaps, describeChanges } from "@/lib/modLibrary/mapChanges";
 import type { NationFeatureCollection } from "@/lib/types";
 import { day, suggestName, treesNote } from "./words";
 
-/** What is being waited for right now. Without numbers nobody knows how long. */
-export interface Work {
-  text: string;
-  done?: number;
-  total?: number;
-}
+export type { Work };
 
 /** How the last thing went. */
 export interface Message {
@@ -86,12 +82,27 @@ const stackOf = (versions: readonly ListedVersion[]) => versions.flatMap(({ fing
  * `start`: what the library held when the page opened. `onTaken` hears what
  * kind of files just came in.
  */
-export function useMapMaker(start: LibraryMod[], onTaken: (kind: "save" | "mods") => void) {
+export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods") => void) {
   const [reader, setReader] = useState<MapReader | null>(null);
-  const [library, setLibrary] = useState(start);
   /** Keys of the mods the map is made with. */
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [save, setSave] = useState<Save | null>(null);
+  /** A sub-mod is nothing without what it goes on top of. */
+  const withBelow = (keys: Iterable<string>, mods: readonly LibraryMod[]) => [...keys].flatMap((key) => [key, ...modsBelow(key, mods).map((mod) => mod.key)]);
+  const updates = useModUpdates(
+    start,
+    // The mods of the save may be there now.
+    ({ mods }) => save && setTicked(new Set(matchSaveMods(save.mods, mods).found.map((mod) => mod.key))),
+    (keys, mods) => {
+      if (save) return;
+      const all = new Set(withBelow(keys, mods).filter((key) => key !== "game"));
+      // One mod with what is below it was meant for this map. Several main
+      // mods were only being updated.
+      const isOne = keys.some((key) => withBelow([key], mods).filter((other) => other !== "game").length === all.size);
+      if (isOne) setTicked((before) => (before.size === 0 ? all : before));
+    },
+  );
+  const library = updates.view.mods;
   const [work, setWork] = useState<Work | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const [made, setMade] = useState<MadeMap | null>(null);
@@ -147,64 +158,30 @@ export function useMapMaker(start: LibraryMod[], onTaken: (kind: "save" | "mods"
   /** Changes when the map on screen no longer matches what is picked. */
   const inputs = `${save?.key ?? ""}|${stackOf([game, ...chosenMods].flatMap((mod) => mod?.versions[0] ?? []))}`;
 
-  const take = async (current: MapReader, folders: readonly PickedFolder[], saves: readonly File[]): Promise<Message> => {
-    const said: string[] = [];
-    let known = library;
-    let given = save;
-    const usable = folders.filter((entry) => isGame(entry) || isMod(entry));
-    if (usable.length > 0) {
-      // Another host may have added the same mod since this page was opened.
-      known = await fetchLibrary();
-      setLibrary(known);
-    }
-    for (const folder of usable) {
-      const added = await addToLibrary(current, folder, known, (step, done, total) => setWork({ text: `${folder.name}: ${step.toLowerCase()}`, done, total }));
-      known = await fetchLibrary();
-      setLibrary(known);
-      const mod = known.find((entry) => entry.versions.some((other) => other.fingerprint === added.version.fingerprint));
-      const old = mod?.versions[0].fingerprint !== added.version.fingerprint;
-      const news = !added.known ? "was added" : added.trees === "added" ? "was already in the library, now with its focus trees too" : "was already in the library";
-      said.push(`${added.version.name} ${news}${old && !added.known ? ", but the library has a newer one" : ""}`);
-      if (typeof added.trees === "object") said.push(`Its focus trees could not be saved: ${added.trees.failed.replace(/\.$/, "")}`);
-      if (mod?.outdated) said.push("Steam has a newer version of it: start the game launcher once, then add the folder again");
-      if (mod && !mod.isGame && !save) setTicked((keys) => new Set([...keys, mod.key]));
-      onTaken("mods");
-    }
-    if (saves.length > 0) {
-      const [file] = saves;
-      setWork({ text: "Reading the save" });
-      const { mods: names, date } = await current.readSave(file);
-      given = { key: `${file.name}:${file.size}:${file.lastModified}`, name: file.name, mods: names, date };
-      setSave(given);
-      said.push(`${given.name} is ready`);
-      onTaken("save");
-    }
-    if (given && (saves.length > 0 || folders.length > 0)) {
-      const { found } = matchSaveMods(given.mods, known);
-      setTicked(new Set(found.map((mod) => mod.key)));
-    }
-    return said.length > 0
-      ? { tone: "good", text: `${said.join(". ")}.` }
-      : { tone: "bad", text: 'Nothing usable there. It has to be the "Hearts of Iron IV" game folder, a mod folder such as 820260968, or a .hoi4 save.' };
+  const takeSave = async (current: MapReader, file: File): Promise<Message> => {
+    setWork({ text: "Reading the save" });
+    const { mods: names, date } = await current.readSave(file);
+    setSave({ key: `${file.name}:${file.size}:${file.lastModified}`, name: file.name, mods: names, date });
+    setTicked(new Set(matchSaveMods(names, library).found.map((mod) => mod.key)));
+    onTaken("save");
+    return { tone: "good", text: `${file.name} is ready.` };
   };
 
   /** Call it while the drop event is still being handled. */
   const drop = (items: DataTransferItemList) => {
     const entries = droppedEntries(items);
-    let shown = 0;
-    void run("Looking through the folder", async (current) => {
-      const { folders, saves } = await readDropped(entries, (files) => {
-        const now = performance.now();
-        if (now - shown < 100) return;
-        shown = now;
-        setWork({ text: `Looking through the folder: ${files.toLocaleString("en")} files` });
-      });
-      return take(current, folders, saves);
+    void run("Looking at what you dropped", async (current) => {
+      const { folders, saves } = await readDropped(entries);
+      const answer = saves.length > 0 ? await takeSave(current, saves[0]) : null;
+      if (folders.length > 0) {
+        updates.take(folders);
+        onTaken("mods");
+      }
+      return answer ?? (folders.length > 0 ? null : { tone: "bad", text: 'Nothing usable there. It has to be your mods folder "394360", a mod folder such as 820260968, or a .hoi4 save.' });
     });
   };
 
-  const pickFolder = (files: FileList) => void run("Sorting the files", (current) => take(current, sortPickedFiles(files), []));
-  const pickSave = (files: FileList) => void run("Reading the save", (current) => take(current, [], [...files]));
+  const pickSave = (files: FileList) => void run("Reading the save", (current) => takeSave(current, files[0]));
   const withoutSave = () =>
     void run("One moment", async (current) => {
       await current.readSave(null);
@@ -214,7 +191,7 @@ export function useMapMaker(start: LibraryMod[], onTaken: (kind: "save" | "mods"
 
   const tick = (key: string, on: boolean) => {
     const next = new Set(ticked);
-    if (on) next.add(key);
+    if (on) for (const needed of withBelow([key], library)) next.add(needed);
     else next.delete(key);
     setTicked(next);
   };
@@ -269,7 +246,7 @@ export function useMapMaker(start: LibraryMod[], onTaken: (kind: "save" | "mods"
       const lines = describeChanges(compareMaps(before, after));
       setChanges({
         key: mod.key,
-        title: `What changed between ${day(mod.versions[1].filesDate)} and ${day(mod.versions[0].filesDate)}`,
+        title: `What changed between ${day(dateOf(mod.versions[1]))} and ${day(dateOf(mod.versions[0]))}`,
         lines: lines.length > 0 ? lines : ["Nothing the map shows has changed."],
       });
       return { tone: "good", text: "Compared. The map shows the newer version." };
@@ -308,8 +285,10 @@ export function useMapMaker(start: LibraryMod[], onTaken: (kind: "save" | "mods"
 
   return {
     ready: reader !== null,
-    busy: work !== null || reader === null,
-    work,
+    busy: work !== null || reader === null || updates.busy,
+    work: work ?? updates.work,
+    /** Adding and updating mods. */
+    updates,
     setWork,
     message,
     setMessage,
@@ -334,7 +313,6 @@ export function useMapMaker(start: LibraryMod[], onTaken: (kind: "save" | "mods"
     showSaved,
     justSaved,
     drop,
-    pickFolder,
     pickSave,
     withoutSave,
     make,

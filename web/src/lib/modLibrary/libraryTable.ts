@@ -1,5 +1,5 @@
 import { getPool } from "@/lib/db";
-import { modKey, sizeOf, type LibraryVersion } from "./libraryTypes.ts";
+import { dateOf, idOf, isEveryones, modKey, sizeOf, type LibraryVersion } from "./libraryTypes.ts";
 
 /**
  * `mod_library`: the library's list in the database, for the bot's daily
@@ -24,9 +24,11 @@ const DDL = `CREATE TABLE IF NOT EXISTS mod_library (
 let written = "";
 
 /** Never throws: only the update messages depend on it. */
-export async function writeLibraryTable(versions: readonly LibraryVersion[]): Promise<void> {
-  const sorted = [...versions].sort((a, b) => a.fingerprint.localeCompare(b.fingerprint));
-  const state = JSON.stringify(sorted.map(({ fingerprint, filesDate }) => [fingerprint, filesDate]));
+export async function writeLibraryTable(all: readonly LibraryVersion[]): Promise<void> {
+  // Only what everyone has: a mod with an update that waits is still old.
+  const versions = all.filter(isEveryones);
+  const sorted = [...versions].sort((a, b) => idOf(a).localeCompare(idOf(b)));
+  const state = JSON.stringify(sorted.map((version) => [idOf(version), dateOf(version)]));
   if (state === written || versions.length === 0) return;
   try {
     const db = getPool();
@@ -36,12 +38,12 @@ export async function writeLibraryTable(versions: readonly LibraryVersion[]): Pr
        VALUES ? ON DUPLICATE KEY UPDATE files_date = VALUES(files_date)`,
       [
         sorted.map((version) => [
-          version.fingerprint, modKey(version), version.name, version.workshopId, version.filesDate, sizeOf(version), version.addedAt,
+          idOf(version), modKey(version), version.name, version.workshopId, dateOf(version), sizeOf(version), version.addedAt,
           version.addedBy?.id ?? null, version.addedBy?.name.slice(0, 64) ?? null, version.addedBy?.guildId ?? null,
         ]),
       ],
     );
-    await db.query("DELETE FROM mod_library WHERE fingerprint NOT IN (?)", [sorted.map((version) => version.fingerprint)]);
+    await db.query("DELETE FROM mod_library WHERE fingerprint NOT IN (?)", [sorted.map(idOf)]);
     written = state;
   } catch (error) {
     console.error("[mod-library] list not written to the database:", (error as { code?: string }).code ?? error);

@@ -9,10 +9,13 @@
 // Focus trees have a pack of their own next to the mod's, in "trees-N" and
 // "icons-N": copies made before there were trees stay exactly as they are,
 // and a map loads without them.
+//
+// An update is a pack of its own with every text (they zip well), but only
+// the pictures that are new: for the rest it says in which older pack they are.
 import { loadSprites } from "../mapReader/definitions.ts";
 import { cleanPath, GameFiles, readModInfo, type SourceFolder } from "../mapReader/gameFiles.ts";
 import { OWN_ICONS } from "../mapReader/lineIcons.ts";
-import { PART_SIZE } from "./libraryTypes.ts";
+import { MAX_USES, PART_SIZE } from "./libraryTypes.ts";
 
 /** Raised whenever packs made earlier would no longer be good enough. */
 export const PACK_FORMAT = 1;
@@ -38,11 +41,27 @@ interface PackHeader extends PackInfo {
   /** Path, hash and size, in the order they follow the header. */
   texts: [string, string, number][];
   /** Path, hash of the original, part number, place in that part, size
-   * (0 when the mod's own file is damaged). */
-  pictures: [string, string, number, number, number][];
+   * (0 when the mod's own file is damaged), and for one that is in an older
+   * pack, which of `uses`. */
+  pictures: ([string, string, number, number, number] | [string, string, number, number, number, number])[];
+  /** Fingerprints of the older packs. */
+  uses?: string[];
   /** Pictures left out: the reader must still see that they exist. */
   otherPictures: string[];
 }
+
+/** Where a picture of a pack is. */
+interface PicturePlace {
+  hash: string;
+  /** The pack it is in, which can be an older one. */
+  fingerprint: string;
+  part: number;
+  start: number;
+  /** 0: it exists in the mod, but can't be shown. */
+  size: number;
+}
+
+export type OpenedPack = SourceFolder & { info: PackInfo; pictures: ReadonlyMap<string, PicturePlace> };
 
 /** What a pack will hold. Making one is quick; converting the pictures is
  * not, so this is how to find out that the library already has it. */
@@ -241,14 +260,30 @@ export function withFocuses(mod: SourceFolder, focuses: SourceFolder): SourceFol
   };
 }
 
+export interface MadePack {
+  /** Its files. */
+  parts: Map<string, Blob>;
+  /** The older packs whose pictures it shows, by fingerprint. */
+  uses: string[];
+}
+
 /** `convert` makes a small copy of a picture, or null when it is damaged. Of
- * an animated one it keeps the first frame, of a `strip` everything. */
+ * an animated one it keeps the first frame, of a `strip` everything. `older`:
+ * the copy before this one. Pictures it has already are not made again. */
 export async function makePack(
   folder: SourceFolder,
   plan: PackPlan,
   convert: (bytes: Uint8Array, frames: number, strip: boolean) => Promise<Uint8Array | null>,
   progress: Progress = () => {},
-): Promise<Map<string, Blob>> {
+  older: Pick<OpenedPack, "pictures"> | null = null,
+): Promise<MadePack> {
+  const known = (path: string, hash: string) => {
+    const place = older?.pictures.get(path);
+    return place?.hash === hash ? place : null;
+  };
+  const uses = [...new Set(plan.pictures.flatMap(({ path, hash }) => (known(path, hash)?.size ? known(path, hash)!.fingerprint : [])))];
+  // After many updates it starts afresh, with everything in one pack.
+  if (uses.length > MAX_USES) return makePack(folder, plan, convert, progress);
   const parts = new Map<string, Blob>();
   const names = partNames(plan.kind);
   const places: PackHeader["pictures"] = [];
@@ -261,12 +296,13 @@ export async function makePack(
     size = 0;
   };
   // In slices, so that a mod's pictures are never all in memory at once.
-  for (let start = 0; start < plan.pictures.length; start += 500) {
-    const slice = plan.pictures.slice(start, start + 500);
+  const fresh = plan.pictures.filter(({ path, hash }) => !known(path, hash));
+  for (let start = 0; start < fresh.length; start += 500) {
+    const slice = fresh.slice(start, start + 500);
     const converted = await inParallel(
       slice,
       async ({ path, frames = 1, strip = false }) => convert(await folder.read(path), frames, strip),
-      (done) => progress("Converting the pictures", start + done, plan.pictures.length),
+      (done) => progress("Converting the pictures", start + done, fresh.length),
     );
     for (const [index, bytes] of converted.entries()) {
       const { path, hash } = slice[index];
@@ -282,8 +318,14 @@ export async function makePack(
     }
   }
   close();
+  for (const { path, hash } of plan.pictures) {
+    const place = known(path, hash);
+    if (!place) continue;
+    if (place.size) places.push([path, hash, place.part, place.start, place.size, uses.indexOf(place.fingerprint)]);
+    else places.push([path, hash, 0, 0, 0]);
+  }
 
-  progress("Zipping", plan.pictures.length, plan.pictures.length);
+  progress("Zipping", fresh.length, fresh.length);
   const header: PackHeader = {
     format: plan.format,
     name: plan.name,
@@ -295,6 +337,7 @@ export async function makePack(
     texts: plan.texts.map(({ path, hash, bytes }) => [path, hash, bytes.length]),
     pictures: places,
     otherPictures: plan.otherPictures,
+    ...(uses.length > 0 && { uses }),
   };
   const head = new TextEncoder().encode(JSON.stringify(header));
   const length = new Uint8Array(4);
@@ -304,7 +347,7 @@ export async function makePack(
   for (let start = 0, index = 0; start < zipped.size; start += PART_SIZE, index++) {
     parts.set(`${names.text}-${index}`, zipped.slice(start, start + PART_SIZE));
   }
-  return parts;
+  return { parts, uses };
 }
 
 export class DamagedPackError extends Error {}
@@ -333,12 +376,15 @@ async function unzip(zipped: Blob): Promise<Uint8Array> {
 }
 
 /** Open a pack as if it were the mod's folder. `texts` are its text parts in
- * order; `readPart` fetches a piece of one of its picture parts. */
+ * order; `readPart` fetches a piece of a picture part, of this pack or of the
+ * older one named last. `print`: what must be in it, when that isn't the name
+ * it is stored under. */
 export async function openPack(
   fingerprint: string,
   texts: readonly Blob[],
-  readPart: (part: string, start: number, size: number) => Promise<Uint8Array>,
-): Promise<SourceFolder & { info: PackInfo }> {
+  readPart: (part: string, start: number, size: number, fingerprint: string) => Promise<Uint8Array>,
+  print = fingerprint,
+): Promise<OpenedPack> {
   try {
     const all = await unzip(new Blob([...texts]));
     const headLength = new DataView(all.buffer).getUint32(0, true);
@@ -355,22 +401,28 @@ export async function openPack(
       header.texts.map(async ([path]) => ({ path, hash: await hashOf(contents.get(path)!) })),
     );
     const real = await fingerprintOf([...hashes, ...header.pictures.map(([path, hash]) => ({ path, hash }))], header.kind);
-    if (at !== all.length || real !== fingerprint) throw new DamagedPackError("contents");
-    const places = new Map(header.pictures.map(([path, , part, start, size]) => [path, { part, start, size }]));
+    if (at !== all.length || real !== print) throw new DamagedPackError("contents");
+    const packOf = (use: number | undefined) => {
+      const pack = use === undefined ? fingerprint : header.uses?.[use];
+      if (!pack) throw new DamagedPackError("uses");
+      return pack;
+    };
+    const places = new Map(header.pictures.map(([path, hash, part, start, size, use]): [string, PicturePlace] => [path, { hash, fingerprint: packOf(use), part, start, size }]));
     const { format, name, workshopId, isGame, kind, whole } = header;
     return {
       name,
       info: { format, name, workshopId, isGame, ...(kind && { kind }), ...(whole && { whole }), fingerprint },
+      pictures: places,
       files: [...contents.keys(), ...places.keys(), ...header.otherPictures],
       read: async (path) => {
         const text = contents.get(path);
         if (text) return text;
         const place = places.get(path);
-        return place?.size ? readPart(`${partNames(kind).picture}-${place.part}`, place.start, place.size) : new Uint8Array(0);
+        return place?.size ? readPart(`${partNames(kind).picture}-${place.part}`, place.start, place.size, place.fingerprint) : new Uint8Array(0);
       },
       placeOf: (path) => {
         const place = places.get(path);
-        return kind === "focuses" && place?.size ? { fingerprint, place: `${partNames(kind).picture}-${place.part}:${place.start}:${place.size}` } : null;
+        return kind === "focuses" && place?.size ? { fingerprint: place.fingerprint, place: `${partNames(kind).picture}-${place.part}:${place.start}:${place.size}` } : null;
       },
     };
   } catch (error) {

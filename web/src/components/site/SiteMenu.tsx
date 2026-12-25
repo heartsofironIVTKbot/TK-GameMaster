@@ -15,6 +15,7 @@ import {
   LogOut,
   Map as MapIcon,
   MapPinned,
+  Package,
   Menu,
   Plus,
   ScrollText,
@@ -52,6 +53,7 @@ export type SitePage =
   | "database"
   | "presets"
   | "maps"
+  | "mods"
   | "servers"
   | "audit"
   | "status"
@@ -76,6 +78,7 @@ export const PAGE_ICONS: Record<SitePage, LucideIcon> = {
   database: Database,
   presets: Layers,
   maps: MapPinned,
+  mods: Package,
   servers: ServerCog,
   audit: History,
   status: Activity,
@@ -111,7 +114,10 @@ const HOST_LINKS: SiteLink[] = [
 ];
 
 /** For hosts, and for mod developers who don't host. */
-const MAPS_LINK: SiteLink = { page: "maps", href: "/custom-maps", label: "Custom maps", hint: "Upload mods and make live maps" };
+const MOD_LINKS: SiteLink[] = [
+  { page: "maps", href: "/custom-maps", label: "Custom maps", hint: "Make a live map from any mod or save" },
+  { page: "mods", href: "/mods", label: "Mods", hint: "Update mods for every server" },
+];
 
 const STAFF_LINKS: SiteLink[] = [{ page: "audit", href: "/audit", label: "Audit log", hint: "Everything that happened" }];
 
@@ -129,8 +135,8 @@ const SYSTEM_LINKS: SiteLink[] = [{ page: "system", href: "/system", label: "All
 /** The menu's groups for this viewer. */
 export function menuGroups(viewer: Viewer | null, mayMakeMaps: boolean): { title: string; links: SiteLink[] }[] {
   const groups = [{ title: "Play", links: PLAYER_LINKS }];
-  if (viewer?.isHost) groups.push({ title: "Host", links: [...HOST_LINKS, MAPS_LINK, ...(viewer.isStaff ? STAFF_LINKS : [])] });
-  else if (mayMakeMaps) groups.push({ title: "Mod developers", links: [MAPS_LINK] });
+  if (viewer?.isHost) groups.push({ title: "Host", links: [...HOST_LINKS, ...MOD_LINKS, ...(viewer.isStaff ? STAFF_LINKS : [])] });
+  else if (mayMakeMaps) groups.push({ title: "Mod developers", links: MOD_LINKS });
   groups.push({ title: "Servers", links: [...(viewer?.isSystemAdmin ? SYSTEM_LINKS : []), ...SERVER_LINKS] });
   return groups;
 }

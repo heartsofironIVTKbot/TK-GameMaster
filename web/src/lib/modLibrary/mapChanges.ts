@@ -12,9 +12,9 @@ export interface FieldChange {
 export interface MapChanges {
   newNations: { tag: string; name: string }[];
   goneNations: { tag: string; name: string }[];
-  /** States that belong to someone else now, by the owners' names. */
-  states: { id: number; name: string; before: string; after: string }[];
-  newStates: { id: number; name: string; owner: string }[];
+  /** States that belong to someone else now: the owners' names, and their tags. */
+  states: { id: number; name: string; before: string; after: string; from: string | null; to: string | null }[];
+  newStates: { id: number; name: string; owner: string; to: string | null }[];
   goneStates: { id: number; name: string }[];
   nations: { tag: string; name: string; changes: FieldChange[] }[];
   /** Nations drawn differently although they hold the same states. */
@@ -35,7 +35,7 @@ const LABELS: Record<string, string> = {
 
 const label = (key: string) => LABELS[key] ?? key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, " ");
 
-function compareNations(before: Nation, after: Nation): FieldChange[] {
+function compareNations(before: Nation, after: Nation, redrawn: ReadonlySet<string>): FieldChange[] {
   const changes: FieldChange[] = [];
   const compare = (field: string, old: string | number | null, now: string | number | null) => {
     if (old !== now) changes.push({ field, before: String(old ?? "none"), after: String(now ?? "none") });
@@ -50,8 +50,10 @@ function compareNations(before: Nation, after: Nation): FieldChange[] {
     const [old, now] = [before[group], after[group]] as unknown as Record<string, number>[];
     for (const key of new Set([...Object.keys(old), ...Object.keys(now)])) compare(label(key), old[key] ?? 0, now[key] ?? 0);
   }
-  compare("Portrait", before.portrait, after.portrait);
-  compare("Flag", before.flag, after.flag);
+  for (const [field, old, now] of [["Portrait", before.portrait, after.portrait], ["Flag", before.flag, after.flag]] as const) {
+    if (old === now && now && redrawn.has(now)) changes.push({ field, before: "", after: "redrawn" });
+    else compare(field, old, now);
+  }
 
   const spirits = new Map(before.spirits.map((spirit) => [spirit.id, spirit]));
   for (const spirit of after.spirits) {
@@ -64,7 +66,8 @@ function compareNations(before: Nation, after: Nation): FieldChange[] {
   return changes;
 }
 
-export function compareMaps(before: CustomMap, after: CustomMap): MapChanges {
+/** `redrawn`: pictures that look different under the same name. */
+export function compareMaps(before: CustomMap, after: CustomMap, redrawn: ReadonlySet<string> = new Set()): MapChanges {
   const changes: MapChanges = { newNations: [], goneNations: [], states: [], newStates: [], goneStates: [], nations: [], redrawn: [] };
   const entry = ({ tag, name }: Nation) => ({ tag, name });
   const nameIn = (map: CustomMap, tag: string | null) => (tag ? map.nations[tag]?.name ?? tag : NOBODY);
@@ -78,10 +81,10 @@ export function compareMaps(before: CustomMap, after: CustomMap): MapChanges {
     const old = before.states[id];
     if (old?.owner === state.owner) continue;
     moved.add(state.owner);
-    if (!old) changes.newStates.push({ id: Number(id), name: state.name, owner: nameIn(after, state.owner) });
+    if (!old) changes.newStates.push({ id: Number(id), name: state.name, owner: nameIn(after, state.owner), to: state.owner });
     else {
       moved.add(old.owner);
-      changes.states.push({ id: Number(id), name: state.name, before: nameIn(before, old.owner), after: nameIn(after, state.owner) });
+      changes.states.push({ id: Number(id), name: state.name, before: nameIn(before, old.owner), after: nameIn(after, state.owner), from: old.owner, to: state.owner });
     }
   }
   for (const [id, state] of Object.entries(before.states)) {
@@ -96,7 +99,7 @@ export function compareMaps(before: CustomMap, after: CustomMap): MapChanges {
     const old = drawn.get(tag);
     const nation = after.nations[tag];
     if (!old || !nation || !before.nations[tag]) continue;
-    const fields = compareNations(before.nations[tag], nation);
+    const fields = compareNations(before.nations[tag], nation, redrawn);
     if (old.properties.color !== color) fields.push({ field: "Color", before: old.properties.color, after: color });
     if (fields.length > 0) changes.nations.push({ tag, name, changes: fields });
     if (!moved.has(tag) && JSON.stringify(old.geometry) !== JSON.stringify(feature.geometry)) changes.redrawn.push(name);

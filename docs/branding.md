@@ -108,6 +108,12 @@ blue border while that tool is on, things to check are yellow. Saved maps are
 cards along the bottom, drawn from the real map (`MapThumb.tsx`). The logic is
 in `useMapMaker.ts`, apart from the look.
 
+**Mods** (`components/mods/`): two columns, dropping and updating on the left,
+what every server uses now on the right, with sub-mods indented under their main
+mod. Tags: green up to date, yellow has an update, sky only on your server. The
+same panel sits in the Mods step of Custom maps. What changed is a table of
+nations with check marks, showing only the categories that changed.
+
 **Server setup** (`docs/design/servers.html`): a 272px list on the left
 holds the ten setup steps (during setup) or Dashboard, Health, the
 sections and History (once set up); each entry has its line icon from

@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 import { LibraryRequestError, type UploadMeter } from "../modLibrary/libraryRequests.ts";
 import type { LibraryStore } from "../modLibrary/libraryStore.ts";
-import { packsOf, PART_SIZE, type LibraryPerson } from "../modLibrary/libraryTypes.ts";
+import { packsBehind, PART_SIZE, type LibraryPerson } from "../modLibrary/libraryTypes.ts";
 import { MAP_ID } from "./gameMap.ts";
 import { PICTURES_NAME, readContents, readSavedMap, SavedMapError, type ListedMap, type SavedMap } from "./savedMap.ts";
 import type { SavedMapStore } from "./savedMapStore.ts";
@@ -94,7 +94,7 @@ export async function acceptMap(store: SavedMapStore, library: Pick<LibraryStore
     const sizes = new Map((await store.stored()).filter((file) => file.id === saved.id).map((file) => [file.name, file.size]));
     if ([...saved.pictures, ...(saved.trees ?? [])].some((file) => sizes.get(file.name) !== file.size)) refuse(409, "Not everything has arrived yet. Try again.");
     if (saved.icons?.length) {
-      const packs = new Map((await library.versions()).flatMap(packsOf).map((entry) => [entry.fingerprint, entry.files]));
+      const packs = new Map((await library.versions()).flatMap(packsBehind).map((entry) => [entry.fingerprint, entry.files]));
       saved.icons = saved.icons.map(({ fingerprint }) => ({ fingerprint, files: (packs.get(fingerprint) ?? []).filter((file) => file.name.startsWith("icons-")) }));
     }
     const [map, nations] = await Promise.all([contents.map, contents.scenario].map((part) => pack(JSON.stringify(part))));

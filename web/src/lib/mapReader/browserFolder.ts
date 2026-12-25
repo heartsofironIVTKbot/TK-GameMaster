@@ -15,8 +15,19 @@ export interface PickedFolder {
   files: Map<string, PickedFile>;
 }
 
+/** A mod or the game, before anyone looked through all of it. */
+export interface FoundFolder {
+  name: string;
+  /** What is in its descriptor.mod. Null: it is the game. */
+  descriptor: string | null;
+  /** Look through it, stepping over everything a map never needs. */
+  open(onProgress?: (files: number) => void): Promise<PickedFolder>;
+  /** How many bytes all of it is, as Steam counts it. */
+  weigh(): Promise<number>;
+}
+
 export interface Dropped {
-  folders: PickedFolder[];
+  folders: FoundFolder[];
   saves: File[];
 }
 
@@ -24,30 +35,37 @@ export function openPickedFile(file: PickedFile): Promise<File> {
   return "file" in file ? new Promise((resolve, reject) => file.file(resolve, reject)) : Promise.resolve(file);
 }
 
-export const isMod = (folder: PickedFolder) => folder.files.has("descriptor.mod");
+/** Only the game has these, and only a whole copy of it. */
 export const isGame = (folder: PickedFolder) =>
-  !isMod(folder) && folder.files.has("map/provinces.bmp") && folder.files.has("common/defines/00_defines.lua");
+  !folder.files.has("descriptor.mod") && folder.files.has("map/provinces.bmp") && folder.files.has("common/defines/00_defines.lua");
 
 /** Sort what a folder button returns into folders. Picking a folder that
  * holds several mods (like Steam's own mod folder) gives one entry per mod. */
-export function sortPickedFiles(picked: Iterable<File>): PickedFolder[] {
+export async function sortPickedFiles(picked: Iterable<File>): Promise<FoundFolder[]> {
   const all: { parts: string[]; file: File }[] = [];
   for (const file of picked) all.push({ parts: (file.webkitRelativePath || file.name).split("/"), file });
   const isDescriptor = (parts: string[], depth: number) => parts.length === depth && parts[depth - 1].toLowerCase() === "descriptor.mod";
   const modRoots = new Set(all.filter(({ parts }) => isDescriptor(parts, 3)).map(({ parts }) => parts[1]));
   const severalMods = modRoots.size > 0 && !all.some(({ parts }) => isDescriptor(parts, 2));
   const depth = severalMods ? 2 : 1;
-  const folders = new Map<string, PickedFolder>();
+  const folders = new Map<string, { path: string; file: File }[]>();
   for (const { parts, file } of all) {
     if (severalMods && !modRoots.has(parts[1])) continue;
-    const path = parts.slice(depth).join("/");
-    if (!isUsefulFile(path)) continue;
     const name = parts[depth - 1];
-    let folder = folders.get(name);
-    if (!folder) folders.set(name, (folder = { name, files: new Map() }));
-    folder.files.set(path, file);
+    if (!folders.has(name)) folders.set(name, []);
+    folders.get(name)!.push({ path: parts.slice(depth).join("/"), file });
   }
-  return [...folders.values()];
+  return Promise.all(
+    [...folders].map(async ([name, files]): Promise<FoundFolder> => {
+      const descriptor = files.find(({ path }) => path.toLowerCase() === "descriptor.mod");
+      return {
+        name,
+        descriptor: descriptor ? await descriptor.file.text() : null,
+        open: async () => ({ name, files: new Map(files.filter(({ path }) => isUsefulFile(path)).map(({ path, file }) => [path, file])) }),
+        weigh: async () => files.reduce((sum, { file }) => sum + file.size, 0),
+      };
+    }),
+  );
 }
 
 const isFolder = (entry: FileSystemEntry): entry is FileSystemDirectoryEntry => entry.isDirectory;
@@ -69,34 +87,58 @@ export function droppedEntries(items: DataTransferItemList): FileSystemEntry[] {
   return [...items].map((item) => item.webkitGetAsEntry()).filter((entry) => entry !== null);
 }
 
-/** Look through dropped folders, stepping over everything a map never needs.
- * `onProgress` hears how many useful files were found so far. */
-export async function readDropped(
-  entries: readonly FileSystemEntry[],
-  onProgress: (files: number) => void = () => {},
-): Promise<Dropped> {
-  const dropped: Dropped = { folders: [], saves: [] };
-  let count = 0;
-  const walk = async (folder: PickedFolder, contents: readonly FileSystemEntry[], prefix: string): Promise<void> => {
+async function openDropped(root: FileSystemDirectoryEntry, onProgress: (files: number) => void): Promise<PickedFolder> {
+  const folder: PickedFolder = { name: root.name, files: new Map() };
+  const walk = async (inside: FileSystemDirectoryEntry, prefix: string): Promise<void> => {
     const below: Promise<void>[] = [];
-    for (const entry of contents) {
+    for (const entry of await listFolder(inside)) {
       const path = prefix + entry.name;
       if (isFolder(entry)) {
-        if (isUsefulFolder(path)) below.push(listFolder(entry).then((inside) => walk(folder, inside, `${path}/`)));
-      } else if (isFile(entry) && isUsefulFile(path)) {
-        folder.files.set(path, entry);
-        count++;
-      }
+        if (isUsefulFolder(path)) below.push(walk(entry, `${path}/`));
+      } else if (isFile(entry) && isUsefulFile(path)) folder.files.set(path, entry);
     }
-    onProgress(count);
+    onProgress(folder.files.size);
     await Promise.all(below);
   };
-  const add = async (root: FileSystemDirectoryEntry, contents: readonly FileSystemEntry[]) => {
-    const folder: PickedFolder = { name: root.name, files: new Map() };
-    dropped.folders.push(folder);
-    await walk(folder, contents, "");
+  await walk(root, "");
+  return folder;
+}
+
+/** Files whose size is asked for at the same time. */
+const WEIGHED_AT_ONCE = 24;
+
+async function weighDropped(root: FileSystemDirectoryEntry): Promise<number> {
+  const files: FileSystemFileEntry[] = [];
+  const walk = async (folder: FileSystemDirectoryEntry): Promise<void> => {
+    await Promise.all((await listFolder(folder)).map((entry) => (isFolder(entry) ? walk(entry) : isFile(entry) && files.push(entry))));
   };
-  const has = (contents: readonly FileSystemEntry[], name: string) => contents.some((entry) => entry.name.toLowerCase() === name);
+  await walk(root);
+  let total = 0;
+  let next = 0;
+  const lane = async () => {
+    while (next < files.length) {
+      const { size } = await openPickedFile(files[next++]);
+      total += size;
+    }
+  };
+  await Promise.all(Array.from({ length: WEIGHED_AT_ONCE }, lane));
+  return total;
+}
+
+/** What was dropped: saves, mods, the game, or a folder full of mods like
+ * Steam's own. Only the top of each folder is looked at. */
+export async function readDropped(entries: readonly FileSystemEntry[]): Promise<Dropped> {
+  const dropped: Dropped = { folders: [], saves: [] };
+  const named = (contents: readonly FileSystemEntry[], name: string) => contents.find((entry) => entry.name.toLowerCase() === name);
+  const add = async (root: FileSystemDirectoryEntry, contents: readonly FileSystemEntry[]) => {
+    const file = named(contents, "descriptor.mod");
+    dropped.folders.push({
+      name: root.name,
+      descriptor: file && isFile(file) ? await (await openPickedFile(file)).text() : null,
+      open: (onProgress = () => {}) => openDropped(root, onProgress),
+      weigh: () => weighDropped(root),
+    });
+  };
 
   for (const entry of entries) {
     if (isFile(entry)) {
@@ -105,7 +147,7 @@ export async function readDropped(
     }
     if (!isFolder(entry)) continue;
     const contents = await listFolder(entry);
-    if (has(contents, "descriptor.mod") || has(contents, "common")) {
+    if (named(contents, "descriptor.mod") || named(contents, "common")) {
       await add(entry, contents);
       continue;
     }
@@ -113,7 +155,7 @@ export async function readDropped(
     for (const child of contents) {
       if (!isFolder(child)) continue;
       const inside = await listFolder(child);
-      if (has(inside, "descriptor.mod")) await add(child, inside);
+      if (named(inside, "descriptor.mod")) await add(child, inside);
     }
   }
   return dropped;
