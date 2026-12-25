@@ -2,9 +2,9 @@
 
 /** The Mods page: update them, and see what every server uses now. */
 
-import { CornerDownRight, FolderDown, Library, RefreshCw, ShieldQuestion, Undo2, UserX } from "lucide-react";
+import { CornerDownRight, FolderDown, Gamepad2, Library, RefreshCw, ShieldQuestion, Undo2, UserX } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
-import { Note } from "@/components/customMaps/parts";
+import { ChoiceCard, Note } from "@/components/customMaps/parts";
 import { count, day } from "@/components/customMaps/words";
 import { SectionCard } from "@/components/schedule/ui";
 import SiteHeader from "@/components/site/SiteHeader";
@@ -12,7 +12,7 @@ import { askAsOwner, type LibraryView, type OwnersAction } from "@/lib/modLibrar
 import { dateOf, type LibraryMod, type OwnersView } from "@/lib/modLibrary/libraryTypes";
 import ModUpdatesPanel from "./ModUpdatesPanel";
 import ParentSelect from "./ParentSelect";
-import { useModUpdates } from "./useModUpdates";
+import { useModUpdates, type UploadKind } from "./useModUpdates";
 import { inOrder } from "./words";
 
 const SMALL = "gm-btn h-7 px-2.5 text-xs [--cut:6px]";
@@ -103,6 +103,8 @@ function ModLine({ mod, depth, owned, canUndo, busy, act }: {
           <span className="gm-tag bg-yellow-950 text-yellow-200">
             <RefreshCw aria-hidden className="h-3 w-3" strokeWidth={2} /> Update of {day(mod.steam!.updated)}
           </span>
+        ) : !version.focuses?.whole ? (
+          <span className="gm-tag bg-yellow-950 text-yellow-200" title="Drop the mod here once more to add them.">Focus trees missing</span>
         ) : (
           <span className="gm-tag bg-emerald-950 text-emerald-200">Up to date</span>
         )}
@@ -142,7 +144,9 @@ function ModLine({ mod, depth, owned, canUndo, busy, act }: {
 
 export default function ModsApp({ start }: { start: LibraryView }) {
   const updates = useModUpdates(start);
-  const { view, busy, drop, refresh } = updates;
+  const { view, entries, busy, drop, refresh } = updates;
+  /** Only the owner has a choice. */
+  const [kind, setKind] = useState<UploadKind>("mods");
   const [over, setOver] = useState(false);
   const [acting, setActing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -160,7 +164,7 @@ export default function ModsApp({ start }: { start: LibraryView }) {
   const dropped = useEffectEvent((event: DragEvent) => {
     event.preventDefault();
     setOver(false);
-    if (!busy && event.dataTransfer) drop(event.dataTransfer.items);
+    if (!busy && event.dataTransfer) drop(event.dataTransfer.items, kind);
   });
   useEffect(() => {
     const dragged = (event: DragEvent) => {
@@ -182,18 +186,31 @@ export default function ModsApp({ start }: { start: LibraryView }) {
   }, []);
 
   const outdated = view.mods.filter((mod) => mod.outdated);
+  const lacking = view.mods.filter((mod) => !mod.isGame && !mod.outdated && !mod.versions[0].focuses?.whole);
   const mods = inOrder(view.mods);
   const game = view.mods.find((mod) => mod.isGame);
+  const isOwner = view.owner !== undefined;
+  const isStart = entries.length === 0;
+  const isGame = isOwner && !isStart && entries.every(({ key }) => key === "game");
   return (
     <div className="min-h-screen w-full text-ink-100">
       <SiteHeader page="mods" title="Mods" subtitle="Update them once, for every server" />
       <main className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)] items-start gap-4 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <div className="space-y-4">
           <SectionCard
-            icon={FolderDown} title="Drop your Steam mods folder here"
-            subtitle="GameMaster opens only the mods that have an update, shows you what changed, and sends only that. Start the game's launcher first, so that Steam has the newest versions."
+            icon={isGame ? Gamepad2 : FolderDown} title={isStart ? (isOwner ? "What do you want to update?" : "Update your mods") : isGame ? "Updating the game" : "Updating your mods"}
+            subtitle={isStart && isOwner ? "Pick one, then follow the three steps." : isGame ? undefined : "GameMaster opens only the mods that have an update, shows you what changed, and sends only that."}
           >
-            <ModUpdatesPanel updates={updates} />
+            {isStart && isOwner && (
+              <div role="radiogroup" aria-label="What do you want to update?" className="mb-4 grid gap-2 sm:grid-cols-2">
+                <ChoiceCard icon={FolderDown} title="Mods" text="All your mods in one go. GameMaster finds the ones with an update." active={kind === "mods"} disabled={busy} onClick={() => setKind("mods")} />
+                <ChoiceCard
+                  icon={Gamepad2} title="Hearts of Iron IV" active={kind === "game"} disabled={busy} onClick={() => setKind("game")}
+                  text={game && !game.versions[0].focuses?.whole ? <span className="text-yellow-200">Needed: its focus trees are missing.</span> : "The game itself, after a new patch or DLC. Only you see this."}
+                />
+              </div>
+            )}
+            <ModUpdatesPanel updates={updates} kind={kind} />
           </SectionCard>
           {problem && (
             <Note tone="warning" icon={ShieldQuestion}>
@@ -218,7 +235,10 @@ export default function ModsApp({ start }: { start: LibraryView }) {
         </div>
         <SectionCard
           icon={Library} title="What every server uses now"
-          subtitle={outdated.length > 0 ? `${count(outdated.length, "mod has", "mods have")} an update on Steam` : "Everything is up to date"}
+          subtitle={
+            outdated.length > 0 ? `${count(outdated.length, "mod has", "mods have")} an update on Steam`
+              : lacking.length > 0 ? `${count(lacking.length, "mod lacks its", "mods lack their")} focus trees. Drop your mods folder once to add them.` : "Everything is up to date"
+          }
         >
           <ul id="library">
             {mods.map(({ mod, depth }) => (
@@ -237,7 +257,7 @@ export default function ModsApp({ start }: { start: LibraryView }) {
           <div aria-hidden className="absolute inset-4 border-2 border-dashed border-brand-400" />
           <div className="text-center">
             <p className="gm-title text-[clamp(36px,6vw,64px)]">{busy ? "One thing at a time" : "Let go of the folder"}</p>
-            <p className="mt-3 text-ink-300">{busy ? "Something is still being worked on. Try again when it is done." : "The whole folder 394360, or a single mod's folder."}</p>
+            <p className="mt-3 text-ink-300">{busy ? "Something is still being worked on. Try again when it is done." : kind === "game" ? "The game's folder, Hearts of Iron IV." : "The whole folder 394360, or a single mod's folder."}</p>
           </div>
         </div>
       )}

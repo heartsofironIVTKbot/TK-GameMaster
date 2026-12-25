@@ -13,7 +13,7 @@ export default function ModNewsTable({ news }: { news: ModNews }) {
   const [all, setAll] = useState(false);
   const { nations, lines } = news;
   if (nations.length === 0) {
-    return <p className="text-[12.5px] text-ink-300">{lines.length > 0 ? lines.join(". ") : "Nothing you can see on a map has changed, only the files behind it."}</p>;
+    return <p className="text-[12.5px] text-ink-300">{lines.length > 0 ? lines.join(". ") : "No nation looks different, but the files are newer than GameMaster's."}</p>;
   }
   const shown = all ? nations : nations.slice(0, FIRST);
   const touched = TOPICS.filter((topic) => nations.some(({ topics }) => topics.includes(topic)));

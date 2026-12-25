@@ -137,6 +137,10 @@ test("picking a folder of mods gives one entry per mod", async () => {
   ]);
   const [one, ...none] = await sortPickedFiles([file("111/descriptor.mod"), file("111/gfx/flags/AAA.tga")]);
   assert.deepEqual([one.name, (await one.open()).files.size, none.length], ["111", 2, 0]);
+  const names = async (...paths) => (await sortPickedFiles(paths.map(file))).map(({ name, descriptor }) => [name, descriptor]);
+  assert.deepEqual(await names("workshop/content/394360/111/descriptor.mod", "workshop/content/281990/333/descriptor.mod"), [["111", "inside"]], "one of Steam's folders above it");
+  assert.deepEqual(await names("Hearts of Iron IV/map/provinces.bmp", "Hearts of Iron IV/common/defines/00_defines.lua"), [["Hearts of Iron IV", null]]);
+  assert.deepEqual(await names("Hearts of Iron IV/save games/a.hoi4", "Hearts of Iron IV/settings.txt"), [], "the one in Documents");
 });
 
 test("dropped folders are walked without opening what a map never needs", async () => {
@@ -171,6 +175,15 @@ test("dropped folders are walked without opening what a map never needs", async 
   for (const name of ["sound", "models", "music"]) assert.equal(listed.includes(name), false, `${name} was opened`);
   assert.equal(await found[1].weigh(), 50, "Steam counts the music too");
   assert.equal(await (await openPickedFile(folders[1].files.get("descriptor.mod"))).text(), "inside");
+  // One folder too high up, and the wrong ones.
+  const names = async (...dropped) => (await readDropped(dropped)).folders.map(({ name, descriptor }) => [name, descriptor]);
+  const workshop = folder("workshop", [folder("content", [folder("281990", [mod("333")]), folder("394360", [mod("222")])])]);
+  const common = folder("common", [folder("Stellaris", [folder("common", []), folder("map", [])]), game]);
+  for (const dropped of [workshop, folder("steamapps", [common, workshop]), folder("Steam", [folder("steamapps", [common, workshop])])]) {
+    assert.deepEqual(await names(dropped), [["222", "inside"]], dropped.name);
+  }
+  assert.deepEqual(await names(common), [["Hearts of Iron IV", null]]);
+  assert.deepEqual(await names(folder("Hearts of Iron IV", [folder("save games", []), folder("mod", [])])), [], "the one in Documents");
 });
 
 test("only files a map can need are kept", () => {

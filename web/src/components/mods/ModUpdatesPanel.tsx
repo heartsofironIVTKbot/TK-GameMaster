@@ -1,16 +1,14 @@
 "use client";
 
 import { CircleAlert, CircleCheck, Clock3, FolderPlus, RefreshCw, ScanSearch, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
-import { Note, PathRow, PickButton, WorkBar } from "@/components/customMaps/parts";
+import { Note, WorkBar } from "@/components/customMaps/parts";
 import { count, day } from "@/components/customMaps/words";
 import { Spinner } from "@/components/schedule/ui";
 import type { LibraryMod } from "@/lib/modLibrary/libraryTypes";
+import FolderSteps from "./FolderSteps";
 import ModNewsTable from "./ModNewsTable";
-import type { ModEntry, ModUpdates } from "./useModUpdates";
+import type { ModEntry, ModUpdates, UploadKind } from "./useModUpdates";
 import ParentSelect from "./ParentSelect";
-
-/** The folder it is in: from there it can be dragged. */
-const WORKSHOP = "C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content";
 
 function Kind({ entry, library, disabled, onChoose }: { entry: ModEntry; library: readonly LibraryMod[]; disabled: boolean; onChoose: (parent: string | null) => void }) {
   const isSub = entry.parent !== null;
@@ -58,6 +56,9 @@ function Row({ entry, updates }: { entry: ModEntry; updates: ModUpdates }) {
   const { busy, offered, checkOne, choose } = updates;
   const { state, checked, answer, error } = entry;
   const { icon: Icon, colour, text } = statusOf(entry);
+  const live = checked?.mod?.live;
+  const addsTrees = state === "ready" && !!live && !live.focuses?.whole;
+  const hasNews = checked?.news && checked.news.nations.length + checked.news.lines.length > 0;
   return (
     <li className="gm-cut space-y-2.5 bg-ink-950 px-3 py-2.5 [--cut:9px]">
       <div className="flex items-center gap-2.5">
@@ -73,7 +74,8 @@ function Row({ entry, updates }: { entry: ModEntry; updates: ModUpdates }) {
         )}
       </div>
       {state === "ready" && !checked?.mod && <Kind entry={entry} library={offered} disabled={busy} onChoose={(parent) => choose(entry.id, parent)} />}
-      {state === "ready" && checked?.news && <ModNewsTable news={checked.news} />}
+      {addsTrees && <p className="text-[12.5px] text-ink-300">Adds its focus trees: GameMaster doesn&apos;t have all of them yet.</p>}
+      {state === "ready" && checked?.news && (hasNews || !addsTrees) && <ModNewsTable news={checked.news} />}
       {state === "old" && (
         <div className="space-y-2 text-[12.5px] text-ink-300">
           <p>
@@ -99,9 +101,11 @@ function Row({ entry, updates }: { entry: ModEntry; updates: ModUpdates }) {
   );
 }
 
-/** Dropping the mods folder, seeing what is new, and the one Update button. */
-export default function ModUpdatesPanel({ updates, showWork = true }: { updates: ModUpdates; /** Off where the page shows it already. */ showWork?: boolean }) {
-  const { entries, work, error, busy, pick, setWork, checkEverything, send, view, clear } = updates;
+/** Dropping a folder, seeing what is new, and the one Update button. */
+export default function ModUpdatesPanel({ updates, kind = "mods", showWork = true }: {
+  updates: ModUpdates; kind?: UploadKind; /** Off where the page shows it already. */ showWork?: boolean;
+}) {
+  const { entries, work, error, busy, checkEverything, send, view, clear } = updates;
   const ready = entries.filter(({ state }) => state === "ready");
   const looked = entries.filter(({ state }) => !["same", "unknown"].includes(state));
   const rest = entries.filter(({ state }) => state === "same");
@@ -109,15 +113,10 @@ export default function ModUpdatesPanel({ updates, showWork = true }: { updates:
   const isNew = ready.length > 0 && ready.every(({ checked }) => !checked?.mod);
   const big = !view.owner && ready.some(({ checked, onlyHere }) => !onlyHere && ((checked?.news?.big.length ?? 0) > 0 || !checked?.mod));
   const finished = !busy && entries.length > 0 && ready.length === 0;
+  const allSent = finished && looked.length > 0 && looked.every(({ state }) => state === "sent");
   return (
     <div className="space-y-3">
-      {entries.length === 0 && (
-        <>
-          <PathRow label="Where it is" path={WORKSHOP} />
-          <p className="text-xs text-ink-400">Copy the path and paste it into the address bar of Windows Explorer. Then drag the folder 394360 from there onto this page.</p>
-          <PickButton id="folder" folder icon={FolderPlus} label="Pick the folder instead" disabled={busy} onWait={setWork} onPick={pick} />
-        </>
-      )}
+      {entries.length === 0 && <FolderSteps kind={kind} updates={updates} />}
       {showWork && work && <WorkBar work={work} />}
       {error && (
         <Note tone="warning" icon={TriangleAlert}>
@@ -133,11 +132,17 @@ export default function ModUpdatesPanel({ updates, showWork = true }: { updates:
       )}
       {ready.length > 0 && (
         <div className="space-y-2">
+          {!busy && <p className="text-[13px] font-semibold text-ink-100">Last step: press the green button. Nothing has been sent yet.</p>}
           <button id="send-updates" type="button" disabled={busy} onClick={send} className="gm-btn gm-btn-primary h-11 w-full">
             <Upload aria-hidden strokeWidth={1.75} /> {isNew ? "Add" : "Update"} {ready.length === 1 ? ready[0].name : `${ready.length} mods`}
           </button>
           {big && <p className="text-xs text-ink-400">This is a big change or a new mod: your server gets it at once, the others after GameMaster&apos;s owner has looked at it.</p>}
         </div>
+      )}
+      {allSent && (
+        <p className="flex items-center gap-2 text-[13px] font-semibold text-emerald-200">
+          <CircleCheck aria-hidden className="h-4 w-4 shrink-0 text-emerald-300" strokeWidth={1.75} /> All done. You can close this page.
+        </p>
       )}
       {rest.length > 0 && (
         <p className="flex items-start gap-2 text-[12.5px] text-ink-300">
@@ -159,7 +164,7 @@ export default function ModUpdatesPanel({ updates, showWork = true }: { updates:
       )}
       {entries.length > 0 && !busy && (
         <div className="flex flex-wrap items-center gap-2 border-t border-ink-800 pt-3">
-          {entries.some(({ key }) => view.mods.some((mod) => mod.key === key)) && (
+          {entries.some(({ key }) => key !== "game" && view.mods.some((mod) => mod.key === key)) && (
             <button type="button" onClick={checkEverything} className="gm-btn gm-btn-quiet h-8 px-2.5 text-xs [--cut:6px]" title="Opens every mod GameMaster knows, also those Steam says are unchanged">
               <ScanSearch aria-hidden strokeWidth={1.75} /> Check everything
             </button>

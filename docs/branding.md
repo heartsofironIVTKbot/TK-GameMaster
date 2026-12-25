@@ -112,7 +112,11 @@ in `useMapMaker.ts`, apart from the look.
 what every server uses now on the right, with sub-mods indented under their main
 mod. Tags: green up to date, yellow has an update, sky only on your server. The
 same panel sits in the Mods step of Custom maps. What changed is a table of
-nations with check marks, showing only the categories that changed.
+nations with check marks, showing only the categories that changed. How to get
+the folder is three numbered steps (`FolderSteps.tsx`). Only GameMaster's owner
+gets two choice cards above them, Mods and Hearts of Iron IV; a dropped folder
+is recognised whichever one is on. Above the green button it says that nothing
+has been sent yet.
 
 **Server setup** (`docs/design/servers.html`): a 272px list on the left
 holds the ten setup steps (during setup) or Dashboard, Health, the

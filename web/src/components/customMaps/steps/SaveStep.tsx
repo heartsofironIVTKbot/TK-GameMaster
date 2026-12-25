@@ -1,30 +1,13 @@
 "use client";
 
-import { CircleCheck, CircleDashed, FileUp, FolderOpen, History, TriangleAlert, type LucideIcon } from "lucide-react";
+import { CircleCheck, CircleDashed, FileUp, FolderOpen, History, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { SectionCard } from "@/components/schedule/ui";
-import { Note, PathRow, PickButton } from "../parts";
+import { ChoiceCard, Note, PathRow, PickButton } from "../parts";
 import type { MapMaker } from "../useMapMaker";
 import { count, gameDay } from "../words";
 
 const SAVES_PATH = "%USERPROFILE%\\Documents\\Paradox Interactive\\Hearts of Iron IV\\save games";
-
-function Source({ icon: Icon, title, text, active, disabled, onClick }: { icon: LucideIcon; title: string; text: string; active: boolean; disabled: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button" role="radio" aria-checked={active} disabled={disabled} onClick={onClick}
-      className={`gm-plate flex w-full items-start gap-3 p-3.5 text-left transition-colors [--cut:12px] focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ink-100 disabled:opacity-60 ${
-        active ? "bg-brand-950/60 [--line:var(--color-brand-400)]" : "hover:[--line:var(--color-ink-600)]"
-      }`}
-    >
-      <Icon aria-hidden className={`mt-0.5 h-5 w-5 shrink-0 ${active ? "text-brand-400" : "text-ink-400"}`} strokeWidth={1.75} />
-      <span className="min-w-0">
-        <span className="block text-sm font-semibold text-ink-100">{title}</span>
-        <span className="mt-0.5 block text-[12.5px] text-ink-400">{text}</span>
-      </span>
-    </button>
-  );
-}
 
 /** Which moment of the game the map shows. */
 export default function SaveStep({ maker, wantsSave, onWantsSave, onMods }: { maker: MapMaker; wantsSave: boolean; onWantsSave: (wants: boolean) => void; onMods: () => void }) {
@@ -76,11 +59,11 @@ export default function SaveStep({ maker, wantsSave, onWantsSave, onMods }: { ma
   return (
     <>
       <div role="radiogroup" aria-label="What the map shows" className="space-y-2">
-        <Source
+        <ChoiceCard
           icon={FileUp} title="A save game" text="The world as it was in that save: borders, leaders, armies, everything."
           active={fromSave} disabled={busy} onClick={() => onWantsSave(true)}
         />
-        <Source
+        <ChoiceCard
           icon={History} title="The start of the game" text="No save needed. You get the opening day of the mods you pick."
           active={!fromSave} disabled={busy}
           onClick={() => {

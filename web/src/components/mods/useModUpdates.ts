@@ -15,6 +15,9 @@ export interface Work {
   total?: number;
 }
 
+/** What someone is about to drop here. The game is only for the owner. */
+export type UploadKind = "mods" | "game";
+
 /** Where a mod from the host's PC stands. */
 export type ModState =
   /** To be opened. */
@@ -92,6 +95,12 @@ function inSendingOrder(entries: readonly ModEntry[]): ModEntry[] {
   return order;
 }
 
+/** When there was nothing usable in a folder. */
+const WRONG_FOLDER: Record<UploadKind, string> = {
+  mods: "There are no mods in that folder. The right one is named 394360. A single mod's folder works too.",
+  game: "That isn't the game's folder. The right one is named Hearts of Iron IV and is in Steam's folder common. The one in your Documents only has saves and settings.",
+};
+
 const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -108,6 +117,14 @@ export function useModUpdates(start: LibraryView, onLibrary: (view: LibraryView)
   /** A worker of its own: the map maker's keeps the map on screen. */
   const reader = useRef<MapReader | null>(null);
   useEffect(() => () => reader.current?.stop(), []);
+  /** Closing the page now would lose it: the browser asks first. */
+  const isUnsent = entries.some(({ state }) => state === "ready" || state === "sending");
+  useEffect(() => {
+    if (!isUnsent) return undefined;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [isUnsent]);
   /** As they are when it happens: sending takes a while. */
   const listeners = useRef({ onLibrary, onSent });
   useEffect(() => {
@@ -141,7 +158,7 @@ export function useModUpdates(start: LibraryView, onLibrary: (view: LibraryView)
     for (const entry of list) {
       const { id, name, found, info } = entry;
       if (found.descriptor === null && !isOwner) {
-        change(id, { state: "failed", error: "Every map stands on the game itself, so only GameMaster's owner can add it, with every DLC. Drop your mods folder instead." });
+        change(id, { state: "failed", error: "This is the game itself, and only GameMaster's owner updates that. Drop your mods folder instead: it is named 394360." });
         continue;
       }
       change(id, { state: "checking", error: undefined, onlyHere: anyVersion });
@@ -178,17 +195,17 @@ export function useModUpdates(start: LibraryView, onLibrary: (view: LibraryView)
     if (next.some(({ state }) => state === "queued")) await refresh();
   };
 
-  const take = async (found: readonly FoundFolder[]) => {
-    if (found.length === 0) throw new Error("There is no mod in there. Drop the folder named 394360, or a single mod's folder.");
+  const take = async (found: readonly FoundFolder[], kind: UploadKind = "mods") => {
+    if (found.length === 0) throw new Error(WRONG_FOLDER[kind]);
     await sort(found, false);
   };
 
   /** Call it while the drop event is still being handled. */
-  const drop = (items: DataTransferItemList) => {
+  const drop = (items: DataTransferItemList, kind?: UploadKind) => {
     const dropped = droppedEntries(items);
-    void run("Looking for mods", async () => take((await readDropped(dropped)).folders));
+    void run("Looking at the folder", async () => take((await readDropped(dropped)).folders, kind));
   };
-  const pick = (files: FileList) => void run("Sorting the files", async () => take(await sortPickedFiles(files)));
+  const pick = (files: FileList, kind?: UploadKind) => void run("Sorting the files", async () => take(await sortPickedFiles(files), kind));
 
   const checkEverything = () => void run("Opening every mod", () => sort(entries.map(({ found }) => found), true));
   /** One the library doesn't have yet, or, with `anyVersion`, one that isn't
@@ -216,7 +233,7 @@ export function useModUpdates(start: LibraryView, onLibrary: (view: LibraryView)
 
   return {
     view, entries, work, error, busy: work !== null, setWork,
-    take: (found: readonly FoundFolder[]) => void run("Looking for mods", () => take(found)),
+    take: (found: readonly FoundFolder[]) => void run("Looking at the folder", () => take(found)),
     drop, pick, checkEverything, checkOne, send, refresh,
     /** What a new mod can go on top of. */
     offered: withNew(view.mods, entries),

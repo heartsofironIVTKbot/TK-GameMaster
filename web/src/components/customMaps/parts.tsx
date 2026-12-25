@@ -101,6 +101,24 @@ export function PathRow({ label, path }: { label: string; path: string }) {
   );
 }
 
+/** One of a few ways to go on, with a line on what it means. */
+export function ChoiceCard({ icon: Icon, title, text, active, disabled, onClick }: { icon: LucideIcon; title: string; text: ReactNode; active: boolean; disabled: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button" role="radio" aria-checked={active} disabled={disabled} onClick={onClick}
+      className={`gm-plate flex w-full items-start gap-3 p-3.5 text-left transition-colors [--cut:12px] focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ink-100 disabled:opacity-60 ${
+        active ? "bg-brand-950/60 [--line:var(--color-brand-400)]" : "hover:[--line:var(--color-ink-600)]"
+      }`}
+    >
+      <Icon aria-hidden className={`mt-0.5 h-5 w-5 shrink-0 ${active ? "text-brand-400" : "text-ink-400"}`} strokeWidth={1.75} />
+      <span className="min-w-0">
+        <span className="block text-sm font-semibold text-ink-100">{title}</span>
+        <span className="mt-0.5 block text-[12.5px] text-ink-400">{text}</span>
+      </span>
+    </button>
+  );
+}
+
 export function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: (on: boolean) => void }) {
   return (
     <button
