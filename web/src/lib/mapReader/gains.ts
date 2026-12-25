@@ -561,9 +561,15 @@ export class GainNotes {
       const named = block ? [...variablesOf(block, country.tag, true)] : [];
       if (live.length > 0 && named.length === live.length) named.forEach(([, name], at) => { if (name in values) values[name] = live[at]; });
     }
-    // What was only shown and never given stays out.
-    const used = usedIn(focuses.values());
-    const things = [...this.things].filter(([id]) => used.has(id) || has.includes(id) || Object.values(heads).some((traits) => traits.includes(id)));
+    // What was only shown and never given stays out, and so does what would follow it.
+    const isHeld = (id: string) => has.includes(id) || Object.values(heads).some((traits) => traits.includes(id));
+    let used = usedIn(focuses.values());
+    for (let before = Infinity; focuses.size < before; ) {
+      before = focuses.size;
+      for (const id of this.things.keys()) if (!used.has(id) && !isHeld(id)) focuses.delete(afterId(id));
+      used = usedIn(focuses.values());
+    }
+    const things = [...this.things].filter(([id]) => used.has(id) || isHeld(id));
     for (const name of things.flatMap(([, { gives: numbers }]) => numbers.map(([, value]) => value))) if (typeof name === "string" && this.recalculated.has(name)) values[name] = null;
     return withoutUnused({
       stats: this.list, things: Object.fromEntries(things), start: { date: this.words.tip.world.save.date, has, values, ruling: country.rulingParty, heads, ...(Object.keys(who).length > 0 && { who }), ...(parties.length > 0 && { shares }) },

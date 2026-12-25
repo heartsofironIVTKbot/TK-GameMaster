@@ -94,6 +94,20 @@ nation has on day one is read, not one it is given later (`load_focus_tree`).
 What a mod sets anew every day, such as the budget in Millennium Dawn, is
 quoted.
 
+## Base game and Kaiserreich, 25 Dec 2026
+
+Listed in `web/src/lib/mapVersions.ts` (mods), `web/scripts/builtInMaps.mjs`
+(outlines) and `web/src/lib/focusTrees/source.ts`; the note under the tree's
+title is in `FocusTreeButton.tsx`. Every nation on both maps has a tree. The
+nation panels of these two still come from `scripts/hoi4_scraper.py`.
+
+- 11 nations of Kaiserreich (Austria, Turkey, Egypt and others) can start nothing on
+  day one: their trees wait for an event such as Black Monday.
+- Games in the Kaiserreich mode also use "Kaiserreich FFA" (3820086060), which
+  wasn't on the PC the trees were made on. The tree's note names it.
+- Small icons in texts may be PNG files, and invisible ones that only stretch
+  the game's tooltip are left out.
+
 ## The two versions of Road to 56, as they stand on 25 Dec 2026
 
 Sub-mods change nations and focus trees but not the map, so Road to 56 has one
@@ -272,7 +286,7 @@ the site only hands out finished files, like the maps and flags today.
 | **2. Window** | Button and window on the live map, Road to 56 only | It looks right on PC and phone, and Render's traffic is measured in a real game |
 | **Sections** | The army, economy, politics … of every tree, and its political paths | The mod's own buttons agree, and the majors are checked by hand |
 | **Compare paths** | Two paths side by side: everything each one gives, how long it takes, what can go wrong | The sums match the game for paths added up by hand |
-| **3. Other built-in maps** | One at a time, The Fire Rises last | Each passes the same checks |
+| **3. Other built-in maps** | One at a time, The Fire Rises last. Done on 25 Dec 2026: the base game (96 nations) and Kaiserreich (109) | Each passes the same checks |
 | **4. Custom maps** | Trees from the mod library; on a map made from a save, finished focuses are marked | A host's map has trees without extra work |
 
 Trees are a separate add-on per mod in the library (built with step 1). Maps

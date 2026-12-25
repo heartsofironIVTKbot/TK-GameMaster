@@ -313,6 +313,7 @@ for (const file of indexes) {
     const icons = new Set(fs.readdirSync(new URL("icons/", out)).map((name) => path.basename(name, ".webp")));
     const wanted = new Set();
     const files = new Set(fs.readdirSync(new URL(`${map}/`, out)));
+    const waiting = [];
     for (const [tag, name] of Object.entries(index)) {
       const bytes = read(`${map}/${name}.json`);
       assert.equal(name, `${tag}-${hashOf(bytes)}`, "the name says what is in it: browsers keep it for good");
@@ -320,7 +321,7 @@ for (const file of indexes) {
       assert.ok(tree.focuses.length > 0, tag);
       const ids = new Set(tree.focuses.map(({ id }) => id));
       assert.equal(ids.size, tree.focuses.length, `${tag}: no focus twice`);
-      assert.ok(tree.focuses.some(({ open }) => open), `${tag}: something can be started`);
+      if (!tree.focuses.some(({ open }) => open)) waiting.push(tag);
       for (const { to, name: text } of tree.shortcuts) assert.ok(ids.has(to) && text, `${tag}: button to ${to}`);
       for (const entry of tree.focuses) {
         assert.ok(entry.name && !entry.name.includes("_"), `${tag} ${entry.id}: ${entry.name}`);
@@ -358,6 +359,9 @@ for (const file of indexes) {
       for (const { name: text } of gains.stats) assert.ok(text && !/[_$]/.test(text.replace(/£\{[^}]*\}/g, "")), `${tag}: "${text}" is said in words`);
       for (const file of [name, tree.gains]) assert.ok(files.delete(`${file}.json`), file);
     }
+    // Kaiserreich holds some trees back until an event such as Black Monday.
+    const held = map === "kaiserreich" ? ["AUS", "DOM", "EGY", "FOP", "ICE", "MON", "NIC", "PAP", "SIK", "SZC", "TUR"] : [];
+    assert.deepEqual(waiting.sort(), held, "everybody else can start something");
     assert.deepEqual([...files], [], "no file that nobody asks for");
     for (const picture of wanted) assert.ok(icons.has(picture), `picture ${picture}`);
   });

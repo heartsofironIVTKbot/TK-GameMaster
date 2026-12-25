@@ -6,7 +6,7 @@ import { drawnMap, readGameMap } from "@/lib/customMaps/gameMap";
 import { getPool, DatabaseConfigError } from "@/lib/db";
 import { gameResourceEntries } from "@/lib/gameControl";
 import { demoLobbies } from "@/lib/liveDemo";
-import { hasVersions, versionFor, type MapVersion } from "@/lib/mapVersions";
+import { hasTrees, versionFor, type MapVersion } from "@/lib/mapVersions";
 import { moderationOptions } from "@/lib/playerIndex";
 import { gameGuildOf, isSchedulerDemo } from "@/lib/scheduleStore";
 import { ACCESS_MESSAGES, mapAccessFor, memberGuildFor } from "@/lib/mapAccess";
@@ -53,10 +53,10 @@ interface GameRow extends RowDataPacket {
   custom_mods?: string | null;
 }
 
-/** Which version of its mode's map a game's mods are. Null: there is only one. */
+/** Which version of its mode's map a game's mods are. Null: a map without trees, where it makes no difference. */
 async function mapVersionOf(guildId: string, mode: string | null, managed: string | null = null, custom: string | null = null): Promise<MapVersion | null> {
   const map = scenarioIdFromMode(mode);
-  if (!hasVersions(map)) return null;
+  if (!hasTrees(map)) return null;
   const data = { managed_mods: managed && JSON.parse(managed), custom_mods: custom && JSON.parse(custom) };
   // Only a game without a list of its own needs its mode's.
   const options = Array.isArray(data.managed_mods) ? null : await moderationOptions(guildId).catch(() => null);

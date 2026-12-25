@@ -5,7 +5,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Compass } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { BrandMark, MenuButton, ViewerAvatar } from "@/components/site/SiteMenu";
 import { useViewer } from "@/components/site/viewer";
-import { SCENARIO_OPTIONS, scenarioIdOf, scenarioOf } from "@/data/scenarioData";
+import { SCENARIO_OPTIONS, scenarioIdOf, scenarioOf, type ScenarioId } from "@/data/scenarioData";
 import { mapHasTrees } from "@/lib/focusTrees/source";
 import { formatSessionTime } from "@/lib/sessionTime";
 import type { GameLobby } from "@/lib/types";
@@ -25,6 +25,7 @@ interface ExploreBarProps {
 }
 
 const mapOf = (game: GameLobby) => scenarioOf(scenarioIdOf(game) ?? "vanilla_1936").label;
+const treesOf = (map: ScenarioId) => (mapHasTrees(map) ? "With focus trees" : "No focus trees yet");
 const whenOf = (game: GameLobby) => (game.game_started ? "In progress" : formatSessionTime(game.start_timestamp) || "Start time to be announced");
 
 /** The page's top bar: which map this is, the arrows to the next one, and the
@@ -49,7 +50,7 @@ export default function ExploreBar({ view, game, announced, views, picking, onPi
   }, [picking, onPicking]);
 
   const name = view.kind === "map" ? scenarioOf(view.id).label : game ? gameName(game) : "Loading…";
-  const hint = game ? `${mapOf(game)}, ${whenOf(game)[0].toLowerCase()}${whenOf(game).slice(1)}` : "Explore maps, no timer";
+  const hint = game ? `${mapOf(game)}, ${whenOf(game)[0].toLowerCase()}${whenOf(game).slice(1)}` : view.kind === "map" ? treesOf(view.id) : "Loading…";
 
   return (
     <header ref={root} className="absolute inset-x-0 top-0 z-[1100] border-b border-ink-800 bg-ink-950">
@@ -115,7 +116,7 @@ export default function ExploreBar({ view, game, announced, views, picking, onPi
           <h2 className="mt-4 text-sm font-semibold text-ink-300">Maps</h2>
           <div className="mt-2 grid gap-1 sm:grid-cols-2">
             {SCENARIO_OPTIONS.map(({ id, label }) => (
-              <Choice key={id} view={{ kind: "map", id }} current={view} name={label} hint={mapHasTrees(id) ? "With focus trees" : null} onShow={onShow} />
+              <Choice key={id} view={{ kind: "map", id }} current={view} name={label} hint={treesOf(id)} onShow={onShow} />
             ))}
           </div>
         </div>
@@ -152,7 +153,7 @@ function Announced({ announced, view, onShow }: { announced: AnnouncedGames; vie
   ));
 }
 
-function Choice({ view, current, name, hint, closed = false, onShow }: { view: View; current: View; name: string; hint: string | null; closed?: boolean; onShow: (view: View) => void }) {
+function Choice({ view, current, name, hint, closed = false, onShow }: { view: View; current: View; name: string; hint: string; closed?: boolean; onShow: (view: View) => void }) {
   const chosen = sameView(view, current);
   return (
     <button
@@ -165,7 +166,7 @@ function Choice({ view, current, name, hint, closed = false, onShow }: { view: V
       }`}
     >
       <span className="max-w-full truncate text-sm font-semibold">{name}</span>
-      {hint && <span className="max-w-full truncate text-xs text-ink-400">{hint}</span>}
+      <span className="max-w-full truncate text-xs text-ink-400">{hint}</span>
     </button>
   );
 }

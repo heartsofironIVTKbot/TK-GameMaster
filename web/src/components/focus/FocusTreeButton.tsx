@@ -21,8 +21,10 @@ type WindowProps = { file: string; nation: string; note: string; flagUrl: string
 
 /** Which moment and mods the trees of a map show. */
 const NOTES: Partial<Record<string, string>> = {
+  vanilla_1936: "1 January 1936, the game without mods",
   road_to_56: "1 January 1936, Road to 56 without sub-mods",
   road_to_56_tk: "1 January 1936, with the Roleplay and TommyKay sub-mods",
+  kaiserreich: "1 January 1936, Kaiserreich without sub-mods",
 };
 
 function noteFor(scenarioId: ScenarioId, otherMods: string[]): string {

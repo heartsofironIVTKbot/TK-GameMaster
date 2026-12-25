@@ -54,6 +54,17 @@ const indexes = path.join(web, "src/data/focusTrees");
 /** Icons in a line of text are at most this high, so that lines stay lines. */
 const LINE_ICON = 20;
 const SHEET_WIDTH = 480;
+/** Longer than this and empty: only there to stretch the game's own tooltip. */
+const LONGEST_SPACE = 60;
+
+/** A picture's dots, whatever kind of file it is; null when it can't be read. */
+async function pixelsOf(bytes) {
+  const picture = bytes && readPicture(bytes);
+  if (!picture) return null;
+  if (picture.kind === "pixels") return picture.pixels;
+  const { data, info } = await sharp(Buffer.from(bytes)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { width: info.width, height: info.height, data };
+}
 
 /** The icons "£{name}" in a map's texts, side by side in one picture. */
 async function saveSheet(files, defs, texts) {
@@ -63,18 +74,22 @@ async function saveSheet(files, defs, texts) {
   await each([...wanted].sort(), async (id) => {
     const [name, frame = "1"] = id.split("|");
     const texture = pictureOf([`GFX_${name}`], defs);
-    const picture = readPicture(await files.read(texture));
-    if (picture?.kind !== "pixels") return;
-    const { width: strip, height, data } = picture.pixels;
+    const pixels = texture && (await pixelsOf(await files.read(texture)));
+    if (!pixels) return;
+    const { width: strip, height, data } = pixels;
     const count = frames.get(cleanPath(texture)) ?? 1;
     if (Number(frame) > count) return;
     const width = Math.floor(strip / count);
     const shown = Math.min(height, LINE_ICON);
     // At most twice the dots it is shown with: enough for sharp screens.
     const kept = Math.min(height, LINE_ICON * 2);
-    const { data: png, info } = await sharp(Buffer.from(data.buffer), { raw: { width: strip, height, channels: 4 } })
+    const { data: png, info } = await sharp(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { raw: { width: strip, height, channels: 4 } })
       .extract({ left: (Number(frame) - 1) * width, top: 0, width, height }).resize({ height: kept }).png().toBuffer({ resolveWithObject: true });
-    icons.push({ id, png, width: info.width, height: info.height, shown });
+    const isEmpty = (await sharp(png).stats()).channels[3].max === 0;
+    if (isEmpty && (info.width * shown) / info.height > LONGEST_SPACE) {
+      const dot = await sharp({ create: { width: 1, height: 1, channels: 4, background: "#0000" } }).png().toBuffer();
+      icons.push({ id, png: dot, width: 1, height: 1, shown: 1 });
+    } else icons.push({ id, png, width: info.width, height: info.height, shown });
   });
   icons.sort((a, b) => b.height - a.height || (a.id < b.id ? -1 : 1));
   const places = {};

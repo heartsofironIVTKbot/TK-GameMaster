@@ -2,7 +2,7 @@
 // industry, resources, national spirits…), as the game shows them on day one.
 // Run from web\:
 //
-//   node scripts/build-nation-panels.mjs            every map in builtInMaps.mjs
+//   node scripts/build-nation-panels.mjs            every map with `panels` in builtInMaps.mjs
 //   node scripts/build-nation-panels.mjs road_to_56 only that one
 //
 // Writes src/data/scenarios/<map>.json and public/maps/nations/<hash>.webp
@@ -17,6 +17,7 @@ import { chosenMaps, each, MAPS, nationsOnMap, openMap, savePicture, web } from 
 const ADDRESS = "/maps/nations";
 const pictures = path.join(web, "public", ADDRESS);
 const panels = path.join(web, "src/data/scenarios");
+const madeHere = Object.keys(MAPS).filter((map) => MAPS[map].panels);
 /** Flags are shown larger than the game draws them. */
 const FLAG_WIDTH = 256;
 
@@ -47,7 +48,7 @@ async function build(map) {
 
 /** Removes the pictures no panel shows. */
 function tidy() {
-  const texts = Object.keys(MAPS).map((map) => fs.readFileSync(path.join(panels, `${map}.json`), "utf8")).join("");
+  const texts = madeHere.map((map) => fs.readFileSync(path.join(panels, `${map}.json`), "utf8")).join("");
   const old = fs.readdirSync(pictures).filter((file) => !texts.includes(`${ADDRESS}/${file}`));
   for (const file of old) fs.rmSync(path.join(pictures, file));
   const left = fs.readdirSync(pictures);
@@ -55,5 +56,5 @@ function tidy() {
   console.log(`${left.length} pictures, ${(size / 1e6).toFixed(1)} MB${old.length ? `, ${old.length} old ones removed` : ""}`);
 }
 
-for (const map of chosenMaps()) await build(map);
+for (const map of chosenMaps(madeHere)) await build(map);
 tidy();

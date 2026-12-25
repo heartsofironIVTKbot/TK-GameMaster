@@ -12,7 +12,8 @@ import { addressOf, isClosed, readAddress, viewsOf, type View } from "./views";
 /** The announced games, as far as this viewer may see them. */
 export type AnnouncedGames = { status: "loading" } | { status: "ready"; games: GameLobby[] } | { status: "refused"; reason: "login" | "other"; message: string };
 
-const FIRST: View = { kind: "map", id: DEFAULT_SCENARIO };
+/** The map most games are played on, and one with focus trees. */
+const FIRST: View = { kind: "map", id: "road_to_56_tk" };
 const NO_GAMES: GameLobby[] = [];
 
 /**

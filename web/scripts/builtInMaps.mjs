@@ -14,17 +14,20 @@ import { diskFolder } from "../tests/support/diskFolder.mjs";
 export const STEAM = process.env.STEAM_APPS ?? "C:/Program Files (x86)/Steam/steamapps";
 export const web = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-/** Each map's mods in load order, and whose outlines (public/maps/<land>.geojson) it is drawn with. */
+/** Each map's mods in load order, whose outlines (public/maps/<land>.geojson)
+ * it is drawn with, and whether its nation panels are made here too. */
 export const MAPS = {
-  road_to_56: { mods: MAP_MODS.road_to_56, land: "road_to_56" },
-  road_to_56_tk: { mods: MAP_MODS.road_to_56_tk, land: "road_to_56" },
+  vanilla_1936: { mods: MAP_MODS.vanilla_1936, land: "vanilla" },
+  road_to_56: { mods: MAP_MODS.road_to_56, land: "road_to_56", panels: true },
+  road_to_56_tk: { mods: MAP_MODS.road_to_56_tk, land: "road_to_56", panels: true },
+  kaiserreich: { mods: MAP_MODS.kaiserreich, land: "kaiserreich" },
 };
 
-/** The maps named on the command line, or all. */
-export function chosenMaps() {
+/** The maps named on the command line, or all of `possible`. */
+export function chosenMaps(possible = Object.keys(MAPS)) {
   const chosen = process.argv.slice(2);
-  for (const map of chosen) if (!MAPS[map]) throw new Error(`No such map: ${map}. One of ${Object.keys(MAPS).join(", ")}.`);
-  return chosen.length ? chosen : Object.keys(MAPS);
+  for (const map of chosen) if (!possible.includes(map)) throw new Error(`No such map: ${map}. One of ${possible.join(", ")}.`);
+  return chosen.length ? chosen : possible;
 }
 
 export const openMap = async (map) =>

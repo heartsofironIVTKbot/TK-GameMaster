@@ -13,8 +13,10 @@ type TreeIndex = Record<string, string>;
 const FOLDER = "/maps/focus";
 /** The maps that have trees so far. */
 const INDEXES: Partial<Record<string, () => Promise<{ default: TreeIndex }>>> = {
+  vanilla_1936: () => import("@/data/focusTrees/vanilla_1936.json"),
   road_to_56: () => import("@/data/focusTrees/road_to_56.json"),
   road_to_56_tk: () => import("@/data/focusTrees/road_to_56_tk.json"),
+  kaiserreich: () => import("@/data/focusTrees/kaiserreich.json"),
 };
 
 /** Whether any nation of this map has a tree. */
