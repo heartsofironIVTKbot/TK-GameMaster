@@ -15,7 +15,8 @@ import { GG_PREDRAFT_RULES, GG_RULESET_DOC } from "./ggRuleset";
 /** The mods for the event, with their Steam Workshop pages. */
 export const GG_MODS: { name: string; note: string; link?: string }[] = [
   { name: "Road to 56", note: "The main mod the event is played on.", link: "https://steamcommunity.com/sharedfiles/filedetails/?id=820260968" },
-  { name: "TK RP sub-mod", note: "Our own sub-mod, made for TK's games. Load it together with Road to 56.", link: "https://steamcommunity.com/sharedfiles/filedetails/?id=3342783457" },
+  { name: "Road to 56 RP", note: "The Roleplay sub-mod for Road to 56. The TK RP sub-mod builds on it.", link: "https://steamcommunity.com/sharedfiles/filedetails/?id=2790635823" },
+  { name: "TK RP sub-mod", note: "Our own sub-mod, made for TK's games. Load it together with the other two.", link: "https://steamcommunity.com/sharedfiles/filedetails/?id=3342783457" },
 ];
 
 function Shell({ title, icon, intro, onClose, children }: { title: string; icon: ReactNode; intro: string; onClose: () => void; children: ReactNode }) {
@@ -150,7 +151,7 @@ export function GGMods({ onClose }: { onClose: () => void }) {
         ))}
       </ul>
       <p className="mt-4 text-[12.5px] leading-snug" style={{ color: "var(--gg-fg-3)" }}>
-        Subscribe to both on the Steam Workshop and let them update before the game. Anything else the organizers add will show up here.
+        Subscribe to all three on the Steam Workshop and let them update before the game. Anything else the organizers add will show up here.
       </p>
     </Shell>
   );

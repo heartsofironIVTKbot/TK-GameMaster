@@ -274,8 +274,12 @@ function Format({ event }: { event: GGPublic | null }) {
         <a className="ggf-link" href={GG_MODS[0].link} target="_blank" rel="noreferrer">
           Road to 56
         </a>{" "}
-        mod together with our own{" "}
+        mod together with{" "}
         <a className="ggf-link" href={GG_MODS[1].link} target="_blank" rel="noreferrer">
+          Road to 56 RP
+        </a>{" "}
+        and our own{" "}
+        <a className="ggf-link" href={GG_MODS[2].link} target="_blank" rel="noreferrer">
           TK RP sub-mod
         </a>
         : {event?.majors.length ?? 7} majors and {counts.minors} minors to fight over.
@@ -358,11 +362,15 @@ function Rules({ event }: { event: GGPublic | null }) {
               <a className="ggf-link" href={GG_MODS[0].link} target="_blank" rel="noreferrer">
                 Road to 56
               </a>{" "}
-              with our{" "}
+              with{" "}
               <a className="ggf-link" href={GG_MODS[1].link} target="_blank" rel="noreferrer">
+                Road to 56 RP
+              </a>{" "}
+              and our{" "}
+              <a className="ggf-link" href={GG_MODS[2].link} target="_blank" rel="noreferrer">
                 TK RP sub-mod
               </a>
-              . Subscribe to both before game day.
+              . Subscribe to all three before game day.
             </p>
           </div>
         </aside>
