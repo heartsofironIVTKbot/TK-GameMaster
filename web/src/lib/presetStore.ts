@@ -4,6 +4,7 @@ import { HOME_GUILD_ID, currentGuildId, isHomeGuild } from "@/lib/currentGuild";
 import officialJson from "@/data/officialPresets.json";
 import { getPool } from "@/lib/db";
 import { demoModerationOptions } from "@/lib/databaseDemo";
+import { readLook, type ColorId, type PresetGroupLook } from "@/lib/nationColors";
 import { moderationOptions } from "@/lib/playerIndex";
 import {
   PRESET_LIMITS,
@@ -19,6 +20,7 @@ import {
 import { parsePresetData, withReplacedMods, withoutRetiredMods } from "@/lib/presetValidation";
 import type { HostProfile } from "@/lib/scheduleTypes";
 import { DEMO_HOST, SchedulerSetupError, isSchedulerDemo } from "@/lib/scheduleStore";
+import { sharedCache } from "@/lib/ttlCache";
 
 /**
  * Game mode presets, stored in the game_presets table (the web writes it
@@ -555,15 +557,15 @@ function demoSeed(): StoredPreset[] {
     uses: 6,
   });
   axis.data.layout = [
-    { id: "g-axis", name: "Axis", enabled: true, builtin: false, tiers: [
+    { id: "g-axis", name: "Axis", enabled: true, builtin: false, color: "brown", icon: "swords", tiers: [
       { label: "Leaders", nations: ["Germany", "Italy", "Japan"] },
       { label: null, nations: ["Hungary", "Romania", "Bulgaria", "Finland", "Manchuria", "Siam"] },
     ] },
-    { id: "g-allies", name: "Allies", enabled: true, builtin: false, tiers: [
+    { id: "g-allies", name: "Allies", enabled: true, builtin: false, color: "steel", icon: "shield", tiers: [
       { label: "Leaders", nations: ["United Kingdom", "France", "U.S.A"] },
       { label: null, nations: ["Poland", "Canada", "Australia", "British Raj", "Netherlands", "Belgium", "Norway", "Greece", "Yugoslavia", "China"] },
     ] },
-    { id: "g-comintern", name: "Comintern", enabled: true, builtin: false, tiers: [
+    { id: "g-comintern", name: "Comintern", enabled: true, builtin: false, color: "brick", icon: "star", tiers: [
       { label: null, nations: ["Soviet Union", "Chinese Soviet Republic"] },
     ] },
     { id: "g-neutral", name: "Neutral", enabled: true, builtin: false, tiers: [
@@ -814,6 +816,50 @@ export async function getPreset(host: HostProfile, id: string): Promise<GamePres
     defaults: await serverDefaults(host.guild_id, [row.mode]),
     sources: await sourcesOf([row], host.guild_id),
   });
+}
+
+/** The colours and icons in a preset, for the live map of a game made with it. */
+export interface PresetLooks {
+  groups: PresetGroupLook[];
+  nations: Record<string, ColorId>;
+}
+
+const looks = sharedCache<PresetLooks | null>("preset-looks", 30_000, 200);
+/** What was last read, for when the database doesn't answer. */
+const lastLooks = new Map<string, PresetLooks | null>();
+
+/** One quick read, without the table checks of the preset pages: everyone's
+ * live map waits for it. */
+async function readForLooks(id: string): Promise<Pick<StoredPreset, "guild_id" | "shared" | "data"> | null> {
+  if (isSchedulerDemo()) return demoStore.get(id);
+  const [rows] = await getPool().query<PresetRow[]>("SELECT CAST(guild_id AS CHAR) AS guild_id, shared, data FROM game_presets WHERE preset_id = ?", [id]);
+  return rows[0] ? { guild_id: String(rows[0].guild_id), shared: Boolean(rows[0].shared), data: parsePresetData(rows[0].data) } : null;
+}
+
+/**
+ * How a game made with this preset looks. The game itself keeps the groups
+ * it was scheduled with; only colours and icons come from the preset as it
+ * is now. Null: it has none, or is gone. Never fails: a map without its colours
+ * is better than no map.
+ */
+export async function presetLooks(id: string, guildId: string): Promise<PresetLooks | null> {
+  if (!/^[0-9a-f]{32}$/.test(id)) return null;
+  const key = `${guildId}|${id}`;
+  try {
+    const now = await looks.get(key, async () => looksOf(await readForLooks(id), guildId));
+    if (now || lastLooks.has(key)) lastLooks.set(key, now);
+    return now;
+  } catch (error) {
+    console.error("[presets] colours lookup failed:", (error as Error)?.message ?? error);
+    return lastLooks.get(key) ?? null;
+  }
+}
+
+function looksOf(row: Pick<StoredPreset, "guild_id" | "shared" | "data"> | null, guildId: string): PresetLooks | null {
+  if (!row || !(row.guild_id === guildId || row.shared)) return null;
+  const groups = (row.data.layout ?? []).map((group) => ({ name: group.name, nations: group.tiers.flatMap((tier) => tier.nations), look: readLook(group) }));
+  const nations = row.data.colors ?? {};
+  return groups.some(({ look }) => look.color || look.icon) || Object.keys(nations).length > 0 ? { groups, nations } : null;
 }
 
 async function editable(host: HostProfile, id: string): Promise<StoredPreset> {

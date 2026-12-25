@@ -82,6 +82,8 @@ export interface HighlightState {
   groupTags?: readonly string[];
   /** Preset editor: not-playable nations shown in red. */
   excludedTags?: readonly string[];
+  /** Nations drawn in another colour than the map file's, by tag. */
+  paint?: ReadonlyMap<string, string>;
 }
 
 /** Pane z-order: hover sits under the reservation borders so they stay crisp. */
@@ -547,7 +549,7 @@ export class NationHighlightController {
     this.syncTags("others", state.othersTags ?? []);
     this.syncOthersBreath((state.othersTags ?? []).length > 0);
     this.syncTags("pending", state.pendingTag ? [state.pendingTag] : []);
-    this.syncHover(state.hover);
+    this.syncHover(state.hover, state.paint);
   }
 
   private syncOthersBreath(active: boolean): void {
@@ -691,7 +693,7 @@ export class NationHighlightController {
     overlay.setTags(tags, (tag) => this.pathsOf(tag));
   }
 
-  private syncHover(hover: HoverTarget | null): void {
+  private syncHover(hover: HoverTarget | null, paint?: ReadonlyMap<string, string>): void {
     const overlay = this.hoverOverlay;
     const pane = this.map.getPane(paneName("hover"));
     if (!overlay) return;
@@ -705,11 +707,12 @@ export class NationHighlightController {
         window.clearTimeout(this.fadeTimer);
         this.fadeTimer = null;
       }
-      const signature = `${hover.tag}:${L.stamp(hover.layer)}`;
+      const color = paint?.get(hover.tag) ?? this.baseColors.get(hover.tag) ?? "#94a3b8";
+      const signature = `${hover.tag}:${L.stamp(hover.layer)}:${color}`;
       if (this.hoverSignature !== signature) {
         this.hoverSignature = signature;
         overlay.setRecipe(
-          hoverRecipe(this.baseColors.get(hover.tag) ?? "#94a3b8"),
+          hoverRecipe(color),
         );
         // Only the copy under the cursor.
         const element = hover.layer.getElement();

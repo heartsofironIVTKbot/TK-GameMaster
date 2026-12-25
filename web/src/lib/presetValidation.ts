@@ -1,4 +1,5 @@
 import { parseRequireIronLegion } from "@/lib/ironlegion";
+import { readColors, readLook } from "@/lib/nationColors";
 import {
   PRESET_LIMITS,
   newGroupId,
@@ -86,6 +87,7 @@ export function validateLayout(raw: unknown, nations: Set<string> | null): Resul
       enabled: group.enabled !== false,
       builtin: group.builtin === true,
       tiers,
+      ...readLook(group),
     });
   }
   if (!layout.some((group) => group.enabled && group.tiers.some((tier) => tier.nations.length > 0))) {
@@ -123,6 +125,13 @@ export function validateLocks(raw: unknown, nations: Set<string> | null, hidden:
   return { ok: true, value: locks };
 }
 
+/** The nations' own colours, left out when there are none: a preset without
+ * them stays the very same preset as before there were colours. */
+function ownColors(raw: unknown, nations: Set<string> | null): Pick<PresetData, "colors"> {
+  const colors = readColors(raw, nations);
+  return Object.keys(colors).length > 0 ? { colors } : {};
+}
+
 /** A whole preset from the Presets page. `modeNations` = the mode's nations when known. */
 export function validatePresetInput(raw: unknown, modeNations: string[] | null): Result<PresetInput> {
   const input = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
@@ -155,6 +164,7 @@ export function validatePresetInput(raw: unknown, modeNations: string[] | null):
     rules: rules.value,
     mods: mods.value,
     require_ironlegion: parseRequireIronLegion(data.require_ironlegion),
+    ...ownColors(data.colors, nations),
   };
   return { ok: true, value: { mode, name, description, shared: input.shared === true, data: value } };
 }
@@ -226,5 +236,6 @@ export function parsePresetData(raw: unknown): PresetData {
     rules: rules.ok ? rules.value : null,
     mods: mods.ok ? mods.value : null,
     require_ironlegion: parseRequireIronLegion(data.require_ironlegion),
+    ...ownColors(data.colors, null),
   };
 }

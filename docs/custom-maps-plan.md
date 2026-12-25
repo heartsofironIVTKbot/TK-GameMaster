@@ -175,6 +175,14 @@ Maps saved before this keep working: they fall back to the usual world, regions
 and resources. The numbers can only be checked against the game with a day-one
 save, and there is none for these three yet.
 
+### Nation colours (26 Dec 2026)
+
+The map maker's **Colour** tool paints nations with a click: 16 ready colours,
+any other colour, or back to the game's own. The nation's panel has the same
+choice. If a nation ends up looking almost like its neighbour, the host is told
+which one. The colour is saved with the map (`nations[].color`, checked by the
+server), drawn into the map players get, and kept by **Make it again**.
+
 ## The mod library
 
 GameMaster keeps a trimmed copy of every mod it knows. For each one it stores:

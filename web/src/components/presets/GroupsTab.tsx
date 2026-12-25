@@ -5,7 +5,8 @@ import { useMemo, useState } from "react";
 import { PRESET_LIMITS, notPlayableNations, type ModeDefaults, type PresetGroup } from "@/lib/presetTypes";
 import { Segmented, Toggle } from "@/components/schedule/ui";
 import NationPicker from "./NationPicker";
-import { Count, GroupMark, NationChip, Section } from "./parts";
+import GroupMark from "@/components/GroupMark";
+import { Count, NationChip, Section } from "./parts";
 import { customLayout, nationOwners, newGroup, placeNations, removeNations, type MakerState } from "./model";
 
 /**
@@ -73,9 +74,8 @@ export default function GroupsTab({
             stop being playable), or to build your own factions.
           </p>
           <ul className="mt-3 space-y-1">
-            {(defaults?.groups ?? []).map((group, index) => (
+            {(defaults?.groups ?? []).map((group) => (
               <li key={group.name} className="gm-cut flex items-center gap-2.5 bg-ink-950 px-2.5 py-1.5 [--cut:7px]">
-                <GroupMark name={group.name} index={index} size={22} />
                 <span className="flex-1 truncate text-[13px] font-semibold text-ink-200">{group.name}</span>
                 <span className="text-[11px] text-ink-500">{group.tiers.reduce((sum, tier) => sum + tier.nations.length, 0)} nations</span>
               </li>
@@ -141,7 +141,7 @@ export default function GroupsTab({
                   isActive ? "bg-ink-800 shadow-[inset_3px_0_0_var(--color-brand-400)]" : "bg-ink-950 hover:bg-ink-800/60"
                 } ${group.enabled ? "" : "opacity-55"}`}
               >
-                <GroupMark name={group.name} index={index} />
+                <GroupMark look={group} size={24} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-semibold text-ink-100">{group.name || "Unnamed group"}</span>
                   <span className="block truncate text-[11px] text-ink-400">

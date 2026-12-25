@@ -28,3 +28,6 @@ export function treesNote(date: string | null, mods: readonly string[]): string 
 export const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 
 export const count = (amount: number, one: string, many = `${one}s`) => `${amount.toLocaleString("en")} ${amount === 1 ? one : many}`;
+
+/** "Hungary, Romania and Serbia" */
+export const andList = (names: readonly string[]) => new Intl.ListFormat("en-GB").format(names);

@@ -2,6 +2,8 @@
 
 import { ChevronRight, GripVertical, Lock, PanelLeftClose, ShieldCheck, Star, Users, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import GroupMark from "./GroupMark";
+import HostNote from "./live/HostNote";
 import PlayerProfilePopover, {
   reservationBadges,
   type ProfileBadge,
@@ -26,6 +28,8 @@ import {
 } from "@/data/nationCategories";
 import { isCustomScenario, placeholderFlag, type ScenarioId } from "@/data/scenarioData";
 import { getCountryData, useScenarioNations } from "@/data/scenarioNations";
+import type { GroupLook } from "@/lib/nationColors";
+import { matchNations } from "@/lib/nationMatch";
 import { reservationLookup } from "@/lib/reservationMatch";
 import type {
   AuthUser,
@@ -126,6 +130,10 @@ interface RosterRow {
 interface RosterSection {
   title: string;
   rows: RosterRow[];
+  /** The colour and icon the preset gives the group. */
+  look?: GroupLook;
+  /** The same rows under the group's sub-headings, when it has any. */
+  parts?: { label: string | null; rows: RosterRow[] }[];
 }
 
 function discordAvatarUrl(user: AuthUser): string | null {
@@ -268,44 +276,29 @@ export default function ReservationDrawer({
     // listed at all (they're not playable in this game).
     const layout = gameLock?.nation_layout;
     if (layout && layout.length > 0) {
-      const keysOf = (nation: RosterNation) =>
-        nationMatchKeys(nation.tag, nation.slot_key ?? "", nation.name);
-      // Which map nation each listed name is: the same name first (Taiwan is
-      // "Republic of China" on both), then the looser matching ("Republic of
-      // China" and "China" are both "china" to it).
-      const claimed = new Set<string>();
-      const listed = layout.flatMap((group) => group.tiers.flatMap((tier) => tier.nations));
-      const nationOf = new Map<string, RosterNation>();
-      for (const botName of listed) {
-        const nation = nations.find(
-          (candidate) => !claimed.has(candidate.tag) && (candidate.slot_key === botName || candidate.name === botName),
-        );
-        if (!nation) continue;
-        claimed.add(nation.tag);
-        nationOf.set(botName, nation);
-      }
-      for (const botName of listed) {
-        if (nationOf.has(botName)) continue;
-        const key = canonicalName(botName);
-        const nation = nations.find((candidate) => !claimed.has(candidate.tag) && keysOf(candidate).has(key));
-        if (!nation) continue;
-        claimed.add(nation.tag);
-        nationOf.set(botName, nation);
-      }
+      const nationOf = matchNations(layout.flatMap((group) => group.tiers.flatMap((tier) => tier.nations)), nations);
+      const claimed = new Set([...nationOf.values()].map((nation) => nation.tag));
       const ordered: RosterSection[] = [];
       for (const group of layout) {
-        const rows: RosterRow[] = [];
-        for (const botName of group.tiers.flatMap((tier) => tier.nations)) {
-          const nation = nationOf.get(botName);
-          if (!nation) continue;
-          if (!pushLocked(nation, group.name)) rows.push(rowFor(nation));
-        }
+        const parts = group.tiers
+          .map((tier) => ({
+            label: tier.label,
+            rows: tier.nations.flatMap((botName) => {
+              const nation = nationOf.get(botName);
+              return nation && !pushLocked(nation, group.name) ? [rowFor(nation)] : [];
+            }),
+          }))
+          .filter((part) => part.rows.length > 0);
+        const rows = parts.flatMap((part) => part.rows);
         if (isCustomScenario(scenarioId) && group.name === "Minors") {
           // The bot only knows majors and minors there; the map knows where they are.
           for (const region of regionsOf(rows.map((row) => row.nation))) {
             ordered.push({ title: region, rows: rows.filter((row) => row.nation.region === region).sort(byName(scenarioId)) });
           }
-        } else if (rows.length > 0) ordered.push({ title: group.name, rows });
+        } else if (rows.length > 0) {
+          const titled = parts.some((part) => part.label && part.label !== group.name);
+          ordered.push({ title: group.name, rows, look: { color: group.color, icon: group.icon }, ...(titled && { parts }) });
+        }
       }
       // The rest of the map isn't playable: greyed out like a locked nation.
       const notPlayableTags = nations.filter((nation) => !claimed.has(nation.tag)).map((nation) => nation.tag);
@@ -857,6 +850,7 @@ export default function ReservationDrawer({
             </p>
           </details>
         )}
+        {gameLock?.note && <HostNote key={gameLock.note} text={gameLock.note} />}
       </div>
 
       {/* Sections + rows */}
@@ -867,8 +861,20 @@ export default function ReservationDrawer({
         {wantedPanel && <div className="-mx-1.5 pt-3">{wantedPanel}</div>}
         {sections.map((section, sectionIndex) => (
           <div key={`${section.title}-${sectionIndex}`}>
-            <h3 className="px-2 pb-1 pt-3 text-xs font-semibold text-ink-500">{section.title}</h3>
-            <div className="flex flex-col">{section.rows.map(renderRow)}</div>
+            <h3 className={`flex items-center gap-2 px-2 pb-1 pt-3 text-xs font-semibold ${section.look?.color || section.look?.icon || section.parts ? "text-ink-200" : "text-ink-500"}`}>
+              <GroupMark look={section.look} />
+              {section.title}
+            </h3>
+            {(section.parts ?? [{ label: null, rows: section.rows }]).map((part, partIndex) => (
+              <div key={partIndex} role={part.label ? "group" : undefined} aria-label={part.label ?? undefined}>
+                {part.label ? (
+                  <h4 className="px-2 pb-0.5 pt-1.5 text-[11.5px] font-medium text-ink-400">{part.label}</h4>
+                ) : (
+                  partIndex > 0 && <div aria-hidden className="mx-2 my-1.5 h-px bg-ink-800" />
+                )}
+                <div className="flex flex-col">{part.rows.map(renderRow)}</div>
+              </div>
+            ))}
           </div>
         ))}
 

@@ -85,17 +85,19 @@ export async function packPictures(
 
 export type AboutMap = Pick<SavedMap, "id" | "name" | "date" | "mods" | "nations" | "pictures">;
 
-/** What is sent: the map as the live page loads it, with the host's names. */
+/** What is sent: the map as the live page loads it, with the host's names and colors. */
 export function finishMap(map: CustomMap, about: AboutMap, places: ReadonlyMap<string, string>): MapContents {
   const place = (path: string) => (places.has(path) ? pictureAddress(about.id, places.get(path) as string) : "");
   const site = toSiteMap(map, place, { flag: () => "", portrait: () => "" });
-  const names = new Map(about.nations.map(({ tag, name }) => [tag, name]));
+  const chosen = new Map(about.nations.map((nation) => [nation.tag, nation]));
   return {
     map: {
       ...site.map,
       features: site.map.features.map((feature) => {
-        const name = names.get(feature.properties.tag);
-        return name === undefined ? feature : { ...feature, properties: { ...feature.properties, name, slot_key: name } };
+        const nation = chosen.get(feature.properties.tag);
+        if (!nation) return feature;
+        const { name, color = feature.properties.color } = nation;
+        return { ...feature, properties: { ...feature.properties, name, slot_key: name, color } };
       }),
     },
     scenario: { ...site.scenario, capitals: site.capitals },

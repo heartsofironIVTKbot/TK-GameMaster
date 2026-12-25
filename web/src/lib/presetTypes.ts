@@ -1,3 +1,4 @@
+import { colorName, iconName, type ColorId, type GroupLook } from "./nationColors.ts";
 import type { LockLevel } from "@/lib/scheduleOptions";
 
 /**
@@ -37,7 +38,8 @@ export interface PresetTier {
   nations: string[];
 }
 
-export interface PresetGroup {
+/** With the colour and icon the host gave it, if any (lib/nationColors.ts). */
+export interface PresetGroup extends GroupLook {
   id: string;
   name: string;
   /** Off = its nations aren't playable in games that use the preset. */
@@ -71,6 +73,8 @@ export interface PresetData {
   mods: ResourceEntry[] | null;
   /** Games made from it require IronLegion (true / false); null or missing = the server's setting. */
   require_ironlegion?: boolean | null;
+  /** Nations with a colour of their own (it beats their group's). Missing: none. */
+  colors?: Record<string, ColorId>;
 }
 
 /** What the Presets page saves. */
@@ -211,10 +215,26 @@ function resourceText(list: ResourceEntry[] | null): string {
   return list === null ? "Standard" : list.length === 0 ? "None" : list.map((entry) => entry.name).join(", ");
 }
 
+/** Nations whose own colour changed, by what they get: "Navy: Germany, Italy". */
+function colorChanges(mine: PresetData, theirs: PresetData): PresetChange[] {
+  const before = mine.colors ?? {};
+  const after = theirs.colors ?? {};
+  const byColor = new Map<ColorId, string[]>();
+  for (const [nation, color] of Object.entries(after)) {
+    if (before[nation] !== color) byColor.set(color, [...(byColor.get(color) ?? []), nation]);
+  }
+  const back = Object.keys(before).filter((nation) => !(nation in after));
+  return [
+    ...[...byColor].map(([color, nations]): PresetChange => ({ kind: "add", label: `Coloured ${colorName(color).toLowerCase()}`, detail: listText(nations) })),
+    ...(back.length > 0 ? [{ kind: "remove" as const, label: "Back to the normal colour", detail: listText(back) }] : []),
+  ];
+}
+
 /**
  * What changes when `mine` (a copy) takes `theirs` (its original): nations
  * added to or removed from each group, groups added, taken out or turned
- * off, who can reserve, nation locks, rules, mods and IronLegion.
+ * off, colours and icons, who can reserve, nation locks, rules, mods and
+ * IronLegion.
  */
 export function presetDiff(mine: PresetData, theirs: PresetData): PresetChange[] {
   const changes: PresetChange[] = [];
@@ -244,11 +264,16 @@ export function presetDiff(mine: PresetData, theirs: PresetData): PresetChange[]
       if (added.length) changes.push({ kind: "add", label: `Added to ${group.name}`, detail: listText(added) });
       if (removed.length) changes.push({ kind: "remove", label: `Removed from ${group.name}`, detail: listText(removed) });
       if (old.enabled !== group.enabled) change(group.name, old.enabled ? "Playable" : "Off", group.enabled ? "Playable" : "Off");
+      if (old.color !== group.color) {
+        change(`${group.name}'s colour`, old.color ? colorName(old.color) : "Normal", group.color ? colorName(group.color) : "Normal");
+      }
+      if (old.icon !== group.icon) change(`${group.name}'s icon`, old.icon ? iconName(old.icon) : "None", group.icon ? iconName(group.icon) : "None");
     }
     for (const [key, group] of before) {
       if (!after.has(key)) changes.push({ kind: "remove", label: `Group ${group.name}`, detail: "taken out" });
     }
   }
+  changes.push(...colorChanges(mine, theirs));
   if (mine.major_lock_level !== theirs.major_lock_level) {
     change("Who can reserve Majors", LEVEL_LABEL[mine.major_lock_level], LEVEL_LABEL[theirs.major_lock_level]);
   }

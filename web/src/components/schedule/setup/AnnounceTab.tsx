@@ -133,7 +133,7 @@ export default function AnnounceTab({
       <SectionCard
         icon={StickyNote}
         title="Description"
-        subtitle="Optional. A note or disclaimer under Reserve Here in the announcement."
+        subtitle="Optional. A note or disclaimer under Reserve Here in the announcement. Players also see it above the nations on the live map."
       >
         <textarea
           value={form.description}

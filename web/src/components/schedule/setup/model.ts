@@ -236,7 +236,8 @@ export function applyPreset(form: SetupForm, preset: GamePreset): SetupForm {
     minorLevel: data.minor_lock_level,
     lockGroups,
     activeGroupId: lockGroups.some((group) => group.id === form.activeGroupId) ? form.activeGroupId : lockGroups[0].id,
-    presetId: preset.own_server ? preset.preset_id : null,
+    // The live map finds the preset's colours by this.
+    presetId: preset.own_server || preset.shared ? preset.preset_id : null,
     presetName: preset.name,
     ironlegion: data.require_ironlegion ?? null,
     layout: data.layout ? structuredClone(data.layout) : null,

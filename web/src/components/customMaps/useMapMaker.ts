@@ -5,6 +5,7 @@ import { computePixelWorld, withWorldCopies, type PixelWorld } from "@/component
 import { PictureShelf } from "@/components/customMaps/pictures";
 import { placeholderFlag, placeholderPortrait } from "@/data/scenarioData";
 import { suggestNations } from "@/lib/customMaps/finishMap";
+import { lookAlikes } from "@/lib/nationColors";
 import { copiesOf, MAX_NAME, newerMods, type ListedMap, type Recipe, type SavedNation, type SavedScenario } from "@/lib/customMaps/savedMap";
 import { fetchSavedMaps, removeMap, type SavedMaps } from "@/lib/customMaps/savedMapClient";
 import { saveMap, type SavedResult } from "@/lib/customMaps/saveMap";
@@ -59,7 +60,10 @@ export interface Changes {
   lines: string[];
 }
 
-type Choice = Pick<SavedNation, "playable" | "major">;
+type Choice = Pick<SavedNation, "playable" | "major" | "color">;
+
+/** What the host decided about a nation. */
+const choiceOf = ({ playable, major, color }: Choice): Choice => ({ playable, major, ...(color && { color }) });
 
 function draw(map: CustomMap, nations: readonly SavedNation[]): Pick<MadeMap, "scenario" | "data" | "world"> {
   const site = toSiteMap(map, (path) => path, { flag: placeholderFlag, portrait: placeholderPortrait });
@@ -263,7 +267,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
       const before = new Set(old.nations.map((nation) => nation.tag));
       const added = suggestNations(map).filter((nation) => !before.has(nation.tag));
       const playable = old.nations.every((nation) => nation.playable);
-      chosen.current = { save: null, nations: new Map([...old.nations, ...added.map(({ tag }) => ({ tag, playable, major: false }))].map((nation) => [nation.tag, { playable: nation.playable, major: nation.major }])) };
+      chosen.current = { save: null, nations: new Map([...old.nations, ...added.map(({ tag }) => ({ tag, playable, major: false }))].map((nation) => [nation.tag, choiceOf(nation)])) };
       show(current, map, mods, null, old);
       setChanges(null);
       done = true;
@@ -298,18 +302,29 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
       return { tone: "good", text: "Compared. The map shows the newer version." };
     });
 
-  /** Playable or major, for these nations. Only playable nations can be major. */
-  const choose = (tags: ReadonlySet<string>, patch: Partial<Choice>) => {
+  /** Playable, major or another color, for these nations. Only playable
+   * nations can be major. A null color is the game's own again. */
+  const choose = (tags: ReadonlySet<string>, patch: { playable?: boolean; major?: boolean; color?: string | null }) => {
     if (work) return; // What is being saved stays as it is.
     const next = nations.map((nation) => {
       if (!tags.has(nation.tag)) return nation;
       const major = patch.playable !== false && (patch.major ?? nation.major);
-      const choice: Choice = { playable: major || (patch.playable ?? nation.playable), major };
+      const color = patch.color === undefined ? nation.color : (patch.color ?? undefined);
+      const choice = choiceOf({ playable: major || (patch.playable ?? nation.playable), major, color });
       chosen.current.nations.set(nation.tag, choice);
-      return { ...nation, ...choice };
+      return { tag: nation.tag, name: nation.name, ...choice };
     });
     setNations(next);
     setJustSaved(null);
+  };
+
+  /** Names of the neighbours that would look almost the same in this color. */
+  const alikeIn = (tag: string, color: string | null): string[] => {
+    if (!made) return [];
+    const own = new Map(made.map.map.features.map(({ properties }) => [properties.tag, properties.color]));
+    const now = new Map(nations.map((nation) => [nation.tag, nation]));
+    const colorOf = (other: string) => (other === tag && color ? color : ((other === tag ? null : now.get(other)?.color) ?? own.get(other)));
+    return lookAlikes(tag, made.map.neighbors, colorOf).map((other) => now.get(other)?.name ?? other);
   };
 
   const rename = (next: string) => {
@@ -356,6 +371,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     stale: made !== null && made.inputs !== inputs,
     nations,
     choose,
+    alikeIn,
     name,
     rename,
     changes,

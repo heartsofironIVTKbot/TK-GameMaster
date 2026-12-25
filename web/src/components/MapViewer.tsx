@@ -38,6 +38,8 @@ import {
 } from "./live/hostTypes";
 import mapCapitalsData from "@/data/mapCapitals.json";
 import { boardDisplayName, canonicalName, classifyRegions, majorTagsFor, nationMatchKeys } from "@/data/nationCategories";
+import { paintNations } from "@/lib/nationColors";
+import { matchNations } from "@/lib/nationMatch";
 import { reservationLookup } from "@/lib/reservationMatch";
 import { versionedMapUrl } from "@/lib/mapVersion";
 import { useLiveLobby, useShareSelection } from "./live/useLiveLobby";
@@ -137,6 +139,8 @@ export interface MapHostTools {
 
 // The base layer is static: nation color + a thin dark border. All dynamic
 // states (hover/pending/self/locked/coop) live in nationHighlights.ts overlays.
+/** No colours but the map file's own. */
+const AS_IS: ReadonlyMap<string, string> = new Map();
 const DEFAULT_FILL = "#374151";
 const DEFAULT_STROKE = "#101827";
 // Default zoom ceiling (about one level above the height-filling zoom on
@@ -740,6 +744,8 @@ function parseLobby(raw: unknown): LobbyReply | null {
       locked_regions?: string[];
       vip_open_regions?: string[];
       nation_layout?: LobbyGameLock["nation_layout"];
+      nation_colors?: LobbyGameLock["nation_colors"];
+      note?: string | null;
       layout_disabled_nations?: string[];
       draft?: LobbyGameLock["draft"];
       ironlegion?: LobbyGameLock["ironlegion"];
@@ -765,6 +771,8 @@ function parseLobby(raw: unknown): LobbyReply | null {
             : [],
           vip_open_regions: Array.isArray(game.vip_open_regions) ? game.vip_open_regions : [],
           nation_layout: Array.isArray(game.nation_layout) ? game.nation_layout : null,
+          nation_colors: game.nation_colors ?? null,
+          note: game.note ?? null,
           hidden_nations: Array.isArray(game.layout_disabled_nations)
             ? game.layout_disabled_nations
             : [],
@@ -994,6 +1002,9 @@ export default function MapViewer({
           (lock?.vip_open_regions ?? []).join("\u0000") &&
         JSON.stringify(current.lock?.nation_layout ?? null) ===
           JSON.stringify(lock?.nation_layout ?? null) &&
+        JSON.stringify(current.lock?.nation_colors ?? null) ===
+          JSON.stringify(lock?.nation_colors ?? null) &&
+        (current.lock?.note ?? null) === (lock?.note ?? null) &&
         JSON.stringify(current.lock?.draft ?? null) ===
           JSON.stringify(lock?.draft ?? null)
           ? current
@@ -1099,29 +1110,6 @@ export default function MapViewer({
     }, liveConnected ? RESERVATION_SAFETY_POLL_MS : RESERVATION_POLL_MS);
     return () => window.clearInterval(interval);
   }, [selectedThread, loadLobby, liveConnected]);
-
-  // Static base style: never depends on hover/selection, so react-leaflet
-  // never re-styles the 288 base paths when those change.
-  const baseStyle = useCallback(
-    (
-      feature?: GeoJSON.Feature<GeoJSON.Geometry, GeoJSON.GeoJsonProperties>,
-    ): L.PathOptions => {
-      const props = feature?.properties as NationFeatureProps | undefined;
-      return {
-        color: DEFAULT_STROKE,
-        weight: 0.8,
-        // Rounded joins/caps keep adjacent nation edges clean: shared
-        // borders that dissolve in the union never render jagged dark
-        // corners (and any hairline remnant reads as a soft seam, not a
-        // black slice line).
-        lineJoin: "round",
-        lineCap: "round",
-        fillColor: props?.color ?? DEFAULT_FILL,
-        fillOpacity: 0.8,
-      };
-    },
-    [],
-  );
 
   const onEachFeature = useCallback(
     (
@@ -1307,6 +1295,43 @@ export default function MapViewer({
     }
     return nations;
   }, [data]);
+
+  // The colours of the game's preset, by tag. Reservations come in all the
+  // time and leave them alone, so the key keeps this from being made again.
+  const paintKey = JSON.stringify([lobbyLock?.nation_layout?.some((group) => group.color) ? lobbyLock.nation_layout : null, lobbyLock?.nation_colors ?? null]);
+  const paint = useMemo<ReadonlyMap<string, string>>(() => {
+    const [layout, own] = JSON.parse(paintKey) as [LobbyGameLock["nation_layout"], LobbyGameLock["nation_colors"]];
+    const colors = paintNations(layout, own);
+    if (colors.size === 0) return AS_IS;
+    // Matched the way the players' list does it, so a name is the same nation on both.
+    const listed = layout?.flatMap((group) => group.tiers.flatMap((tier) => tier.nations)) ?? [];
+    const found = matchNations([...new Set([...listed, ...colors.keys()])], [...tagNations.values()]);
+    return new Map([...colors].flatMap(([name, color]) => (found.has(name) ? [[found.get(name)!.tag, color] as const] : [])));
+  }, [paintKey, tagNations]);
+
+  // Static base style: never depends on hover/selection, so react-leaflet
+  // never re-styles the 288 base paths when those change. Only a preset's
+  // colours do that, once.
+  const baseStyle = useCallback(
+    (
+      feature?: GeoJSON.Feature<GeoJSON.Geometry, GeoJSON.GeoJsonProperties>,
+    ): L.PathOptions => {
+      const props = feature?.properties as NationFeatureProps | undefined;
+      return {
+        color: DEFAULT_STROKE,
+        weight: 0.8,
+        // Rounded joins/caps keep adjacent nation edges clean: shared
+        // borders that dissolve in the union never render jagged dark
+        // corners (and any hairline remnant reads as a soft seam, not a
+        // black slice line).
+        lineJoin: "round",
+        lineCap: "round",
+        fillColor: (props && paint.get(props.tag)) ?? props?.color ?? DEFAULT_FILL,
+        fillOpacity: 0.8,
+      };
+    },
+    [paint],
+  );
 
   // A nation's reservation — also when the bot names it differently
   // ("Germany" from a draft pick vs the map's "German Reich").
@@ -1514,8 +1539,9 @@ export default function MapViewer({
           : lockedTags,
       // Red only when the player clicks a taken nation that can't be co-oped.
       lockedTags: selectionKind === "locked" && selected ? [selected.tag] : [],
+      paint,
     }),
-    [hover, selected, selectionKind, selfTags, lockedTags, dropTag, othersTags],
+    [hover, selected, selectionKind, selfTags, lockedTags, dropTag, othersTags, paint],
   );
 
   // Reserved players' avatars on their nations' capitals (co-ops beside them).

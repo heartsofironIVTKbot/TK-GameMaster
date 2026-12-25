@@ -557,7 +557,7 @@ const CUSTOM_MAPS: Tour = {
       title: "Nations",
       body:
         "Who can be reserved, and who is a **major**. Click a nation to see everything players will see.\n\n" +
-        "For many at once, use the buttons at the top left of the map: they make every click switch **Playable** or **Major**.",
+        "For many at once, use the buttons at the top left of the map: they make every click switch **Playable** or **Major**, or give the nation a **Colour**.",
     },
     {
       target: "maps.step.check",
@@ -788,10 +788,11 @@ const PRESET_EDITOR: Tour = {
     {
       target: "presetEditor.steps",
       placement: "bottom",
-      title: "Five steps",
+      title: "Six steps",
       body:
         "**Basics**: mode, name and sharing.\n" +
         "**Groups**: which nations are playable, and how the list groups them.\n" +
+        "**Colours**: colours and icons for groups and nations.\n" +
         "**Locks**: who can reserve, and nations that start locked.\n" +
         "**Rules and mods**, then **Save**: everything at a glance.\n\n" +
         "A red dot on a step means something there needs fixing.",
@@ -801,8 +802,8 @@ const PRESET_EDITOR: Tour = {
       placement: "left",
       title: "The map",
       body:
-        "On **Groups**, clicking a nation puts it in the group you're editing, or takes it out. On **Locks**, it locks " +
-        "or unlocks it.\n\nThe strip along the top says what each colour means: purple is what you're editing, blue " +
+        "On **Groups**, clicking a nation puts it in the group you're editing, or takes it out. On **Colours**, it " +
+        "gives it the colour you picked. On **Locks**, it locks or unlocks it.\n\nThe strip along the top says what each colour means: purple is what you're editing, blue " +
         "the rest. **Show not playable in red** marks the nations nobody can play; players see them greyed out.",
     },
     {
@@ -817,7 +818,8 @@ const PRESET_EDITOR: Tour = {
       target: "presetEditor.save",
       placement: "top",
       title: "Save",
-      body: "Save from any step. Games scheduled with a preset keep the settings they were scheduled with.",
+      body: "Save from any step. Games scheduled with a preset keep the settings they were scheduled with; " +
+        "only colours and icons follow the preset.",
     },
   ],
 };

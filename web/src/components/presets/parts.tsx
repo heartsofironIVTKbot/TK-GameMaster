@@ -1,6 +1,6 @@
 "use client";
 
-import { Crown, Shield, Snowflake, Star, X, type LucideIcon } from "lucide-react";
+import { Crown, X, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 /** Shared pieces of the preset editor (cut-plate look, docs/branding.md). */
@@ -38,45 +38,6 @@ export function Section({
 export function Count({ children, tone = "ink" }: { children: ReactNode; tone?: "ink" | "rose" | "mint" }) {
   const color = tone === "rose" ? "bg-rose-950 text-rose-300" : tone === "mint" ? "bg-emerald-950 text-emerald-300" : "bg-ink-800 text-ink-300";
   return <span className={`gm-cut shrink-0 px-2 py-0.5 text-[11px] font-semibold [--cut:4px] ${color}`}>{children}</span>;
-}
-
-/** Kaiserreich's four factions get their own marks (there are no faction images to use). */
-const FACTION_MARKS: Record<string, { color: string; icon: LucideIcon }> = {
-  entente: { color: "oklch(55% 0.13 250)", icon: Shield },
-  "third international": { color: "oklch(55% 0.18 25)", icon: Star },
-  reichspakt: { color: "oklch(42% 0.02 150)", icon: Crown },
-  "moscow accord": { color: "oklch(58% 0.12 80)", icon: Snowflake },
-};
-
-/** Swatch colours for every other group. */
-export const GROUP_SWATCHES = [
-  "oklch(72% 0.14 75)", "oklch(72% 0.11 235)", "oklch(68% 0.13 300)", "oklch(76% 0.12 165)",
-  "oklch(68% 0.16 15)", "oklch(70% 0.15 345)", "oklch(84% 0.14 95)", "oklch(66% 0.13 255)",
-  "oklch(78% 0.15 145)", "oklch(64% 0.15 310)", "oklch(72% 0.15 50)", "oklch(74% 0.11 190)",
-];
-
-/** A group's mark: a faction's own mark, else a colour swatch. */
-export function GroupMark({ name, index, size = 26 }: { name: string; index: number; size?: number }) {
-  const faction = FACTION_MARKS[name.trim().toLowerCase()];
-  if (faction) {
-    const Icon = faction.icon;
-    return (
-      <span
-        aria-hidden
-        className="gm-cut grid shrink-0 place-items-center text-white [--cut:6px]"
-        style={{ width: size, height: size, background: faction.color }}
-      >
-        <Icon className="h-3.5 w-3.5" strokeWidth={2} />
-      </span>
-    );
-  }
-  return (
-    <span
-      aria-hidden
-      className="gm-cut shrink-0 [--cut:4px]"
-      style={{ width: size * 0.5, height: size * 0.5, margin: size * 0.25, background: GROUP_SWATCHES[index % GROUP_SWATCHES.length] }}
-    />
-  );
 }
 
 /** A nation with its flag. `onRemove` adds the × that takes it out. */

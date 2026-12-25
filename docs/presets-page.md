@@ -90,7 +90,7 @@ from the whole map.
 
 ## Making a preset
 
-**New preset** opens the editor: a panel on the left with five steps, the
+**New preset** opens the editor: a panel on the left with six steps, the
 mode's map beside it.
 
 1. **Basics** — mode, name, description, sharing. (A saved preset keeps its
@@ -104,14 +104,18 @@ mode's map beside it.
    them. Groups can be
    renamed, reordered, turned off, deleted and split into up to 4 sub-groups.
    Nations show their flags from the mode's own files (Kaiserreich's flags in
-   Kaiserreich); Kaiserreich's four factions have their own marks (Entente
-   blue shield, Third International red star, Reichspakt grey crown, Moscow
-   Accord gold snowflake).
-3. **Locks** — who can reserve, and nation lock groups (map clicks lock /
+   Kaiserreich).
+3. **Colours** — what the live map looks like. **Groups**: one of 16 colours
+   for all of a group's nations (neighbours get lighter and darker shades of
+   it), and one of 16 icons beside the group's name in the players' list.
+   **Single nations**: pick a colour, then click nations on the map; it beats
+   their group's colour. Everything can go back to the map's normal colours.
+   Reserved and not playable nations stay grey for players.
+4. **Locks** — who can reserve, and nation lock groups (map clicks lock /
    unlock nations here).
-4. **Rules and mods** — the mode's usual lists, or our own (name + https link
+5. **Rules and mods** — the mode's usual lists, or our own (name + https link
    each).
-5. **Save** — a summary and anything left to fix. A red dot on a step means
+6. **Save** — a summary and anything left to fix. A red dot on a step means
    something there needs fixing.
 
 The map and the bot sometimes name a nation differently ("Spanish Republic"
@@ -143,6 +147,16 @@ The Groups step lists them under **Not playable**.
 - A game keeps the settings it was scheduled with — changing or deleting the
   preset later doesn't touch games already on the calendar. The preset card
   shows how many games used it.
+- **Colours and icons are the exception: they follow the preset.** A change
+  shows on the live map of every game that uses it within a minute, and a
+  deleted preset's games go back to the normal colours. A group that was
+  renamed in the preset since is found by its nations. The colour lookup
+  never holds up the map: if the database doesn't answer, the last known
+  colours stay. Games on a custom map have the colours of that map instead.
+- **Players also see** the group's sub-groups as small headings in the list,
+  and the host's note from the announcement above it (Discord's formatting
+  marks are taken out, times are in the reader's own time zone, spoilers stay
+  hidden, long notes fold).
 
 When the game is announced, the bot posts its own rules and mods lists. The
 Games page shows the preset under the game's title and has a **Rules & mods**
@@ -150,6 +164,11 @@ card to change the lists afterwards (see [games-page.md](games-page.md)).
 
 ## How it works
 
+- Colours are kept by name in the preset's JSON (`color` and `icon` on a group,
+  `colors` for single nations), only when used, so older presets don't change.
+  The list of colours, the shades and the lookups are in
+  `web/src/lib/nationColors.ts`; `presetLooks` in `presetStore.ts` reads them
+  for the live map through the game's `preset_id`. The bot isn't involved.
 - Presets live in the `game_presets` MySQL table (`guild_id` = the server;
   `shared` = in the public library; `official` = GameMaster's; `copied_from`,
   `copied_version`, `copied_hash` = a copy's original and when it last

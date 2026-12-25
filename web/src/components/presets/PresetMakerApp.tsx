@@ -12,18 +12,21 @@ import { HostAvatar, Spinner } from "@/components/schedule/ui";
 import { useTutorialFacts } from "@/components/tutorial/TutorialProvider";
 import { canonicalName, nationMatchKeys } from "@/data/nationCategories";
 import { getCountryData, useScenarioNations } from "@/data/scenarioNations";
+import { colorName, paintNations, type ColorId } from "@/lib/nationColors";
 import { PRESET_LIMITS, notPlayableNations, type GamePreset } from "@/lib/presetTypes";
 import { validateLayout, validatePresetInput, validateResourceList } from "@/lib/presetValidation";
 import { SCHEDULE_MODE_VALUES, modeOption } from "@/lib/scheduleOptions";
 import type { HostProfile } from "@/lib/scheduleTypes";
 import type { NationFeatureProps, RosterNation } from "@/lib/types";
 import BasicsTab from "./BasicsTab";
+import ColorsTab from "./ColorsTab";
 import GroupsTab from "./GroupsTab";
 import LocksTab from "./LocksTab";
 import ResourceListEditor from "./ResourceListEditor";
 import SaveTab, { type MakerIssue } from "./SaveTab";
 import {
   MAKER_TABS,
+  colorNations,
   emptyMaker,
   makerFromInput,
   makerToInput,
@@ -45,10 +48,10 @@ const HostLockMap = dynamic(() => import("@/components/schedule/HostLockMap"), {
 
 /**
  * The preset editor (/presets/new, /presets/edit?id=…): the mode's map
- * beside a panel that walks through basics, nation groups, nation locks,
- * rules and mods, and saving. On the Groups step a map click puts the
- * nation in the group being edited (or takes it out); on the Locks step it
- * locks / unlocks it.
+ * beside a panel that walks through basics, nation groups, colours, nation
+ * locks, rules and mods, and saving. On the Groups step a map click puts the
+ * nation in the group being edited (or takes it out); on the Colours step it
+ * gives it the picked colour; on the Locks step it locks / unlocks it.
  *
  * Anything can be edited. A preset you can't change (GameMaster's, another
  * server's, another host's) is saved as your own copy, and the original
@@ -86,6 +89,8 @@ export default function PresetMakerApp({
   const handleHover = useCallback((nation: NationFeatureProps | null) => hoverListenerRef.current?.(nation), []);
   /** Red borders on the not-playable nations (players see them greyed out and locked). */
   const [showExcluded, setShowExcluded] = useState(false);
+  /** The Colours step: what a click on the map gives (null: the normal colour back). */
+  const [brush, setBrush] = useState<ColorId | null>("navy");
   const [toast, setToast] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -237,6 +242,8 @@ export default function PresetMakerApp({
   }, [state.layout, hiddenList, tagsByBot, botByTag, mapNations]);
   const { editingTags, groupTags } = useMemo(() => {
     const tags = (names: string[]) => names.flatMap((name) => tagsByBot.get(name) ?? []);
+    // Borders would only hide the colours.
+    if (tab === "colors") return { editingTags: [], groupTags: [] };
     if (tab === "locks") {
       return {
         editingTags: tags(activeLock.nations),
@@ -256,6 +263,12 @@ export default function PresetMakerApp({
     }
     return { editingTags: [], groupTags: tags(allNations.filter((nation) => !hidden.has(nation))) };
   }, [tagsByBot, tab, state.locks, state.layout, activeLock, activeGroup, allNations, hidden]);
+
+  /** The colours players will see. */
+  const paint = useMemo(
+    () => new Map([...paintNations(state.layout, state.colors)].flatMap(([name, color]) => (tagsByBot.get(name) ?? []).map((tag) => [tag, color] as const))),
+    [state.layout, state.colors, tagsByBot],
+  );
 
   const owners = useMemo(() => nationOwners(state.layout), [state.layout]);
 
@@ -288,6 +301,14 @@ export default function PresetMakerApp({
         });
         return;
       }
+      if (tab === "colors") {
+        if (hidden.has(slot)) {
+          setToast(`${slot} isn't playable in this preset, so players see it grey.`);
+          return;
+        }
+        setState((now) => ({ ...now, colors: colorNations(now.colors, [slot], now.colors[slot] === brush ? null : brush) }));
+        return;
+      }
       if (tab !== "groups") {
         setTab("groups");
         setPanelOpen(true);
@@ -307,13 +328,17 @@ export default function PresetMakerApp({
         };
       });
     },
-    [botByTag, state.mode, state.layout, tab, hidden],
+    [botByTag, state.mode, state.layout, tab, hidden, brush],
   );
 
   const handleModeChange = (next: string) => {
     if (next === state.mode || preset) return;
     const hadContent =
-      state.layout !== null || state.locks.some((group) => group.nations.length > 0) || state.rules !== null || state.mods !== null;
+      state.layout !== null ||
+      Object.keys(state.colors).length > 0 ||
+      state.locks.some((group) => group.nations.length > 0) ||
+      state.rules !== null ||
+      state.mods !== null;
     setState((now) => ({
       ...emptyMaker(next),
       name: now.name,
@@ -325,7 +350,7 @@ export default function PresetMakerApp({
     }));
     setMapNations([]);
     handleHover(null);
-    if (hadContent) setToast("Groups, locks, rules and mods were reset for the new mode.");
+    if (hadContent) setToast("Groups, colours, locks, rules and mods were reset for the new mode.");
   };
 
   const save = async () => {
@@ -419,6 +444,12 @@ export default function PresetMakerApp({
           : `click to lock in ${activeLock.label}`,
       };
     }
+    if (tab === "colors") {
+      if (hidden.has(slot)) return { name, status: "not playable" };
+      const now = state.colors[slot];
+      if (!brush) return { name, status: now ? "click for its normal colour" : "" };
+      return { name, status: now === brush ? "click for its normal colour" : `click to colour it ${colorName(brush).toLowerCase()}` };
+    }
     if (!state.layout) return { name, status: "whole map" };
     const owner = owners.get(slot);
     const where = owner ? `${owner.group.name}${owner.group.enabled ? "" : " (off)"}` : "not playable";
@@ -447,6 +478,8 @@ export default function PresetMakerApp({
             editingTags={editingTags}
             groupTags={groupTags}
             excludedTags={showExcluded ? excludedTags : NO_TAGS}
+            greyTags={tab === "colors" && !showExcluded ? excludedTags : NO_TAGS}
+            paint={paint}
             onNationClick={handleMapClick}
             onNationsChange={setMapNations}
             onHoverChange={handleHover}
@@ -507,6 +540,8 @@ export default function PresetMakerApp({
                 <Legend color={EDITING} label={`Editing: ${activeGroup.name || "Unnamed"}`} />
                 <Legend color={GROUP} label="Other groups" />
               </>
+            ) : tab === "colors" ? (
+              <span>What players see. Reserved nations turn grey.</span>
             ) : state.layout ? (
               <Legend color={GROUP} label="Playable" />
             ) : (
@@ -607,6 +642,9 @@ export default function PresetMakerApp({
                 disabled={false}
               />
             </>
+          )}
+          {tab === "colors" && defaults && (
+            <ColorsTab state={state} update={update} brush={brush} onBrush={setBrush} allNations={allNations} majors={majors} flagOf={flagOf} />
           )}
           {tab === "locks" && defaults && (
             <LocksTab state={state} update={update} allNations={allNations} majors={majors} hidden={hidden} flagOf={flagOf} disabled={false} />

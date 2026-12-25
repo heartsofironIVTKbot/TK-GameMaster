@@ -31,6 +31,7 @@ const DEFAULT_FILL = "#374151";
 const DEFAULT_STROKE = "#101827";
 const HOVER_DEBOUNCE_MS = 80;
 const NONE: readonly string[] = [];
+const AS_IS: ReadonlyMap<string, string> = new Map();
 
 /** Which nations are drawn how (components/nationHighlights.ts). */
 export interface NationMapTags {
@@ -48,6 +49,8 @@ export interface NationMapTags {
   greyTags?: readonly string[];
   /** The yellow glow of a picked nation. */
   selectedTag?: string | null;
+  /** Colours in place of the map file's own, by tag. */
+  paint?: ReadonlyMap<string, string>;
 }
 
 export interface NationMapProps extends NationMapTags {
@@ -79,6 +82,7 @@ export default function NationMap({
   excludedTags = NONE,
   greyTags = NONE,
   selectedTag = null,
+  paint = AS_IS,
   onNationClick,
   onHoverChange,
   focusRequest = null,
@@ -126,11 +130,11 @@ export default function NationMap({
         weight: 0.8,
         lineJoin: "round",
         lineCap: "round",
-        fillColor: props?.color ?? DEFAULT_FILL,
+        fillColor: (props && paint.get(props.tag)) ?? props?.color ?? DEFAULT_FILL,
         fillOpacity: 0.8,
       };
     },
-    [],
+    [paint],
   );
 
   const onEachFeature = useCallback(
@@ -177,8 +181,9 @@ export default function NationMap({
       groupTags,
       excludedTags,
       takenTags: greyTags,
+      paint,
     }),
-    [hover, activeTags, otherTags, editingTags, groupTags, excludedTags, greyTags, selectedTag],
+    [hover, activeTags, otherTags, editingTags, groupTags, excludedTags, greyTags, selectedTag, paint],
   );
 
   const worldWidth = world.maxX - world.minX;

@@ -1,5 +1,6 @@
 // Puts everything together: mod files, state shapes and (when there is one) a
 // save become a finished live map in the shape the site already uses.
+import { TOO_ALIKE } from "../nationColors.ts";
 import { colorDistance, fromHex, hsvToRgb, shade, toHex, type Rgb } from "./colors.ts";
 import { asText } from "./block.ts";
 import { loadDefinitions, plainName, type Definitions, type Ideology } from "./definitions.ts";
@@ -44,6 +45,8 @@ export interface CustomMap {
   resources: Record<string, string>;
   /** State number → its name and owner. Null is empty land. */
   states: Record<string, { name: string; owner: string | null }>;
+  /** Tag → the nations it shares a border with. */
+  neighbors: Record<string, string[]>;
   /** Tag → the capital's place on the map. */
   capitals: Record<string, Point>;
   doubts: Doubt[];
@@ -66,8 +69,6 @@ export interface MapSource {
 export const VOID_TAG = "VOID";
 const VOID_NAME = "Void";
 const VOID_COLOR = "#4b5563";
-/** Below this, two neighbors' colors are too alike to tell apart. */
-const TOO_ALIKE = 45;
 const SUBJECT_SHADE = 0.18;
 const SHADES = [0.14, -0.14, 0.26, -0.26, 0.38, -0.38, 0.5, -0.5];
 const EMPTY_LAND_NAME = /\b(neutral zone|no man'?s land|wasteland|unclaimed|uninhabited|uncolonized|void|empty)\b/i;
@@ -153,7 +154,8 @@ export async function buildCustomMap(source: MapSource, save: SaveData | null, d
 
   const homes = statesFromCapital(nations, data, states);
   const areas = outlineGroups(shape, groupOf);
-  const colors = chooseColors(tags, data, defs, areas, groupOfTag, findNeighbors(shape, groupOf), doubts);
+  const bordering = findNeighbors(shape, groupOf);
+  const colors = chooseColors(tags, data, defs, areas, groupOfTag, bordering, doubts);
   const features: MapFeature[] = [];
   for (const tag of tags) {
     const area = areas.get(groupOfTag.get(tag)!);
@@ -189,6 +191,8 @@ export async function buildCustomMap(source: MapSource, save: SaveData | null, d
     states: Object.fromEntries(
       data.states.map(({ id, owner }) => [id, { name: stateName(states.get(id), id, defs), owner: owner && nations[owner] ? owner : null }]),
     ),
+    // Group 1 is empty land.
+    neighbors: Object.fromEntries(tags.map((tag) => [tag, [...(bordering.get(groupOfTag.get(tag)!) ?? [])].flatMap((group) => tags[group - 2] ?? []).sort()])),
     capitals: placeCapitals(homes, states, source),
     doubts,
     pictures: [...pictures].sort(),

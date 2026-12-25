@@ -347,6 +347,8 @@ test("colors: the game's own, unless neighbors would look the same", async () =>
   assert.equal(color("AAA"), "#c82828");
   assert.equal(color("BBB"), "#283cc8");
   assert.notEqual(color("DDD"), "#2a3ecb", "DDD touches BBB and was nearly the same blue");
+  assert.ok(map.neighbors.DDD.includes("BBB") && map.neighbors.BBB.includes("DDD"), "hosts are warned about neighbors that look alike");
+  assert.ok(Object.values(map.neighbors).flat().every((tag) => map.nations[tag]), "empty land is nobody's neighbor");
   assert.notEqual(color("CCC"), "#0ac80a", "a puppet wears a shade of its overlord's color");
   const parts = [1, 3, 5].map((at) => parseInt(color("CCC").slice(at, at + 2), 16));
   assert.ok(parts[0] > parts[1] * 1.5 && parts[0] > parts[2] * 1.5, `${color("CCC")} is still red`);

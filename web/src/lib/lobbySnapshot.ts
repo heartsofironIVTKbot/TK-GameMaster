@@ -9,12 +9,15 @@ import { ironLegionRequired, ironLegionVerifyUrl, parseRequireIronLegion } from 
 import { lookupMembers } from "@/lib/memberDirectory";
 import { memberRoleIds } from "@/lib/memberRoles";
 import { moderationOptions } from "@/lib/playerIndex";
+import { groupLooks } from "@/lib/nationColors";
+import { plainNote } from "@/lib/plainNote";
+import { presetLooks } from "@/lib/presetStore";
 import { parsePresetData } from "@/lib/presetValidation";
 import type { DirectoryMember } from "@/lib/scheduleTypes";
 import { settingsOf } from "@/lib/serverSettings";
 import { sharedCache } from "@/lib/ttlCache";
 import { vipOpenNations } from "@/lib/vipStatus";
-import type { LobbyReservation } from "@/lib/types";
+import type { LobbyGameLock, LobbyReservation } from "@/lib/types";
 
 /**
  * Lobby state for the live map (GET /api/reserve), built for many viewers
@@ -44,7 +47,11 @@ export interface LobbyGame {
   /** Of the locked nations, the ones VIPs may still reserve. */
   vip_open_regions: string[];
   /** A preset's own nation groups (null = the mode's usual grouping). */
-  nation_layout: { name: string; tiers: { label: string | null; nations: string[] }[] }[] | null;
+  nation_layout: LobbyGameLock["nation_layout"];
+  /** Single nations the preset gives another colour. */
+  nation_colors: LobbyGameLock["nation_colors"];
+  /** The host's note from the announcement. */
+  note: string | null;
   /** Nations the preset leaves out (not playable). */
   layout_disabled_nations: string[];
   /** Draft games: teams, turn and the shared pool (no notes). */
@@ -182,6 +189,9 @@ interface PlayerRow extends RowDataPacket {
 }
 
 function parseGameData(raw: unknown): {
+  preset_id?: unknown;
+  custom_map?: unknown;
+  description?: unknown;
   lockdown?: unknown;
   locked_regions?: unknown;
   nation_layout?: unknown;
@@ -285,6 +295,13 @@ async function buildSnapshot(threadId: string): Promise<LobbySnapshot> {
   const gameData = parseGameData(gameRow?.game_data);
   const draft = gameRow && gameData.is_draft ? await snapshotDraft(gameData, gameRow.mode, guildId) : null;
   const ironlegion = gameRow ? await snapshotIronLegion(gameData.require_ironlegion, guildId) : null;
+  // A custom map has its colours in its own drawing. Without them the map is just its usual self.
+  const looks =
+    typeof gameData.preset_id === "string" && !gameData.custom_map
+      ? await presetLooks(gameData.preset_id, guildId)
+      : null;
+  const layout = parsePresetData({ layout: gameData.nation_layout ?? null }).layout;
+  const marks = layout && looks ? groupLooks(layout, looks.groups) : [];
   return {
     game: gameRow
       ? {
@@ -302,10 +319,13 @@ async function buildSnapshot(threadId: string): Promise<LobbySnapshot> {
           vip_open_regions: vipOpenNations(gameData as Record<string, unknown>),
           // Preset games: the roster follows the preset's groups and leaves
           // its not-playable nations out (set once, at the announcement).
-          nation_layout: parsePresetData({ layout: gameData.nation_layout ?? null }).layout?.map((group) => ({
+          nation_layout: layout?.map((group, index) => ({
             name: group.name,
             tiers: group.tiers.map((tier) => ({ label: tier.label, nations: tier.nations })),
+            ...marks[index],
           })) ?? null,
+          nation_colors: looks?.nations ?? null,
+          note: plainNote(typeof gameData.description === "string" ? gameData.description : null) || null,
           layout_disabled_nations: Array.isArray(gameData.layout_disabled_nations)
             ? gameData.layout_disabled_nations.map(String)
             : [],

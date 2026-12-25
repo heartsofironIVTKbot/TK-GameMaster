@@ -3,6 +3,7 @@
 import { CalendarPlus, Check, CircleAlert, ClipboardList } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { colorName, iconName } from "@/lib/nationColors";
 import { playableNations, type ModeDefaults } from "@/lib/presetTypes";
 import { lockLevelLabel, modeOption } from "@/lib/scheduleOptions";
 import { formatDurationMinutes } from "@/lib/timeEngine";
@@ -36,6 +37,12 @@ export default function SaveTab({
   onGoTo: (tab: MakerTab) => void;
 }) {
   const locks = state.locks.filter((group) => group.nations.length > 0);
+  const looks = (state.layout ?? []).flatMap((group) => {
+    const look = [group.color && colorName(group.color).toLowerCase(), group.icon && `${iconName(group.icon).toLowerCase()} icon`].filter(Boolean).join(", ");
+    return group.enabled && look ? [`${group.name} (${look})`] : [];
+  });
+  const ownColors = Object.keys(state.colors).length;
+  if (ownColors > 0) looks.push(`${ownColors} nation${ownColors === 1 ? "" : "s"} with a colour of ${ownColors === 1 ? "its" : "their"} own`);
   const rules = state.rules ?? defaults?.rules ?? [];
   const mods = state.mods ?? defaults?.mods ?? [];
   const row = (tab: MakerTab, label: string, value: ReactNode) => (
@@ -93,6 +100,7 @@ export default function SaveTab({
               : "The whole map",
           )}
           {state.layout && row("groups", "Not playable", hiddenCount === 0 ? "None" : `${hiddenCount} nation${hiddenCount === 1 ? "" : "s"}`)}
+          {row("colors", "Colours", looks.join("; ") || "The map's own")}
           {row("locks", "Who can reserve", `Majors ${lockLevelLabel(state.majorLevel)}, Minors ${lockLevelLabel(state.minorLevel)}`)}
           {row(
             "locks",
@@ -120,7 +128,7 @@ export default function SaveTab({
           </Link>
           <p className="mt-2 text-[11px] text-ink-500">
             A game copies the preset when it&apos;s scheduled: changing the preset later doesn&apos;t change games already on the
-            calendar.
+            calendar. Only colours and icons follow along, within a minute.
           </p>
         </Section>
       )}

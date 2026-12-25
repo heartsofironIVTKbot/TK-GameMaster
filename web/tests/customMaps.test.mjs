@@ -93,6 +93,22 @@ test("the host starts with every nation playable and the strongest as majors", (
   assert.equal(nations.filter((nation) => nation.major).length, Math.min(7, nations.length));
 });
 
+test("a colour the host picked is on the map players get, and only that one is kept", () =>
+  withStore(async (store) => {
+    const own = new Map(map.map.features.map(({ properties }) => [properties.tag, properties.color]));
+    const paint = (sent, color) => { sent.about.nations[0].color = color; };
+    const { tag } = suggestNations(map)[0];
+    const colored = { ...map, map: finishMap(map, { id: ID, nations: suggestNations(map).map((nation) => (nation.tag === tag ? { ...nation, color: "#30437E" } : nation)) }, new Map()).map };
+    const now = new Map(colored.map.features.map(({ properties }) => [properties.tag, properties.color]));
+    assert.equal(now.get(tag), "#30437E");
+    for (const [other, color] of own) if (other !== tag) assert.equal(now.get(other), color, "the others keep the game's own");
+
+    await save(store, await finished((sent) => paint(sent, "#30437E")));
+    const [listed] = await mapsFor(store, here(HOST), []);
+    assert.deepEqual(listed.nations.filter((nation) => "color" in nation).map((nation) => [nation.tag, nation.color]), [[tag, "#30437E"]], "making it again starts from these");
+    await assert.rejects(save(store, await finished((sent) => paint(sent, "red; }"), "cd".repeat(16)), HOST, Date.now(), "cd".repeat(16)), /color/);
+  }));
+
 test("a map is saved, and players get exactly what was on the host's screen", () =>
   withStore(async (store, { asked, reopen }) => {
     const made = await finished();

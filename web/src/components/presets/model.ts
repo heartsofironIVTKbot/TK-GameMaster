@@ -1,4 +1,4 @@
-import { Check, FileText, Layers, Lock, ScrollText, type LucideIcon } from "lucide-react";
+import { Check, FileText, Layers, Lock, Palette, ScrollText, type LucideIcon } from "lucide-react";
 import { newLockGroup, type LockGroupForm } from "@/components/schedule/setup/model";
 import {
   layoutFromDefaults,
@@ -8,17 +8,19 @@ import {
   type PresetInput,
   type ResourceEntry,
 } from "@/lib/presetTypes";
+import { readColors, type ColorId } from "@/lib/nationColors";
 import type { LockLevel } from "@/lib/scheduleOptions";
 
 /** Form state of the preset maker and how it becomes a saved preset. */
 
-export type MakerTab = "basics" | "groups" | "locks" | "resources" | "save";
+export type MakerTab = "basics" | "groups" | "colors" | "locks" | "resources" | "save";
 
 export const MAKER_TABS: { id: MakerTab; label: string; icon: LucideIcon }[] = [
   { id: "basics", label: "Basics", icon: FileText },
   { id: "groups", label: "Groups", icon: Layers },
+  { id: "colors", label: "Colours", icon: Palette },
   { id: "locks", label: "Locks", icon: Lock },
-  { id: "resources", label: "Rules and mods", icon: ScrollText },
+  { id: "resources", label: "Rules, mods", icon: ScrollText },
   { id: "save", label: "Save", icon: Check },
 ];
 
@@ -33,6 +35,8 @@ export interface MakerState {
   activeGroupId: string | null;
   /** …and the sub-group of it. */
   activeTier: number;
+  /** Nations with a colour of their own. */
+  colors: Record<string, ColorId>;
   majorLevel: LockLevel;
   minorLevel: LockLevel;
   /** Require IronLegion in games made from it; null = the server's setting. */
@@ -53,6 +57,7 @@ export function emptyMaker(mode: string): MakerState {
     layout: null,
     activeGroupId: null,
     activeTier: 0,
+    colors: {},
     majorLevel: "Trusted",
     minorLevel: "All Users",
     ironlegion: null,
@@ -70,6 +75,7 @@ export function makerFromInput(input: PresetInput): MakerState {
   state.shared = input.shared;
   state.layout = input.data.layout ? structuredClone(input.data.layout) : null;
   state.activeGroupId = state.layout?.[0]?.id ?? null;
+  state.colors = { ...input.data.colors };
   state.majorLevel = input.data.major_lock_level;
   state.minorLevel = input.data.minor_lock_level;
   state.ironlegion = input.data.require_ironlegion ?? null;
@@ -107,8 +113,20 @@ export function makerToInput(state: MakerState): PresetInput {
       rules: state.rules,
       mods: state.mods,
       require_ironlegion: state.ironlegion,
+      // Always in the same order: taking a colour off and putting it back is no change.
+      ...(Object.keys(state.colors).length > 0 && { colors: readColors(state.colors) }),
     },
   };
+}
+
+/** Give nations a colour of their own, or (null) their normal one back. */
+export function colorNations(colors: Record<string, ColorId>, nations: readonly string[], color: ColorId | null): Record<string, ColorId> {
+  const next = { ...colors };
+  for (const nation of nations) {
+    if (color) next[nation] = color;
+    else delete next[nation];
+  }
+  return next;
 }
 
 /** Where each nation sits in a custom layout. */

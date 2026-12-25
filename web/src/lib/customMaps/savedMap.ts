@@ -15,6 +15,8 @@ export interface SavedNation {
   name: string;
   playable: boolean;
   major: boolean;
+  /** Only when the host picked another one than the game's. */
+  color?: string;
 }
 
 export interface MapPart {
@@ -117,11 +119,11 @@ const numbers = (value: unknown, most: number) =>
 
 function readNations(value: unknown): SavedNation[] {
   const nations = list(value, MAX_NATIONS).map((entry): SavedNation => {
-    const { tag, name, playable, major } = record(entry);
+    const { tag, name, playable, major, color } = record(entry);
     if (typeof tag !== "string" || !TAG.test(tag)) return refuse("A nation on this map has a tag that can't be used.");
     if (typeof name !== "string" || name !== name.trim() || !name || name.length > MAX_NAME) return refuse(`${tag} needs a name of at most ${MAX_NAME} letters.`);
     if (/_coop|^_FILL_|^Filler/.test(name)) return refuse(`${name} is a name GameMaster keeps for itself.`);
-    return { tag, name, playable: playable === true, major: playable === true && major === true };
+    return { tag, name, playable: playable === true, major: playable === true && major === true, ...(color !== undefined && { color: readColor(color) }) };
   });
   if (new Set(nations.map((nation) => nation.tag)).size !== nations.length) refuse("Two nations on this map have the same tag.");
   const clash = nameClashes(nations)[0];

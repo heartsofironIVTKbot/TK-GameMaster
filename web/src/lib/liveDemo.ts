@@ -1,6 +1,9 @@
 import { demoModerationOptions } from "@/lib/databaseDemo";
 import { demoDraftLobbyListing, demoDraftLobbyState } from "@/lib/gameControlDemo";
 import type { PlayerProfile, ProfileRole } from "@/lib/playerTypes";
+import type { ColorId, GroupLook } from "@/lib/nationColors";
+import { plainNote } from "@/lib/plainNote";
+import type { LobbyGroup } from "@/lib/types";
 import type { DirectoryMember, RequestState, ScheduleRequestStatus } from "@/lib/scheduleTypes";
 
 /**
@@ -77,14 +80,26 @@ interface DemoLobby {
   reservations: Record<string, string>;
   lockedRegions: string[];
   /** Preset games: the preset's playable groups and the nations it leaves out. */
-  layout?: { name: string; tiers: { label: string | null; nations: string[] }[] }[];
+  layout?: LobbyGroup[];
+  colors?: Record<string, ColorId>;
   hidden?: string[];
+  /** The host's note. */
+  note?: string;
 }
 
 /** The preset lobby: Roleplay's standard Majors + Europe only. */
 function demoPresetLobby(): DemoLobby {
   const options = demoModerationOptions();
-  const layout = (options.mode_layouts?.Roleplay ?? []).filter((group) => group.name === "Majors" || group.name === "Europe");
+  const looks: Record<string, GroupLook> = { Majors: { color: "wine", icon: "crown" }, Europe: { color: "steel", icon: "landmark" } };
+  const layout = (options.mode_layouts?.Roleplay ?? [])
+    .filter((group) => looks[group.name])
+    .map((group): LobbyGroup => ({ name: group.name, tiers: group.tiers.map((tier) => ({ label: tier.label ?? null, nations: tier.nations })), ...looks[group.name] }));
+  // One group with sub-headings, the way hosts type them.
+  const majors = layout.find((group) => group.name === "Majors");
+  if (majors) {
+    const nations = majors.tiers.flatMap((tier) => tier.nations);
+    majors.tiers = [{ label: "Experienced players", nations: nations.slice(0, 3) }, { label: "Everyone", nations: nations.slice(3) }];
+  }
   const playable = new Set(layout.flatMap((group) => group.tiers.flatMap((tier) => tier.nations)));
   const lists = options.mode_nations?.Roleplay;
   const hidden = lists ? [...lists.majors, ...lists.minors].filter((name) => !playable.has(name)) : [];
@@ -92,14 +107,16 @@ function demoPresetLobby(): DemoLobby {
     reservations: { "German Reich": DEMO_MEMBERS[2].discord_id, "Kingdom of Italy": DEMO_MEMBERS[6].discord_id },
     lockedRegions: hidden,
     layout,
+    colors: { Germany: "ochre", Hungary: "forest" },
     hidden,
+    note: "**Mods updated:** re-download the Road to 56 collection before joining.\nVoice chat opens 20 minutes early. If your nation is taken, ask for a co-op in the lobby channel and the host will sort it out.\n> No joint-puppet abuse, please.",
   };
 }
 
 function demoLobbyStore(): Record<string, DemoLobby> {
-  const holder = globalThis as { __gmLiveDemoLobbiesV2?: Record<string, DemoLobby> };
-  if (!holder.__gmLiveDemoLobbiesV2) {
-    holder.__gmLiveDemoLobbiesV2 = {
+  const holder = globalThis as { __gmLiveDemoLobbiesV3?: Record<string, DemoLobby> };
+  if (!holder.__gmLiveDemoLobbiesV3) {
+    holder.__gmLiveDemoLobbiesV3 = {
       [DEMO_LOBBY_ID]: {
         reservations: {
           "German Reich": DEMO_MEMBERS[1].discord_id,
@@ -125,7 +142,7 @@ function demoLobbyStore(): Record<string, DemoLobby> {
       [DEMO_PRESET_LOBBY_ID]: demoPresetLobby(),
     };
   }
-  return holder.__gmLiveDemoLobbiesV2;
+  return holder.__gmLiveDemoLobbiesV3;
 }
 
 /** Lobby list (the in-progress game last: players can ask to hot-join it). */
@@ -183,6 +200,8 @@ export function demoLobbyState(threadId: string) {
       locked_regions: lobby.lockedRegions,
       vip_open_regions: [],
       nation_layout: lobby.layout ?? null,
+      nation_colors: lobby.colors ?? null,
+      note: plainNote(lobby.note) || null,
       layout_disabled_nations: lobby.hidden ?? [],
       // The open preview lobby shows the map's IronLegion prompt (no real server to link to).
       ironlegion: threadId === DEMO_LOBBY_ID ? { verify_url: null } : null,

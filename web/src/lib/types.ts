@@ -2,6 +2,7 @@
 
 import type { DrawnMap } from "@/lib/customMaps/gameMap";
 import type { LobbyDraft } from "@/lib/draft";
+import type { ColorId, GroupLook } from "@/lib/nationColors";
 import type { MapVersion } from "@/lib/mapVersions";
 
 export interface NationFeatureProps {
@@ -102,6 +103,12 @@ export interface MeProfile {
  */
 export type SelectionKind = "pending" | "self" | "locked" | "coop";
 
+/** One of a preset's nation groups, with the colour and icon it has in the preset. */
+export interface LobbyGroup extends GroupLook {
+  name: string;
+  tiers: { label: string | null; nations: string[] }[];
+}
+
 /** Host lock state of the active lobby (from the bot's game document). */
 export interface LobbyGameLock {
   /** Global lockdown: no new claims at all. */
@@ -111,7 +118,11 @@ export interface LobbyGameLock {
   /** Of those, the nations VIPs may still reserve. */
   vip_open_regions?: string[];
   /** A preset's own nation groups (bot names); absent = the mode's usual grouping. */
-  nation_layout?: { name: string; tiers: { label: string | null; nations: string[] }[] }[] | null;
+  nation_layout?: LobbyGroup[] | null;
+  /** The preset's colours for single nations (bot names; lib/nationColors.ts). */
+  nation_colors?: Record<string, ColorId> | null;
+  /** What the host wrote for the announcement, as plain text. */
+  note?: string | null;
   /** Nations the preset leaves out: not playable, so not listed at all. */
   hidden_nations?: string[];
   /** Draft games: teams, whose turn, and the shared sign-up pool. */

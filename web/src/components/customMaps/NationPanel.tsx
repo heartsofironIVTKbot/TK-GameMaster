@@ -2,11 +2,13 @@
 
 import { ArrowLeft, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, type ReactNode } from "react";
+import ColorPicker from "@/components/ColorPicker";
 import NationFacts from "@/components/NationFacts";
 import { Toggle } from "@/components/schedule/ui";
 import type { ResourceInfo } from "@/data/resources";
 import { placeholderFlag, placeholderPortrait, type CountryScenarioData, type IdeologyInfo } from "@/data/scenarioData";
 import { Note } from "./parts";
+import { andList } from "./words";
 import { usePictures } from "./pictures";
 import type { MadeMap, MapMaker } from "./useMapMaker";
 
@@ -81,13 +83,24 @@ export default function NationPanel({ maker, made, tag, onBack }: { maker: MapMa
     };
   }, [raw, nation, tag, pictures]);
   const doubts = made.map.doubts.filter((doubt) => doubt.tag === tag);
-  const set = (patch: { playable?: boolean; major?: boolean }) => maker.choose(new Set([tag]), patch);
+  const set = (patch: Parameters<MapMaker["choose"]>[1]) => maker.choose(new Set([tag]), patch);
+  const alike = choice?.color ? maker.alikeIn(tag, choice.color) : [];
   return (
     <NationSheet name={choice?.name ?? nation.name} flagUrl={scenario.flagUrl} scenario={scenario} ideologies={made.scenario.ideologies} resources={made.scenario.resources} onBack={onBack}>
       {choice && (
         <div className="gm-cut space-y-3 bg-ink-900 p-3.5 [--cut:10px]">
           <Toggle checked={choice.playable} onChange={(playable) => set({ playable })} label="Playable" description={choice.playable ? "Players can reserve it." : "On the map, but greyed out."} />
           <Toggle checked={choice.major} onChange={(major) => set({ major })} label="Major" description="Listed first, and follows the rules for majors." />
+          <div className="border-t border-ink-800 pt-3">
+            <p className="mb-2 text-[13px] font-semibold text-ink-100">Colour on the map</p>
+            <ColorPicker label={choice.name} value={choice.color ?? null} onChange={(color) => set({ color })} normal="Game's own colour" own />
+            {alike.length > 0 && (
+              <p role="status" className="mt-2 flex items-start gap-2 text-xs text-yellow-200">
+                <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                Almost the same as its neighbour{alike.length === 1 ? "" : "s"} {andList(alike)}.
+              </p>
+            )}
+          </div>
         </div>
       )}
       {doubts.length > 0 && (

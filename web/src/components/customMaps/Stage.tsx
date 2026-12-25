@@ -4,19 +4,21 @@ import L from "leaflet";
 import { FileUp, Map as MapIcon, Maximize, Minus, Plus, TriangleAlert } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CircleMarker, useMap } from "react-leaflet";
+import ColorPicker from "@/components/ColorPicker";
 import NationMap from "@/components/NationMap";
 import { OCEAN } from "@/components/MapViewer";
 import HostLockMap from "@/components/schedule/HostLockMap";
 import { Segmented } from "@/components/schedule/ui";
 import type { ListedMap } from "@/lib/customMaps/savedMap";
+import { NATION_COLORS } from "@/lib/nationColors";
 import type { NationFeatureProps } from "@/lib/types";
 import { PickButton, WorkBar } from "./parts";
 import { scenarioOfSaved } from "./SavedMapPanel";
 import type { MadeMap, MapMaker } from "./useMapMaker";
-import { count, gameDay } from "./words";
+import { andList, count, gameDay } from "./words";
 
 /** What a click on the map does. */
-export type Tool = "look" | "playable" | "major";
+export type Tool = "look" | "playable" | "major" | "color";
 
 const NO_TAGS: readonly string[] = [];
 const nothing = () => {};
@@ -145,8 +147,11 @@ export default function Stage({
   /** What sits along the bottom edge. */
   children?: ReactNode;
 }) {
-  const { made, nations, choose, work } = maker;
+  const { made, nations, choose, alikeIn, work } = maker;
   const [hovered, setHovered] = useState<NationFeatureProps | null>(null);
+  /** What the Colour tool gives. Null: the game's own again. */
+  const [brush, setBrush] = useState<string | null>(NATION_COLORS[0].hex);
+  const [painted, setPainted] = useState<string | null>(null);
   const shown = viewing ? viewing.nations : nations;
   const hoverHere = hovered && shown.find((nation) => nation.tag === hovered.tag);
 
@@ -154,14 +159,20 @@ export default function Stage({
     ({ tag }: NationFeatureProps) => {
       const nation = nations.find((entry) => entry.tag === tag);
       if (tool === "look" || viewing || !nation) onSelect(tag);
-      else choose(new Set([tag]), tool === "playable" ? { playable: !nation.playable } : { major: !nation.major });
+      else if (tool === "color") {
+        choose(new Set([tag]), { color: nation.color === brush ? null : brush });
+        setPainted(tag);
+      } else choose(new Set([tag]), tool === "playable" ? { playable: !nation.playable } : { major: !nation.major });
     },
-    [nations, tool, viewing, choose, onSelect],
+    [nations, tool, brush, viewing, choose, onSelect],
   );
   const offTags = useMemo(() => shown.filter((nation) => !nation.playable).map((nation) => nation.tag), [shown]);
   const majorTags = useMemo(() => shown.filter((nation) => nation.major).map((nation) => nation.tag), [shown]);
+  const paint = useMemo(() => new Map(viewing ? [] : nations.flatMap(({ tag, color }) => (color ? [[tag, color] as const] : []))), [viewing, nations]);
   const drawing = {
-    greyTags: offTags,
+    paint,
+    // Every nation can get a colour, so all of them show it.
+    greyTags: tool === "color" && !viewing ? NO_TAGS : offTags,
     groupTags: tool === "major" && !viewing ? majorTags : NO_TAGS,
     selectedTag: selected,
     onNationClick: click,
@@ -173,8 +184,12 @@ export default function Stage({
   if (hoverHere) {
     if (viewing || tool === "look") hint = hoverHere.major ? "Major" : hoverHere.playable ? "" : "Not playable";
     else if (tool === "playable") hint = hoverHere.playable ? "Click to make it not playable" : "Click to make it playable";
+    else if (tool === "color") hint = hoverHere.color && (!brush || hoverHere.color === brush) ? "Click for the game's own colour" : brush ? "Click to give it this colour" : "";
     else hint = hoverHere.major ? "Click: no longer a major" : "Click to make it a major";
   }
+  // The last one painted, when it can hardly be told from a neighbour now.
+  const last = tool === "color" ? nations.find((nation) => nation.tag === painted && nation.color) : undefined;
+  const alike = last ? alikeIn(last.tag, last.color ?? null) : [];
   return (
     <section aria-label="Map" data-tour="maps.stage" className="absolute inset-0 overflow-hidden" style={{ background: OCEAN }}>
       <BlankWorld />
@@ -197,21 +212,36 @@ export default function Stage({
         <div className="pointer-events-none absolute left-3 right-14 top-3 z-[940] flex flex-wrap items-center gap-2 *:pointer-events-auto">
           <div data-tour="maps.tools" className="gm-cut flex items-center gap-2.5 bg-ink-950 py-1 pl-3 pr-1 text-xs text-ink-300 [--cut:9px]">
             <span className="hidden whitespace-nowrap xl:inline">Clicking a nation</span>
-            <div className="w-[270px]">
+            <div className="w-[min(340px,calc(100vw-90px))]">
               <Segmented<Tool>
                 ariaLabel="What clicking a nation does" size="sm" value={tool} onChange={onTool}
                 options={[
                   { value: "look", label: "Opens it" },
                   { value: "playable", label: "Playable" },
                   { value: "major", label: "Major" },
+                  { value: "color", label: "Colour" },
                 ]}
               />
             </div>
           </div>
-          {(offTags.length > 0 || tool === "major") && (
+          {tool !== "color" && (offTags.length > 0 || tool === "major") && (
             <div className="gm-cut flex h-10 items-center gap-4 bg-ink-950 px-3 text-xs text-ink-300 [--cut:9px]">
               {offTags.length > 0 && <Legend color="#6b7280" label="Not playable" />}
               {tool === "major" && <Legend color="#3cc4ff" label="Major" />}
+            </div>
+          )}
+          {tool === "color" && (
+            // The rest of its line belongs to the map: clicks go through.
+            <div className="pointer-events-none! basis-full">
+              <div className="gm-cut pointer-events-auto w-[min(330px,100%)] bg-ink-950 p-2.5 [--cut:9px]">
+                <ColorPicker label="nations you click" value={brush} onChange={setBrush} normal="Game's own colour" own />
+                {last && alike.length > 0 && (
+                  <p role="status" className="mt-2 flex items-start gap-2 text-xs text-yellow-200">
+                    <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    {last.name} now looks almost the same as its neighbour{alike.length === 1 ? "" : "s"} {andList(alike)}.
+                  </p>
+                )}
+              </div>
             </div>
           )}
         </div>
