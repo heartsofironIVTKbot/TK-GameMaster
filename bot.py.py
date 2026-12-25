@@ -32047,9 +32047,11 @@ def _ticket_game_branch(mode: str) -> str:
     return cfg.get("branch") or ("HIST" if "Historical" in str(mode or "") else "RP")
 
 
-async def _ticket_recent_games(branch: str) -> list[dict]:
-    """Up to 25 played games of a branch, newest first (last 30 days)."""
-    games = await _load_games_resilient()
+def _ticket_recent_games(branch: str) -> list[dict]:
+    """Up to 25 played games of a branch, newest first (last 30 days). From
+    memory: a click has to be answered within 3 seconds, and loading every
+    game from the database can take longer."""
+    games = get_cached_games_data()
     since = time.time() - 30 * 86400
     out = []
     for key, game in (games or {}).items():
@@ -32107,7 +32109,7 @@ class TicketGameRouter(discord.ui.View):
 
     def _picker(self, branch: str):
         async def callback(interaction: discord.Interaction):
-            games = await _ticket_recent_games(branch)
+            games = _ticket_recent_games(branch)
             if not games:
                 return await self.next_step(interaction, None)
             view = discord.ui.View(timeout=TICKET_FLOW_TIMEOUT)
