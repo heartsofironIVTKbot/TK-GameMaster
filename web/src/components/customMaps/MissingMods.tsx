@@ -44,6 +44,7 @@ function standing({ name, steam, entry, several }: MissingMod, { missing, busy, 
     }
     default:
   }
+  if (isAbsent(name) && steam === "none") return { tone: "bad", text: "It isn't among your Steam mods, and Steam shows no mod with this name. If you have it somewhere else, pick its folder." };
   if (isAbsent(name)) return { tone: "bad", text: "It isn't among your Steam mods. Subscribe to it on Steam, open the game's launcher until it has loaded, then add it." };
   if (steam === "asking") return { tone: "work", text: "Looking it up on Steam" };
   if (steam === "none") return { tone: "plain", text: "Not in GameMaster yet, and Steam shows no mod with this name." };
