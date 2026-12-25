@@ -36,10 +36,12 @@ interface Conversion {
   /** Small pictures too: focus icons come by the thousand, and look the same
    * at less than half the size. */
   compressAll?: boolean;
+  /** Small pictures side by side, to be cut later: at full size, unharmed. */
+  strip?: boolean;
 }
 
 /** Null when the picture is damaged. */
-export async function convertPicture(bytes: Uint8Array, { width, frames = 1, compressAll = false }: Conversion = {}): Promise<Blob | null> {
+export async function convertPicture(bytes: Uint8Array, { width, frames = 1, compressAll = false, strip = false }: Conversion = {}): Promise<Blob | null> {
   const picture = readPicture(bytes, frames);
   if (!picture) return null;
   let image: ImageData | ImageBitmap;
@@ -53,7 +55,7 @@ export async function convertPicture(bytes: Uint8Array, { width, frames = 1, com
     image = new ImageData(picture.pixels.data, picture.pixels.width, picture.pixels.height);
   }
   const longest = Math.max(image.width, image.height);
-  const scale = width && image.width < width ? width / image.width : Math.min(1, LARGEST_PICTURE / longest);
+  const scale = width && image.width < width ? width / image.width : strip ? 1 : Math.min(1, LARGEST_PICTURE / longest);
   if (scale !== 1 && image instanceof ImageData) image = await createImageBitmap(image);
 
   const easel = takeEasel(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)));
@@ -66,7 +68,7 @@ export async function convertPicture(bytes: Uint8Array, { width, frames = 1, com
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       image.close();
     }
-    return await canvas.convertToBlob({ type: "image/webp", quality: longest <= LOSSLESS_UP_TO && !width && !compressAll ? 1 : 0.9 });
+    return await canvas.convertToBlob({ type: "image/webp", quality: strip || (longest <= LOSSLESS_UP_TO && !width && !compressAll) ? 1 : 0.9 });
   } finally {
     free.push(easel);
   }

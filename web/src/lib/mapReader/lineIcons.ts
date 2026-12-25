@@ -17,7 +17,15 @@ function first(names: readonly string[], defs: Definitions): string {
   return "";
 }
 
-const words = (names: string) => names.split(" ");
+/** Every icon named in this file. No text of a mod may mention them, so the
+ * mod library has to be told to keep them. */
+export const OWN_ICONS = new Set<string>();
+
+function words(names: string): string[] {
+  const list = names.split(" ");
+  for (const name of list) OWN_ICONS.add(name);
+  return list;
+}
 
 const RESEARCH = words("research_bonus_texticon research_speed_texticon research_icon");
 const INDUSTRY = words("industry_texticon civ_factory");

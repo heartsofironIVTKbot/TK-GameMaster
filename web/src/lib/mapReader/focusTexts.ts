@@ -110,6 +110,18 @@ export async function openFocusSource(files: GameFiles, withGains = false): Prom
   return { trees, look, ...(withGains && { sequels: await loadSequels(files, look.scriptedEffects) }) };
 }
 
+/** The pictures under the names of these trees' focuses. */
+export function platesOf(nations: readonly Pick<NationFocuses, "focuses">[], { trees }: FocusSource, defs: Definitions): MapFocuses["plates"] {
+  const used = new Set([USUAL_PLATES, ...nations.flatMap(({ focuses }) => focuses.map(({ plate }) => plate ?? USUAL_PLATES))]);
+  const picture = (sprite: string) => pictureOf([sprite], defs);
+  return Object.fromEntries(
+    [...used].sort().flatMap((name) => {
+      const set = trees.plates.get(name);
+      return set ? [[name, { open: picture(set.open), closed: picture(set.closed), done: picture(set.done) }]] : [];
+    }),
+  );
+}
+
 /** The focus trees of a whole map. */
 export interface MapFocuses {
   /** Tag → its tree. Nations without one are left out. */
@@ -120,31 +132,35 @@ export interface MapFocuses {
   plates: Record<string, Plates<string | null>>;
 }
 
-/** Every nation's tree on a map made from `source`. Takes the same save and
- * date as buildCustomMap, so the two always belong together. */
-export async function readMapFocuses(source: MapSource, focuses: FocusSource, save: SaveData | null, date: string): Promise<MapFocuses> {
+/** One nation's tree after the other: all of a big mod's at once take more
+ * memory than a browser tab should. Takes the same save and date as
+ * buildCustomMap, so the two always belong together. `total`: how many nations
+ * will be looked at. */
+export async function eachNation(
+  source: MapSource, focuses: FocusSource, save: SaveData | null, date: string,
+): Promise<{ total: number; trees: Iterable<[tag: string, tree: NationFocuses | null]> }> {
   const { files, defs } = source;
   const states = await loadStates(files, save?.date ?? date);
   const data = save ?? (await readStartOfGame(files, defs, states, date)).save;
   const reader = new FocusReader(focuses, defs, data, states, await loadGround(files, states));
+  function* read(): Iterable<[string, NationFocuses | null]> {
+    for (const tag of [...data.countries.keys()].sort()) yield [tag, reader.read(data.countries.get(tag)!)];
+  }
+  return { total: data.countries.size, trees: read() };
+}
+
+/** Every nation's tree on a map made from `source`. */
+export async function readMapFocuses(source: MapSource, focuses: FocusSource, save: SaveData | null, date: string): Promise<MapFocuses> {
   const nations: Record<string, NationFocuses> = {};
   const icons = new Set<string>();
-  for (const tag of [...data.countries.keys()].sort()) {
-    const tree = reader.read(data.countries.get(tag)!);
+  for (const [tag, tree] of (await eachNation(source, focuses, save, date)).trees) {
     if (!tree) continue;
     nations[tag] = tree;
     for (const { icon, alternate, overlay } of tree.focuses) for (const picture of [icon, alternate, overlay]) if (picture) icons.add(picture);
     if (tree.alternates?.icon) icons.add(tree.alternates.icon);
   }
-  const used = new Set([USUAL_PLATES, ...Object.values(nations).flatMap((nation) => nation.focuses.map(({ plate }) => plate ?? USUAL_PLATES))]);
-  const plates: MapFocuses["plates"] = {};
-  for (const name of [...used].sort()) {
-    const set = focuses.trees.plates.get(name);
-    if (!set) continue;
-    const picture = (sprite: string) => pictureOf([sprite], defs);
-    plates[name] = { open: picture(set.open), closed: picture(set.closed), done: picture(set.done) };
-    for (const path of Object.values(plates[name])) if (path) icons.add(path);
-  }
+  const plates = platesOf(Object.values(nations), focuses, source.defs);
+  for (const set of Object.values(plates)) for (const path of Object.values(set)) if (path) icons.add(path);
   return { nations, icons: [...icons].sort(), plates };
 }
 

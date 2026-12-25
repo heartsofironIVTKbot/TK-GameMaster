@@ -100,8 +100,8 @@ server only for now (`CUSTOM_MAPS_GUILD_ID`).
   files stay 60 days for the games that have it.
 - Names that could be mistaken for each other get their tag: "China (CHI)".
 - Not possible yet on a custom map: the Casino, drafts, Wanted.
-- A saved map is about 0.3 MB plus 1-2 MB of pictures. Room: 7.5 GB for mods and
-  1.5 GB for maps, inside the free 10 GB. Reads go through a memory cache, so
+- A saved map is about 0.3 MB plus 1-4 MB of pictures and 1-18 MB of focus
+  trees. Room: 6.5 GB for mods and 2.5 GB for maps, inside the free 10 GB. Reads go through a memory cache, so
   players opening a map don't use up the free daily allowance.
 - Code: `web/src/lib/customMaps/`, `/api/custom-maps`; in the bot `_nation_mode`
   and `_web_parse_custom_map`. The games table itself is unchanged: the map is one
@@ -219,8 +219,7 @@ the live site.
    12 spirits changed") and they press Publish.
 5. Scheduled games keep the version they started with unless the host switches.
 
-Focus trees aren't shown on the map, so an update that only adds one changes
-nothing here. Step 3 needs a person because Steam has no free way for the bot to
+A saved map keeps the focus trees of the day it was made. Step 3 needs a person because Steam has no free way for the bot to
 download the mod itself. Optional later: a small helper on Niko's PC that does
 steps 3-4 whenever the PC is on. Mods hidden on Steam can't be watched
 ("Europe vs Africa" is one), so those are updated by hand.

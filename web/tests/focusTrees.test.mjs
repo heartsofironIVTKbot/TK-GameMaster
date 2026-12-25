@@ -7,9 +7,8 @@ import { holds } from "../src/lib/mapReader/conditions.ts";
 import { openMapSource, startOf } from "../src/lib/mapReader/customMap.ts";
 import { openFocusSource, readMapFocuses } from "../src/lib/mapReader/focusTexts.ts";
 import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
-import { EVENT_WANT, trimEvents } from "../src/lib/mapReader/lookups.ts";
 import { readSave } from "../src/lib/mapReader/saveData.ts";
-import { parseText, parseTextString, writeText } from "../src/lib/mapReader/textFormat.ts";
+import { parseTextString, writeText } from "../src/lib/mapReader/textFormat.ts";
 import { makePack, openPack, planFocusPack, planPack, withFocuses } from "../src/lib/modLibrary/modPack.ts";
 import { baseGame, memoryFolder, saveText, tga, toBytes } from "./support/fakeGame.mjs";
 
@@ -409,13 +408,6 @@ country_event = { id = alpha.2 hidden = yes title = { text = "a \\"quoted\\" one
 test("text written back is read the same", () => {
   const text = 'a = b "c d" = { 1 2 3 } e > 5 f = { g = "h \\"i\\" \\\\" { } } a = c';
   assert.deepEqual(parseTextString(writeText(parseTextString(text))), parseTextString(text));
-  const trimmed = trimEvents(toBytes(EVENTS));
-  assert.deepEqual(parseText(trimmed, EVENT_WANT), parseTextString(EVENTS, EVENT_WANT));
-  assert.equal(/political|option|long|ok/.test(Buffer.from(trimmed).toString()), false);
-  // Of the options, only those a tree names.
-  const more = EVENTS.replace("option =", "option = { name = alpha.1.b add_stability = 0.1 } option =");
-  const kept = parseText(trimEvents(toBytes(more), new Set(["alpha.1.b"]))).values[1];
-  assert.deepEqual(kept.blocks("option").map((option) => [option.text("name"), option.text("add_stability")]), [["alpha.1.b", "0.1"]]);
 });
 
 async function copyOf(folder, plan) {
@@ -458,7 +450,9 @@ test("trees are kept apart from the mod's own copy", async () => {
   const [mod, trees] = await prints({});
   assert.notEqual(mod, trees);
   // Copies in the library from before there were trees stay as they are.
-  assert.deepEqual(await prints({ "events/alpha.txt": EVENTS.replace("political_power = 5", "political_power = 6") }), [mod, trees], "nothing a tooltip shows");
+  const [sameAgain, otherEvents] = await prints({ "events/alpha.txt": EVENTS.replace("political_power = 5", "political_power = 6") });
+  assert.equal(sameAgain, mod);
+  assert.notEqual(otherEvents, trees, "what a focus leads to is part of its tree");
   const [sameMod, otherTrees] = await prints({ "common/national_focus/alpha.txt": "focus_tree = { id = new }" });
   assert.equal(sameMod, mod);
   assert.notEqual(otherTrees, trees);

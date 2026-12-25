@@ -12,7 +12,7 @@ import { finishMap, packPictures, suggestNations } from "../src/lib/customMaps/f
 import { canPlayCustomMaps, drawnMap, nationLists, readGameMap, slotOnMap } from "../src/lib/customMaps/gameMap.ts";
 import { nameClashes, uniqueNames } from "../src/lib/customMaps/nationNames.ts";
 import { forGame, MAX_NATIONS, pictureAddress } from "../src/lib/customMaps/savedMap.ts";
-import { acceptMap, acceptPictures, mapsFor, retireMap, tidyMaps } from "../src/lib/customMaps/savedMapRequests.ts";
+import { acceptMap, acceptPart, mapsFor, retireMap, tidyMaps } from "../src/lib/customMaps/savedMapRequests.ts";
 import { LocalShelf, SavedMapStore } from "../src/lib/customMaps/savedMapStore.ts";
 import { buildCustomMap, openMapSource } from "../src/lib/mapReader/customMap.ts";
 import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
@@ -25,6 +25,8 @@ const HOST = { id: "1", name: "Niko", guildId: "10" };
 const OTHER = { id: "2", name: "Someone", guildId: "20" };
 const here = (person, isStaff = false) => ({ ...person, isStaff });
 const ID = "ab".repeat(16);
+/** Only asked for the icons of focus trees; customMapTrees.test.mjs has some. */
+const LIBRARY = { versions: async () => [] };
 
 const webp = (size) => {
   const bytes = new Uint8Array(size);
@@ -60,8 +62,8 @@ async function withStore(work) {
 }
 
 async function save(store, { files, body }, person = HOST, now = Date.now(), id = ID) {
-  for (const [name, blob] of files) await acceptPictures(store, person, new UploadMeter(), id, name, new Uint8Array(await blob.arrayBuffer()));
-  return acceptMap(store, person, body, now);
+  for (const [name, blob] of files) await acceptPart(store, person, new UploadMeter(), id, name, new Uint8Array(await blob.arrayBuffer()));
+  return acceptMap(store, LIBRARY, person, body, now);
 }
 
 test("names that could be mistaken for each other get their tag", () => {
@@ -128,16 +130,16 @@ test("a saved map can't be replaced", () =>
   withStore(async (store) => {
     const made = await finished();
     await save(store, made);
-    await assert.rejects(acceptMap(store, OTHER, made.body), { status: 409 });
-    await assert.rejects(acceptPictures(store, OTHER, new UploadMeter(), ID, "pictures-0", webp(20)), { status: 409 });
+    await assert.rejects(acceptMap(store, LIBRARY, OTHER, made.body), { status: 409 });
+    await assert.rejects(acceptPart(store, OTHER, new UploadMeter(), ID, "pictures-0", webp(20)), { status: 409 });
   }));
 
 test("only sound maps are taken", () =>
   withStore(async (store) => {
     const refused = async (what, change, message) => {
       const { files, body } = await finished(change);
-      for (const [name, blob] of files) await acceptPictures(store, HOST, new UploadMeter(), ID, name, new Uint8Array(await blob.arrayBuffer()));
-      await assert.rejects(acceptMap(store, HOST, body), (error) => error.status === 400 && message.test(error.message), what);
+      for (const [name, blob] of files) await acceptPart(store, HOST, new UploadMeter(), ID, name, new Uint8Array(await blob.arrayBuffer()));
+      await assert.rejects(acceptMap(store, LIBRARY, HOST, body), (error) => error.status === 400 && message.test(error.message), what);
     };
     const first = (sent) => Object.values(sent.scenario.nations)[0];
     await refused("a picture from elsewhere", (sent) => (first(sent).flagUrl = "https://example.com/x.png"), /picture/);
@@ -152,7 +154,7 @@ test("only sound maps are taken", () =>
     await refused("a world without a size", (sent) => (sent.map.world_bounds = [0, 0, 0, 512]), /damaged/);
     await refused("a resource in a strange color", (sent) => (Object.values(sent.scenario.resources)[0].color = "red;"), /color/);
     await refused("too many nations", (sent) => (sent.about.nations = Array.from({ length: MAX_NATIONS + 1 }, (_, n) => ({ tag: `A${n}`, name: `N${n}`, playable: true }))), /damaged/);
-    await assert.rejects(acceptMap(store, HOST, new Uint8Array([1, 2, 3])), { status: 400 });
+    await assert.rejects(acceptMap(store, LIBRARY, HOST, new Uint8Array([1, 2, 3])), { status: 400 });
     assert.deepEqual(await store.all(), []);
   }));
 
@@ -165,7 +167,7 @@ test("unknown fields and missing pictures", () =>
     await save(store, extra);
     assert.doesNotMatch(gunzipSync(await store.file(ID, "nations")).toString(), /html|<script/);
     const other = await finished(() => {}, "cd".repeat(16));
-    await assert.rejects(acceptMap(store, HOST, other.body), { status: 409 }, "its pictures never arrived");
+    await assert.rejects(acceptMap(store, LIBRARY, HOST, other.body), { status: 409 }, "its pictures never arrived");
   }));
 
 test("who sees and removes a map", () =>

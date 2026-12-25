@@ -30,13 +30,12 @@ export async function fetchLibrary(): Promise<LibraryMod[]> {
   return (await readAnswer<{ mods: LibraryMod[] }>(await fetch("/api/mod-library", { cache: "no-store" }))).mods;
 }
 
-export async function sendPart(address: string, part: Blob): Promise<void> {
+export async function sendPart<T>(address: string, part: Blob): Promise<T> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await part.arrayBuffer()));
   const sha256 = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   for (let attempt = 1; ; attempt++) {
     try {
-      await readAnswer(await fetch(address, { method: "PUT", body: part, headers: { "x-sha256": sha256 } }));
-      return;
+      return await readAnswer<T>(await fetch(address, { method: "PUT", body: part, headers: { "x-sha256": sha256 } }));
     } catch (error) {
       if (attempt === TRIES || isFinal(error)) throw error;
       await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
@@ -98,11 +97,11 @@ export async function addToLibrary(
   versions = [version, ...versions];
   const done = { known: same !== undefined, version };
   try {
-    const { fingerprint, filesDate } = await reader.planPack(folder, true);
+    const { fingerprint, filesDate, whole } = await reader.planPack(folder, true);
     const before = version.focuses;
     // They can have changed on their own, or be missing from an older copy.
     if (before && before.fingerprint !== fingerprint && filesDate < before.filesDate) return { ...done, trees: "older" };
-    const focuses = { fingerprint, files: await store(fingerprint, "Focus trees, saving to the library"), filesDate };
+    const focuses = { fingerprint, files: await store(fingerprint, "Focus trees, saving to the library"), filesDate, whole };
     const after = await list({ ...pack, filesDate: Math.max(pack.filesDate, filesDate) }, files, focuses);
     if (after.focuses?.fingerprint !== fingerprint) return { ...done, version: after, trees: "older" };
     return { ...done, version: after, trees: before?.fingerprint === fingerprint ? "same" : "added" };

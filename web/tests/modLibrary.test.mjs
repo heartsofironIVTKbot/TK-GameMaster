@@ -529,15 +529,15 @@ for (const kind of ["folder", "bucket"]) test(`tidying removes what is left over
   const left = async () => [...new Set((await store.parts()).map((part) => part.fingerprint[0]))].sort().join("");
   const putAt = (await store.parts())[0].putAt;
 
-  assert.deepEqual(await tidyLibrary(store, putAt + 1000), []);
+  assert.deepEqual(await tidyLibrary(store, new Set(), putAt + 1000), []);
   assert.equal(await left(), "1234abcdef", "someone may still be sending f");
   assert.equal((await store.versions()).find((entry) => entry.fingerprint[0] === "e").focuses, undefined, "so that they can be sent again");
-  assert.deepEqual(await tidyLibrary(store, putAt + 2 * 86400_000), []);
+  assert.deepEqual(await tidyLibrary(store, new Set(), putAt + 2 * 86400_000), []);
   assert.equal(await left(), "1234abcde");
 
   const real = store.parts.bind(store);
   store.parts = async () => (await real()).map((part) => ({ ...part, size: part.fingerprint[0] === "e" ? LIBRARY_LIMIT : part.size }));
-  const removed = await tidyLibrary(store, putAt + 2 * 86400_000);
+  const removed = await tidyLibrary(store, new Set(), putAt + 2 * 86400_000);
   assert.deepEqual(removed.map((entry) => entry.fingerprint[0]), ["a", "b"], "the two newest of a mod always stay");
   assert.equal(await left(), "24cde", "c still has the trees it shared with b, d only its newest");
   assert.deepEqual((await store.versions()).map((entry) => entry.fingerprint[0]).sort(), ["c", "d", "e"]);

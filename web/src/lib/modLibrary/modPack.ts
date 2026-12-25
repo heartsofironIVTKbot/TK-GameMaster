@@ -11,7 +11,7 @@
 // and a map loads without them.
 import { loadSprites } from "../mapReader/definitions.ts";
 import { cleanPath, GameFiles, readModInfo, type SourceFolder } from "../mapReader/gameFiles.ts";
-import { NAMES_OPTIONS, optionsNamedIn, trimEvents } from "../mapReader/lookups.ts";
+import { OWN_ICONS } from "../mapReader/lineIcons.ts";
 import { PART_SIZE } from "./libraryTypes.ts";
 
 /** Raised whenever packs made earlier would no longer be good enough. */
@@ -27,6 +27,9 @@ export interface PackInfo {
   isGame: boolean;
   /** Set on a pack that only holds the mod's focus trees. */
   kind?: "focuses";
+  /** Of focus trees: with every event in full, and the small icons inside
+   * texts. Without them nobody can tell what a path leads to. */
+  whole?: true;
   /** The same for everyone who has this exact version of the mod. */
   fingerprint: string;
 }
@@ -45,8 +48,9 @@ interface PackHeader extends PackInfo {
  * not, so this is how to find out that the library already has it. */
 export interface PackPlan extends PackInfo {
   texts: { path: string; hash: string; bytes: Uint8Array }[];
-  /** `frames`: an animated one, with that many pictures side by side. */
-  pictures: { path: string; hash: string; frames?: number }[];
+  /** `frames`: an animated one, with that many pictures side by side.
+   * `strip`: all of them are wanted. */
+  pictures: { path: string; hash: string; frames?: number; strip?: true }[];
   otherPictures: string[];
 }
 
@@ -66,6 +70,13 @@ const ICON_FIELD = /\b(?:icon|alternate_icon|alternate_icon_set|value|overlay|av
  * mods on top of it use them too. */
 const ICON_FOLDER = /^gfx\/interface\/(goals|focusview\/titlebar)\//;
 const ICON_SPRITE = /^gfx_(goal|focus)/i;
+/** Where the small icons inside texts are. Mods swap the game's own here
+ * without naming them again. */
+const TEXT_ICON_FOLDER = /^gfx\/(texticons\/|interface\/(buildings\/.*(strip|small|landmark)|resources_strip\.))/;
+/** One of them in a text: "£stability_texticon". */
+const NAMED_IN_TEXT = /£(?:GFX_)?(\w+)/g;
+/** Those the reader puts in front of lines by itself, next to OWN_ICONS. */
+const TEXT_SPRITE = /_texticon$|^(unit|ship|nato_unit)_\w+_icon_small$|^trait_/;
 
 /** What the parts of each kind of pack are called. */
 const partNames = (kind: PackInfo["kind"]) => (kind === "focuses" ? { text: "trees", picture: "icons" } : { text: "texts", picture: "pictures" });
@@ -104,13 +115,12 @@ async function inParallel<T, R>(items: readonly T[], work: (item: T) => Promise<
   return results;
 }
 
-type PictureFinder = (path: string | undefined) => void;
+type PictureFinder = (path: string | undefined, strip?: boolean) => void;
 
-/** `keep`: which text files, and what of them. `pictures` names the pictures. */
+/** `isKept`: which text files. `pictures` names the pictures. */
 async function plan(
   folder: SourceFolder,
   kind: PackInfo["kind"],
-  keep: (path: string, bytes: Uint8Array) => Uint8Array,
   isKept: (path: string) => boolean,
   pictures: (files: GameFiles, sprites: ReadonlyMap<string, string>, texts: readonly { path: string; bytes: Uint8Array }[], want: PictureFinder) => void,
   progress: Progress,
@@ -124,7 +134,7 @@ async function plan(
   const texts = await inParallel(
     textPaths,
     async (path) => {
-      const bytes = keep(path, (await files.read(path))!);
+      const bytes = (await files.read(path))!;
       return { path: files.originOf(path)!, hash: await hashOf(bytes), bytes };
     },
     (done) => progress("Reading the text files", done, textPaths.length),
@@ -134,16 +144,20 @@ async function plan(
   const framesOf = new Map<string | null, number>();
   for (const [texture, count] of frames) framesOf.set(files.findImage(texture), count);
   const wanted = new Set<string>();
-  pictures(files, sprites, texts.map(({ bytes }, index) => ({ path: textPaths[index], bytes })), (path) => {
+  const strips = new Set<string>();
+  pictures(files, sprites, texts.map(({ bytes }, index) => ({ path: textPaths[index], bytes })), (path, strip) => {
     const found = path ? files.findImage(path) : null;
-    if (found) wanted.add(found);
+    if (found) (strip ? strips : wanted).add(found);
   });
+  // One that is also shown by itself is no strip of small icons.
+  for (const path of wanted) strips.delete(path);
 
-  const picturePaths = [...wanted].sort();
+  const picturePaths = [...wanted, ...strips].sort();
   const found = await inParallel(
     picturePaths,
     async (path) => ({
-      path: files.originOf(path)!, hash: (await hashOf((await files.read(path))!)).slice(0, 16), ...(framesOf.has(path) && { frames: framesOf.get(path) }),
+      path: files.originOf(path)!, hash: (await hashOf((await files.read(path))!)).slice(0, 16),
+      ...(strips.has(path) ? { strip: true as const } : framesOf.has(path) && { frames: framesOf.get(path) }),
     }),
     (done) => progress("Looking at the pictures", done, picturePaths.length),
   );
@@ -153,7 +167,7 @@ async function plan(
     name: kind ? "" : isGame ? "Hearts of Iron IV" : info.name,
     workshopId: kind ? null : info.workshopId,
     isGame,
-    ...(kind && { kind }),
+    ...(kind && { kind, whole: true as const }),
     fingerprint: await fingerprintOf([...texts, ...found], kind),
     texts,
     pictures: found,
@@ -163,7 +177,7 @@ async function plan(
 }
 
 export function planPack(folder: SourceFolder, progress: Progress = () => {}): Promise<PackPlan> {
-  return plan(folder, undefined, (_path, bytes) => bytes, isWantedText, (files, sprites, texts, want) => {
+  return plan(folder, undefined, isWantedText, (files, sprites, texts, want) => {
     for (const path of files.paths()) {
       if (!isPicture(path)) continue;
       if (PICTURE_FOLDERS.some((pattern) => pattern.test(path))) want(path);
@@ -183,21 +197,29 @@ export function planPack(folder: SourceFolder, progress: Progress = () => {}): P
   }, progress);
 }
 
-/** What focus trees need on top of planPack: the trees, the names of the
- * events they mention, and the icons. */
+/** What focus trees need on top of planPack: the trees, the events they set
+ * going, and the icons. */
 export async function planFocusPack(folder: SourceFolder, progress: Progress = () => {}): Promise<PackPlan> {
   const isTree = (path: string) => path.startsWith("common/national_focus/");
   const isEvent = (path: string) => path.startsWith("events/");
-  const options = new Set<string>();
   const files = await GameFiles.open(folder, []);
-  for (const names of NAMES_OPTIONS) {
-    for (const bytes of await files.readAll(files.list(names, ".txt"))) for (const name of optionsNamedIn(bytes)) options.add(name);
+  const inTexts = new Set([...OWN_ICONS].map((name) => name.toLowerCase()));
+  for (const bytes of await files.readAll(files.paths().filter((path) => path.startsWith("localisation/") && isWantedText(path)))) {
+    for (const [, name] of new TextDecoder().decode(bytes).matchAll(NAMED_IN_TEXT)) inTexts.add(name.toLowerCase());
   }
   return plan(
-    folder, "focuses", (path, bytes) => (isEvent(path) ? trimEvents(bytes, options) : bytes), (path) => isTree(path) || isEvent(path),
+    folder, "focuses", (path) => isTree(path) || isEvent(path),
     (files, sprites, texts, want) => {
-      for (const path of files.paths()) if (isPicture(path) && ICON_FOLDER.test(path)) want(path);
-      for (const [name, texture] of sprites) if (ICON_SPRITE.test(name)) want(texture);
+      for (const path of files.paths()) {
+        if (!isPicture(path)) continue;
+        if (ICON_FOLDER.test(path)) want(path);
+        if (TEXT_ICON_FOLDER.test(path)) want(path, true);
+      }
+      for (const [name, texture] of sprites) {
+        if (ICON_SPRITE.test(name)) want(texture);
+        const plain = name.toLowerCase().replace(/^gfx_/, "");
+        if (inTexts.has(plain) || TEXT_SPRITE.test(plain)) want(texture, true);
+      }
       const decoder = new TextDecoder();
       for (const { path, bytes } of texts) {
         if (!isTree(path)) continue;
@@ -215,15 +237,16 @@ export function withFocuses(mod: SourceFolder, focuses: SourceFolder): SourceFol
     name: mod.name,
     files: [...mod.files.filter((path) => !added.has(path)), ...focuses.files],
     read: (path) => (added.has(path) ? focuses : mod).read(path),
+    placeOf: (path) => (added.has(path) ? (focuses.placeOf?.(path) ?? null) : null),
   };
 }
 
 /** `convert` makes a small copy of a picture, or null when it is damaged. Of
- * an animated one it keeps the first frame. */
+ * an animated one it keeps the first frame, of a `strip` everything. */
 export async function makePack(
   folder: SourceFolder,
   plan: PackPlan,
-  convert: (bytes: Uint8Array, frames: number) => Promise<Uint8Array | null>,
+  convert: (bytes: Uint8Array, frames: number, strip: boolean) => Promise<Uint8Array | null>,
   progress: Progress = () => {},
 ): Promise<Map<string, Blob>> {
   const parts = new Map<string, Blob>();
@@ -242,7 +265,7 @@ export async function makePack(
     const slice = plan.pictures.slice(start, start + 500);
     const converted = await inParallel(
       slice,
-      async ({ path, frames = 1 }) => convert(await folder.read(path), frames),
+      async ({ path, frames = 1, strip = false }) => convert(await folder.read(path), frames, strip),
       (done) => progress("Converting the pictures", start + done, plan.pictures.length),
     );
     for (const [index, bytes] of converted.entries()) {
@@ -267,6 +290,7 @@ export async function makePack(
     workshopId: plan.workshopId,
     isGame: plan.isGame,
     ...(plan.kind && { kind: plan.kind }),
+    ...(plan.whole && { whole: true }),
     fingerprint: plan.fingerprint,
     texts: plan.texts.map(({ path, hash, bytes }) => [path, hash, bytes.length]),
     pictures: places,
@@ -333,16 +357,20 @@ export async function openPack(
     const real = await fingerprintOf([...hashes, ...header.pictures.map(([path, hash]) => ({ path, hash }))], header.kind);
     if (at !== all.length || real !== fingerprint) throw new DamagedPackError("contents");
     const places = new Map(header.pictures.map(([path, , part, start, size]) => [path, { part, start, size }]));
-    const { format, name, workshopId, isGame, kind } = header;
+    const { format, name, workshopId, isGame, kind, whole } = header;
     return {
       name,
-      info: { format, name, workshopId, isGame, ...(kind && { kind }), fingerprint },
+      info: { format, name, workshopId, isGame, ...(kind && { kind }), ...(whole && { whole }), fingerprint },
       files: [...contents.keys(), ...places.keys(), ...header.otherPictures],
       read: async (path) => {
         const text = contents.get(path);
         if (text) return text;
         const place = places.get(path);
         return place?.size ? readPart(`${partNames(kind).picture}-${place.part}`, place.start, place.size) : new Uint8Array(0);
+      },
+      placeOf: (path) => {
+        const place = places.get(path);
+        return kind === "focuses" && place?.size ? { fingerprint, place: `${partNames(kind).picture}-${place.part}:${place.start}:${place.size}` } : null;
       },
     };
   } catch (error) {

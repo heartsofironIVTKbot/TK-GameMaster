@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { focusPicture, loadFocusTree, TreeIsGone } from "@/lib/focusTrees/source";
+import { focusPictures, loadFocusTree, TreeIsGone } from "@/lib/focusTrees/source";
 import type { FocusTree } from "@/lib/focusTrees/types";
 import FocusTreeView from "./FocusTreeView";
 import { PANEL, TYPEWRITER } from "./look";
@@ -27,6 +27,7 @@ export default function FocusWindow({ file, nation, note, flagUrl, onClose }: Fo
   // that the window must close before it goes.
   const close = () => dialog.current?.close();
   const [tries, setTries] = useState(0);
+  const picture = useMemo(() => focusPictures(file), [file]);
 
   // The browser keeps the keyboard inside, and gives it back afterwards.
   useEffect(() => {
@@ -60,7 +61,7 @@ export default function FocusWindow({ file, nation, note, flagUrl, onClose }: Fo
       onKeyDown={(event) => event.stopPropagation()}
     >
       {tree ? (
-        <FocusTreeView tree={tree} file={file} picture={focusPicture} nation={nation} note={note} flagUrl={flagUrl} back={back} onClose={close} />
+        <FocusTreeView tree={tree} file={file} picture={picture} nation={nation} note={note} flagUrl={flagUrl} back={back} onClose={close} />
       ) : (
         <div className="flex h-full items-center justify-center p-6 text-[#e6dfd0]">
           <div className="max-w-sm p-6 text-center text-sm" style={PANEL}>

@@ -3,6 +3,7 @@
 import { ArrowLeft, CalendarPlus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import FocusTreeButton from "@/components/focus/FocusTreeButton";
 import { Spinner } from "@/components/schedule/ui";
 import { customScenario, placeholderFlag, type ScenarioId } from "@/data/scenarioData";
 import { useScenarioNations } from "@/data/scenarioNations";
@@ -31,7 +32,8 @@ export default function SavedMapPanel({
   onBack: () => void;
   onRemoved: () => Promise<void>;
 }) {
-  const contents = useScenarioNations(scenarioOfSaved(map));
+  const scenarioId = scenarioOfSaved(map);
+  const contents = useScenarioNations(scenarioId);
   const [asking, setAsking] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +41,9 @@ export default function SavedMapPanel({
   const nation = selected ? map.nations.find((entry) => entry.tag === selected) : null;
   if (nation) {
     return (
-      <NationSheet name={nation.name} flagUrl={flagOf(nation.tag)} scenario={contents?.nations[nation.tag] ?? null} ideologies={contents?.ideologies} resources={contents?.resources} onBack={() => onSelect(null)}>
+      <NationSheet name={nation.name} flagUrl={flagOf(nation.tag)} scenario={contents?.nations[nation.tag] ?? null} ideologies={contents?.ideologies} resources={contents?.resources} onBack={() => onSelect(null)}
+        belowSpirits={<FocusTreeButton key={nation.tag} scenarioId={scenarioId} tag={nation.tag} nation={nation.name} flagUrl={flagOf(nation.tag)} />}
+      >
         <p className="text-[13px] text-ink-400">{nation.major ? "A major on this map." : nation.playable ? "Playable on this map." : "Not playable: on the map, but greyed out."}</p>
       </NationSheet>
     );

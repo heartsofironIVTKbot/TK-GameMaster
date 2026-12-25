@@ -301,7 +301,7 @@ export default function CustomMapsApp({ start }: { start: LibraryMod[] }) {
                     )}
                     {step === "finish" && made && (
                       <FinishStep
-                        maker={maker} made={made} unchecked={unchecked} onCheck={() => goTo("check")}
+                        maker={maker} made={made} unchecked={unchecked} onCheck={() => goTo("check")} onMods={() => goTo("mods")}
                         onShowSaved={() => show(saved?.maps.find((map) => map.id === justSaved?.id) ?? null)}
                       />
                     )}

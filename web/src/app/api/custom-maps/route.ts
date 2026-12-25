@@ -10,7 +10,7 @@ import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
 
 /**
  * GET  /api/custom-maps  — the finished maps this host can use.
- * POST /api/custom-maps  — save one, after sending its pictures.
+ * POST /api/custom-maps  — save one, after sending its pictures and focus trees.
  */
 export async function GET() {
   await connection();
@@ -24,11 +24,11 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  return libraryRoute(async (_, user) => {
+  return libraryRoute(async (library, user) => {
     const store = getSavedMaps();
     const size = Number(request.headers.get("content-length") ?? NaN);
     if (!store || !(size <= DRAWING_SIZE)) throw new LibraryRequestError(413, "This map is too big to save");
-    const saved = await acceptMap(store, { id: user.id, name: user.name, guildId: user.guildId }, new Uint8Array(await request.arrayBuffer()));
+    const saved = await acceptMap(store, library, { id: user.id, name: user.name, guildId: user.guildId }, new Uint8Array(await request.arrayBuffer()));
     await recordAudit({
       guildId: user.guildId, category: "maps", action: "map_saved", actorId: user.id, actorName: user.name,
       summary: `${user.name} saved the map ${saved.name} (${saved.nations.filter((nation) => nation.playable).length} playable nations)`,

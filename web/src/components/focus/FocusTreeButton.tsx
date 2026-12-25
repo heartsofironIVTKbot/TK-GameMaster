@@ -4,7 +4,7 @@
 
 import { useState, type ComponentType } from "react";
 import type { ScenarioId } from "@/data/scenarioData";
-import { useFocusFile } from "@/lib/focusTrees/source";
+import { customNote, useFocusFile } from "@/lib/focusTrees/source";
 import { FOCUS_BUTTON, LOOK, TYPEWRITER } from "./look";
 
 interface FocusTreeButtonProps {
@@ -38,7 +38,7 @@ const NOTES: Partial<Record<string, string>> = {
 };
 
 function noteFor(scenarioId: ScenarioId, otherMods: string[]): string {
-  const note = NOTES[scenarioId] ?? "";
+  const note = customNote(scenarioId) ?? NOTES[scenarioId] ?? "";
   if (otherMods.length === 0) return note;
   const names = otherMods.length > 2 ? `${otherMods.length} other mods` : otherMods.join(" and ");
   return `${note}. This game also has ${names}, which can change it.`;

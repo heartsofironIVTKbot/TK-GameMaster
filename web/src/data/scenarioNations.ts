@@ -27,7 +27,7 @@ import {
   type ScenarioId,
 } from "./scenarioData";
 import type { ResourceInfo } from "./resources";
-import { mapAddress, type SavedScenario } from "@/lib/customMaps/savedMap";
+import { mapAddress, type SavedScenario, type SavedTrees } from "@/lib/customMaps/savedMap";
 
 export interface ScenarioNations {
   /** Scraped nations keyed by the scenario's own country tag. */
@@ -40,6 +40,8 @@ export interface ScenarioNations {
   resources?: Record<string, ResourceInfo>;
   /** Custom maps and other worlds bring their capitals; the others are in mapCapitals.json. */
   capitals?: Record<string, number[]>;
+  /** A custom map's focus trees; those of the site's own maps are in data/focusTrees. */
+  trees?: SavedTrees;
 }
 
 type JsonModule = { default: unknown };

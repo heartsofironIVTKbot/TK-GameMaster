@@ -21,10 +21,11 @@ import path from "node:path";
 import sharp from "sharp";
 import { startOf } from "../src/lib/mapReader/customMap.ts";
 import { openFocusSource, readMapFocuses } from "../src/lib/mapReader/focusTexts.ts";
+import { arrangeIcons, finishTree, iconsOf, sizeOfIcon, textIconsIn } from "../src/lib/focusTrees/finishTree.ts";
 import { cleanPath } from "../src/lib/mapReader/gameFiles.ts";
 import { readPicture } from "../src/lib/mapReader/pictures.ts";
 import { loadSprites } from "../src/lib/mapReader/definitions.ts";
-import { pictureOf, TEXT_ICON } from "../src/lib/mapReader/sprites.ts";
+import { pictureOf } from "../src/lib/mapReader/sprites.ts";
 import { chosenMaps, each, hashOf, keep, MAPS, nationsOnMap, openMap, savePicture, STEAM, toWebp, web } from "./builtInMaps.mjs";
 
 /** The game's own window, for the site's: src/components/focus/look/<name>.webp */
@@ -54,12 +55,6 @@ const LOOK_OPTIONS = { corners: { width: 499, quality: 45, alphaQuality: 30 }, g
 const out = path.join(web, "public/maps/focus");
 const indexes = path.join(web, "src/data/focusTrees");
 
-/** Icons in a line of text are at most this high, so that lines stay lines. */
-const LINE_ICON = 20;
-const SHEET_WIDTH = 480;
-/** Longer than this and empty: only there to stretch the game's own tooltip. */
-const LONGEST_SPACE = 60;
-
 /** A picture's dots, whatever kind of file it is; null when it can't be read. */
 async function pixelsOf(bytes) {
   const picture = bytes && readPicture(bytes);
@@ -72,9 +67,9 @@ async function pixelsOf(bytes) {
 /** The icons "£{name}" in a map's texts, side by side in one picture. */
 async function saveSheet(files, defs, texts) {
   const { frames } = await loadSprites(files);
-  const wanted = new Set([...texts.matchAll(TEXT_ICON)].map(([, name, frame]) => (frame ? `${name}|${frame}` : name)));
+  const wanted = textIconsIn(texts);
   const icons = [];
-  await each([...wanted].sort(), async (id) => {
+  await each(wanted, async (id) => {
     const [name, frame = "1"] = id.split("|");
     const texture = pictureOf([`GFX_${name}`], defs);
     const pixels = texture && (await pixelsOf(await files.read(texture)));
@@ -83,51 +78,21 @@ async function saveSheet(files, defs, texts) {
     const count = frames.get(cleanPath(texture)) ?? 1;
     if (Number(frame) > count) return;
     const width = Math.floor(strip / count);
-    const shown = Math.min(height, LINE_ICON);
-    // At most twice the dots it is shown with: enough for sharp screens.
-    const kept = Math.min(height, LINE_ICON * 2);
-    const { data: png, info } = await sharp(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { raw: { width: strip, height, channels: 4 } })
-      .extract({ left: (Number(frame) - 1) * width, top: 0, width, height }).resize({ height: kept }).png().toBuffer({ resolveWithObject: true });
+    const png = await sharp(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { raw: { width: strip, height, channels: 4 } })
+      .extract({ left: (Number(frame) - 1) * width, top: 0, width, height }).png().toBuffer();
     const isEmpty = (await sharp(png).stats()).channels[3].max === 0;
-    if (isEmpty && (info.width * shown) / info.height > LONGEST_SPACE) {
-      const dot = await sharp({ create: { width: 1, height: 1, channels: 4, background: "#0000" } }).png().toBuffer();
-      icons.push({ id, png: dot, width: 1, height: 1, shown: 1 });
-    } else icons.push({ id, png, width: info.width, height: info.height, shown });
+    const icon = sizeOfIcon(id, width, height, isEmpty);
+    icons.push({ ...icon, png: await sharp(png).resize({ width: icon.width, height: icon.height, fit: "fill" }).png().toBuffer() });
   });
-  icons.sort((a, b) => b.height - a.height || (a.id < b.id ? -1 : 1));
-  const places = {};
-  let [x, y, row] = [0, 0, 0];
-  const pieces = icons.map(({ id, png, width, height, shown }) => {
-    if (x + width > SHEET_WIDTH) [x, y, row] = [0, y + row + 1, 0];
-    places[id] = [x, y, width, height, shown];
-    const piece = { input: png, left: x, top: y };
-    // A dot apart, so that none shows a bit of the next.
-    x += width + 1;
-    row = Math.max(row, height);
-    return piece;
-  });
-  const size = [SHEET_WIDTH, y + row];
+  const { size, places, spots } = arrangeIcons(icons);
   const webp = await sharp({ create: { width: size[0], height: size[1], channels: 4, background: "#0000" } })
-    .composite(pieces).webp({ effort: 6, smartSubsample: true, quality: 70, alphaQuality: 75 }).toBuffer();
+    .composite(spots.map(({ icon, left, top }) => ({ input: icon.png, left, top }))).webp({ effort: 6, smartSubsample: true, quality: 70, alphaQuality: 75 }).toBuffer();
   const sheet = hashOf(webp);
   keep(path.join(out, "icons", `${sheet}.webp`), webp);
   console.log(`${icons.length} icons in the texts, ${(webp.length / 1000).toFixed(0)} kB`);
-  const missing = [...wanted].filter((id) => !places[id]);
+  const missing = wanted.filter((id) => !places[id]);
   if (missing.length) console.log(`  without a picture: ${missing.join(" ")}`);
-  return (text) => {
-    const own = [...new Set([...text.matchAll(TEXT_ICON)].map(([, name, frame]) => (frame ? `${name}|${frame}` : name)))].filter((id) => places[id]).sort();
-    return { sheet, size, places: Object.fromEntries(own.map((id) => [id, places[id]])) };
-  };
-}
-
-function filtersOf(nation, defs, names) {
-  const uses = new Map();
-  for (const { filters } of nation.focuses) for (const id of filters) uses.set(id, (uses.get(id) ?? 0) + 1);
-  return [...uses]
-    .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1))
-    // Without a name it isn't one of the game's list either.
-    .filter(([id]) => defs.loc.get(id))
-    .map(([id]) => ({ id, name: defs.loc.get(id).replace(/§./g, ""), icon: names.get(pictureOf([id], defs)) ?? null }));
+  return (text) => iconsOf(textIconsIn(text), sheet, size, places);
 }
 
 async function build(map) {
@@ -159,16 +124,11 @@ async function build(map) {
   for (const tag of Object.keys(nations).sort()) {
     if (!onMap.has(tag)) continue;
     const { gains, ...nation } = nations[tag];
-    const focuses = nation.focuses.map(({ overlay, alternate, ...focus }) => ({
-      ...focus, icon: named(focus.icon), ...(named(alternate) && { alternate: named(alternate) }), ...(named(overlay) && { overlay: named(overlay) }),
-    }));
-    const alternates = nation.alternates && { ...nation.alternates, icon: named(nation.alternates.icon) };
-    const own = new Set(["", ...focuses.map(({ plate }) => plate ?? "")]);
-    const ownPlates = Object.fromEntries(Object.entries(plates).filter(([name]) => own.has(name)).map(([name, set]) => [name, { open: named(set.open), closed: named(set.closed), done: named(set.done) }]));
     const gainsJson = JSON.stringify({ ...gains, textIcons: textIcons(JSON.stringify(gains)) });
     const gainsName = `${tag}-gains-${hashOf(gainsJson)}`;
     keep(path.join(out, map, `${gainsName}.json`), gainsJson);
-    const json = JSON.stringify({ ...nation, gains: gainsName, focuses, ...(alternates && { alternates }), plates: ownPlates, filterList: filtersOf(nation, defs, names), textIcons: textIcons(JSON.stringify(focuses)) });
+    const tree = finishTree(nation, gainsName, { defs, plates, named });
+    const json = JSON.stringify({ ...tree, textIcons: textIcons(JSON.stringify(tree.focuses)) });
     const name = `${tag}-${hashOf(json)}`;
     keep(path.join(out, map, `${name}.json`), json);
     index[tag] = name;

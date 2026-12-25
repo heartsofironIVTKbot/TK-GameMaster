@@ -33,6 +33,8 @@ export interface PackedPictures {
   files: Map<string, Blob>;
   /** Path in the game files → its place in ours. */
   places: Map<string, string>;
+  /** The same for those that were `ready`: other sizes of maybe the same. */
+  readyPlaces: Map<string, string>;
 }
 
 /** Every picture the map uses, back to back in a few large files. */
@@ -40,6 +42,8 @@ export async function packPictures(
   map: CustomMap,
   picture: (path: string, width?: number) => Promise<Blob | null>,
   progress: (done: number, total: number) => void = () => {},
+  /** Pictures of its focus trees that are made already. */
+  ready: ReadonlyMap<string, Blob> = new Map(),
 ): Promise<PackedPictures> {
   const flags = new Set(Object.values(map.nations).map((nation) => nation.flag));
   // Neighbors in the library are neighbors by name.
@@ -65,16 +69,18 @@ export async function packPictures(
     parts = [];
     size = 0;
   };
-  for (const path of paths) {
-    const blob = found.get(path);
-    if (!blob || blob.size > PART_SIZE) continue;
+  const add = (path: string, blob: Blob | undefined, into: Map<string, string>) => {
+    if (!blob || blob.size > PART_SIZE) return;
     if (size + blob.size > PART_SIZE) close();
-    places.set(path, `pictures-${files.size}:${size}:${blob.size}`);
+    into.set(path, `pictures-${files.size}:${size}:${blob.size}`);
     parts.push(blob);
     size += blob.size;
-  }
+  };
+  for (const path of paths) add(path, found.get(path), places);
+  const readyPlaces = new Map<string, string>();
+  for (const [path, blob] of ready) add(path, blob, readyPlaces);
   close();
-  return { files, places };
+  return { files, places, readyPlaces };
 }
 
 export type AboutMap = Pick<SavedMap, "id" | "name" | "date" | "mods" | "nations" | "pictures">;

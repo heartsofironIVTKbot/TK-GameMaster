@@ -4,15 +4,21 @@
 import type { ResourceInfo } from "../../data/resources.ts";
 import type { CountryScenarioData, IdeologyInfo, NationalSpirit, NationalSpiritEffect, NationalSpiritTrait } from "../../data/scenarioData.ts";
 import type { MapCollection, MapFeature } from "../mapReader/customMap.ts";
-import type { LibraryPerson } from "../modLibrary/libraryTypes.ts";
+import { FINGERPRINT, type LibraryPerson, type StoredPack } from "../modLibrary/libraryTypes.ts";
 import { nameClashes } from "./nationNames.ts";
 import { MAP_ID, type GameMap } from "./gameMap.ts";
+import { ICON_PLACE, TAG, TREE_PLACE, TREES_NAME } from "./savedTrees.ts";
 
 export interface SavedNation {
   tag: string;
   name: string;
   playable: boolean;
   major: boolean;
+}
+
+export interface MapPart {
+  name: string;
+  size: number;
 }
 
 export interface SavedMap {
@@ -23,7 +29,12 @@ export interface SavedMap {
   mods: string[];
   nations: SavedNation[];
   /** Names and sizes of its picture files. */
-  pictures: { name: string; size: number }[];
+  pictures: MapPart[];
+  /** The same of its focus trees. Maps from before there were any have none. */
+  trees?: MapPart[];
+  /** The library copies whose focus icons its trees show. They stay in the
+   * library for as long as the map is there. */
+  icons?: StoredPack[];
   addedAt: number;
   addedBy: LibraryPerson;
   /** Taken off the list: no new games, but those that have it keep it. */
@@ -40,6 +51,14 @@ export interface SavedScenario {
   resources?: Record<string, ResourceInfo>;
   /** Where each capital is: the players' pictures sit there. */
   capitals: Record<string, [number, number]>;
+  trees?: SavedTrees;
+}
+
+export interface SavedTrees {
+  /** Which moment and mods they show. */
+  note: string;
+  /** Tag → where its tree is, as in TREE_PLACE. */
+  places: Record<string, string>;
 }
 
 /** What the live map page loads. */
@@ -55,9 +74,12 @@ export const PICTURES_NAME = /^pictures-[0-3]$/;
 export const PICTURE_PLACE = /^(pictures-[0-3]):(\d{1,8}):(\d{1,7})$/;
 export const MAX_NATIONS = 250;
 export const MAX_NAME = 60;
-const TAG = /^[A-Z0-9]{2,4}$/;
+/** Fingerprints a browser may name: the game and its mods. */
+const MAX_PACKS = 60;
 
 export const mapAddress = (id: string) => `/api/custom-maps/${id}`;
+/** Of a nation's focus tree, or of what its focuses add up to. */
+export const treeAddress = (id: string, place: string) => `${mapAddress(id)}/tree/${place}.json`;
 export const pictureAddress = (id: string, place: string) => `${mapAddress(id)}/picture/${place}`;
 
 const refuse = (message: string): never => {
@@ -88,16 +110,23 @@ function readNations(value: unknown): SavedNation[] {
 
 /** The map's own facts, without its drawing. */
 export function readSavedMap(value: unknown, person: LibraryPerson, now: number): SavedMap {
-  const { id, name, date, mods, nations, pictures } = record(value);
+  const { id, name, date, mods, nations, pictures, trees, packs } = record(value);
   if (typeof id !== "string" || !MAP_ID.test(id)) return refuse("Not a valid map.");
   if (typeof name !== "string" || !name.trim() || name.trim().length > MAX_NAME) return refuse(`Give the map a name of at most ${MAX_NAME} letters.`);
-  const files = list(pictures, 4).map((entry) => {
-    const { name: file, size } = record(entry);
-    return typeof file === "string" && PICTURES_NAME.test(file) && number(size) > 0 ? { name: file, size: number(size) } : refuse("Not a valid picture list.");
-  });
+  const parts = (sent: unknown, most: number, pattern: RegExp) =>
+    list(sent, most).map((entry): MapPart => {
+      const { name: file, size } = record(entry);
+      return typeof file === "string" && pattern.test(file) && number(size) > 0 ? { name: file, size: number(size) } : refuse("Not a valid file list.");
+    });
   return {
     id, name: name.trim(), date: typeof date === "string" ? date.slice(0, 40) : null,
-    mods: list(mods, 100).map((mod) => text(mod, 200)), nations: readNations(nations), pictures: files, addedAt: now, addedBy: person,
+    mods: list(mods, 100).map((mod) => text(mod, 200)), nations: readNations(nations), pictures: parts(pictures, 4, PICTURES_NAME),
+    ...(trees !== undefined && {
+      trees: parts(trees, 100, TREES_NAME),
+      // Which files they have is for the library to say.
+      icons: list(packs, MAX_PACKS).map((pack) => (typeof pack === "string" && FINGERPRINT.test(pack) ? { fingerprint: pack, files: [] } : refuse("Not a valid file list."))),
+    }),
+    addedAt: now, addedBy: person,
   };
 }
 
@@ -109,13 +138,35 @@ function readPicture(value: unknown, saved: SavedMap): string {
   return value;
 }
 
+export interface Piece {
+  name: string;
+  start: number;
+  size: number;
+}
+
+function findPiece(files: readonly MapPart[] | undefined, name: string, start: number, size: number): Piece | null {
+  const file = files?.find((entry) => entry.name === name);
+  return file && size > 0 && start + size <= file.size ? { name, start, size } : null;
+}
+
 /** Null: this map has no such picture. */
-export function findPicture(saved: SavedMap, place: string): { name: string; start: number; size: number } | null {
-  const match = PICTURE_PLACE.exec(place);
-  if (!match) return null;
-  const [start, size] = [Number(match[2]), Number(match[3])];
-  const file = saved.pictures.find((entry) => entry.name === match[1]);
-  return file && size > 0 && start + size <= file.size ? { name: file.name, start, size } : null;
+export function findPicture(saved: SavedMap, place: string): Piece | null {
+  const [, name, start, size] = PICTURE_PLACE.exec(place) ?? [];
+  return findPiece(saved.pictures, name, Number(start), Number(size));
+}
+
+/** One nation's focus tree. */
+export function findTree(saved: SavedMap, place: string): Piece | null {
+  const [, name, start, size] = TREE_PLACE.exec(place) ?? [];
+  return findPiece(saved.trees, name, Number(start), Number(size));
+}
+
+/** A focus icon, which is in the mod library. */
+export function findIcon(saved: SavedMap, place: string): (Piece & { fingerprint: string }) | null {
+  const [, index, name, start, size] = ICON_PLACE.exec(place) ?? [];
+  const pack = saved.icons?.[Number(index)];
+  const found = findPiece(pack?.files, name, Number(start), Number(size));
+  return found && { ...found, fingerprint: pack!.fingerprint };
 }
 
 function readEffects(value: unknown): NationalSpiritEffect[] {
@@ -146,7 +197,7 @@ function readSpirit(value: unknown, saved: SavedMap): NationalSpirit {
 }
 
 function readScenario(value: unknown, saved: SavedMap): SavedScenario {
-  const { nations, ideologies, resources: kinds, capitals } = record(value);
+  const { nations, ideologies, resources: kinds, capitals, trees } = record(value);
   const places = record(capitals);
   const known = record(nations);
   return {
@@ -189,6 +240,22 @@ function readScenario(value: unknown, saved: SavedMap): SavedScenario {
       ),
     }),
     capitals: Object.fromEntries(saved.nations.filter(({ tag }) => places[tag]).map(({ tag }) => [tag, readPoint(places[tag])])),
+    ...(trees !== undefined && { trees: readTrees(trees, saved) }),
+  };
+}
+
+function readTrees(value: unknown, saved: SavedMap): SavedTrees {
+  const { note, places } = record(value);
+  const known = record(places);
+  return {
+    note: text(note, 200),
+    places: Object.fromEntries(
+      saved.nations.flatMap(({ tag }) => {
+        const place = known[tag];
+        if (place === undefined) return [];
+        return typeof place === "string" && findTree(saved, place) ? [[tag, place]] : refuse("A focus tree on this map isn't one of its own.");
+      }),
+    ),
   };
 }
 

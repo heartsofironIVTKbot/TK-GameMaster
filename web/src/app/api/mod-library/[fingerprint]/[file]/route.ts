@@ -1,3 +1,4 @@
+import { getSavedMaps } from "@/lib/customMaps/savedMapStore";
 import { acceptFile, checkFileName, LibraryRequestError, readRange, UploadMeter } from "@/lib/modLibrary/libraryRequests";
 import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
 import { PART_SIZE } from "@/lib/modLibrary/libraryTypes";
@@ -40,7 +41,9 @@ export async function PUT(request: Request, { params }: Context) {
     // Refused by its stated size, before any of it is read.
     const size = Number(request.headers.get("content-length") ?? NaN);
     if (!(size <= PART_SIZE)) throw new LibraryRequestError(413, "This part is too big");
-    await acceptFile(store, { id: user.id, name: user.name, guildId: user.guildId }, meter, fingerprint, file, new Uint8Array(await request.arrayBuffer()), request.headers.get("x-sha256"));
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    const inUse = await getSavedMaps()?.iconsInUse();
+    await acceptFile(store, { id: user.id, name: user.name, guildId: user.guildId }, meter, fingerprint, file, bytes, request.headers.get("x-sha256"), inUse);
     return Response.json({ ok: true });
   });
 }

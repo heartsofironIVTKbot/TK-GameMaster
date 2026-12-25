@@ -4,7 +4,6 @@
 import { asText, Block, type Want } from "./block.ts";
 import { parseGameFile, type GameFiles } from "./gameFiles.ts";
 import { Names } from "./names.ts";
-import { parseText, writeText } from "./textFormat.ts";
 
 export interface EventInfo {
   /** Localisation keys, each with the conditions it is for: the first that fits counts. */
@@ -76,33 +75,16 @@ export interface Commander {
 }
 
 /** Of an event only what a tooltip can say. */
-export const EVENT_WANT: Want = { "*": { id: true, title: true, hidden: true } };
+const EVENT_WANT: Want = { "*": { id: true, title: true, hidden: true } };
 
 /** The event options a tree or script names, to show what they do. */
-export const optionsNamedIn = (file: Uint8Array): string[] =>
+const optionsNamedIn = (file: Uint8Array): string[] =>
   [...new TextDecoder().decode(file).matchAll(/\bevent_option_tooltip\s*=\s*"?([^\s"{}]+)/gi)].map(([, name]) => name);
 
 /** Where such names stand. */
-export const NAMES_OPTIONS = ["common/national_focus", "common/scripted_effects"];
+const NAMES_OPTIONS = ["common/national_focus", "common/scripted_effects"];
 
 const nameOfOption = (option: Block): string => option.text("name") ?? option.block("name")?.text("text") ?? "";
-
-/** An event file cut down to just that and the named `options`, for the mod
- * library: events are a tenth of a big mod and nearly all of it is of no use
- * to a tooltip. */
-export function trimEvents(file: Uint8Array, options: ReadonlySet<string> = new Set()): Uint8Array {
-  const events = parseText(file, EVENT_WANT);
-  const ids = eventsOf(options);
-  if (events.values.some((event) => event instanceof Block && ids.has(event.text("id") ?? ""))) {
-    const whole = parseGameFile(file, { "*": { option: true } });
-    for (const [index, event] of events.values.entries()) {
-      const same = whole.values[index];
-      if (!(event instanceof Block) || !(same instanceof Block)) continue;
-      for (const option of same.blocks("option")) if (options.has(nameOfOption(option))) event.push("option", option);
-    }
-  }
-  return new TextEncoder().encode(writeText(events));
-}
 
 /** Option some.1.a belongs to event some.1. */
 const eventsOf = (options: ReadonlySet<string>): Set<string> => new Set([...options].map((name) => name.replace(/\.[^.]*$/, "")));

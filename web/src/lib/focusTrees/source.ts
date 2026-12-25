@@ -1,10 +1,13 @@
 "use client";
 
-// The built-in maps' focus trees: which nation has one, and fetching it. The
-// files come from scripts/build-focus-trees.mjs and are cached for good, as
-// their names change with what is in them.
+// A map's focus trees: which nation has one, and fetching it. Those of the
+// built-in maps come from scripts/build-focus-trees.mjs and are cached for
+// good, as their names change with what is in them. Those of a host's own map
+// were saved with it.
 import { useEffect, useState } from "react";
-import { scenarioOf, type ScenarioId } from "@/data/scenarioData";
+import { isCustomScenario, scenarioOf, type ScenarioId } from "@/data/scenarioData";
+import { loadScenarioNations, peekScenarioNations } from "@/data/scenarioNations";
+import { pictureAddress, treeAddress } from "@/lib/customMaps/savedMap";
 import type { FocusGains, FocusTree } from "./types";
 
 /** Tag → the name of its file. */
@@ -35,14 +38,24 @@ export const mapHasTrees = (scenario: ScenarioId) => scenario in INDEXES;
 const indexes = new Map<string, TreeIndex>();
 const loaded = new Map<string, Promise<unknown>>();
 
-/** Where a picture of a tree is. */
-export const focusPicture = (name: string) => `${FOLDER}/icons/${name}.webp`;
+const CUSTOM_TREE = /^\/api\/custom-maps\/([^/]+)\/tree\//;
+
+/** Where the pictures of the tree in `file` are. */
+export function focusPictures(file: string): (name: string) => string {
+  const id = CUSTOM_TREE.exec(file)?.[1];
+  return id ? (name) => pictureAddress(id, name) : (name) => `${FOLDER}/icons/${name}.webp`;
+}
+
+const customTrees = async (scenario: ScenarioId) => ({ default: (await loadScenarioNations(scenario)).trees?.places ?? {} });
+
+/** What a custom map says about its trees, once the page has one of them. */
+export const customNote = (scenario: ScenarioId): string | null => (isCustomScenario(scenario) ? (peekScenarioNations(scenario)?.trees?.note ?? "") : null);
 
 /** The file of a nation's tree; null while that isn't known, or when it has none. */
 export function useFocusFile(scenario: ScenarioId, tag: string): string | null {
   const [index, setIndex] = useState<{ scenario: string; tags: TreeIndex } | null>(null);
   useEffect(() => {
-    const load = INDEXES[scenario];
+    const load = isCustomScenario(scenario) ? () => customTrees(scenario) : INDEXES[scenario];
     if (!load || indexes.has(scenario)) return;
     let gone = false;
     load().then(
@@ -59,7 +72,8 @@ export function useFocusFile(scenario: ScenarioId, tag: string): string | null {
   }, [scenario, tag]);
   const tags = indexes.get(scenario) ?? (index?.scenario === scenario ? index.tags : undefined);
   const file = tags?.[scenarioOf(scenario).tagAliases?.[tag] ?? tag];
-  return file ? `${FOLDER}/${scenario}/${file}.json` : null;
+  if (!file) return null;
+  return isCustomScenario(scenario) ? treeAddress(scenario.slice("custom:".length), file) : `${FOLDER}/${scenario}/${file}.json`;
 }
 
 /** The site has newer trees than this page knows: only loading the page again helps. */

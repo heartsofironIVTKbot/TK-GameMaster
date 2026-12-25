@@ -18,6 +18,13 @@ export function suggestName(saveFile: string | null, mods: readonly string[], da
   return [mods.at(-1) ?? "Hearts of Iron IV", gameDay(date)].filter(Boolean).join(", ");
 }
 
+/** Which moment and mods a map's focus trees show. */
+export function treesNote(date: string | null, mods: readonly string[]): string {
+  const [first, ...more] = mods;
+  const named = !first ? "the game without mods" : more.length === 0 ? first : more.length === 1 ? `${first} and ${more[0]}` : `${first} and ${more.length} other mods`;
+  return `${gameDay(date) ?? "The start of the game"}, ${named}`;
+}
+
 export const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 
 export const count = (amount: number, one: string, many = `${one}s`) => `${amount.toLocaleString("en")} ${amount === 1 ? one : many}`;

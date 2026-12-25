@@ -7,7 +7,7 @@ import { placeholderFlag, placeholderPortrait } from "@/data/scenarioData";
 import { suggestNations } from "@/lib/customMaps/finishMap";
 import { MAX_NAME, type SavedNation, type SavedScenario } from "@/lib/customMaps/savedMap";
 import { fetchSavedMaps, type SavedMaps } from "@/lib/customMaps/savedMapClient";
-import { saveMap } from "@/lib/customMaps/saveMap";
+import { saveMap, type SavedResult } from "@/lib/customMaps/saveMap";
 import { droppedEntries, isGame, isMod, readDropped, sortPickedFiles, type PickedFolder } from "@/lib/mapReader/browserFolder";
 import type { CustomMap } from "@/lib/mapReader/customMap";
 import { toSiteMap } from "@/lib/mapReader/siteShape";
@@ -16,7 +16,7 @@ import { addToLibrary, fetchLibrary } from "@/lib/modLibrary/libraryClient";
 import { matchSaveMods, type LibraryMod, type ListedVersion } from "@/lib/modLibrary/libraryTypes";
 import { compareMaps, describeChanges } from "@/lib/modLibrary/mapChanges";
 import type { NationFeatureCollection } from "@/lib/types";
-import { day, suggestName } from "./words";
+import { day, suggestName, treesNote } from "./words";
 
 /** What is being waited for right now. Without numbers nobody knows how long. */
 export interface Work {
@@ -100,7 +100,7 @@ export function useMapMaker(start: LibraryMod[], onTaken: (kind: "save" | "mods"
   const [changes, setChanges] = useState<Changes | null>(null);
   const [saved, setSaved] = useState<SavedMaps | null>(null);
   /** The last map saved, until something about it changes again. */
-  const [justSaved, setJustSaved] = useState<{ id: string; name: string } | null>(null);
+  const [justSaved, setJustSaved] = useState<(SavedResult & { name: string }) | null>(null);
   /** Fingerprints the reader has open, so another save opens nothing again. */
   const opened = useRef("");
   /** What the host changed on this save's map. It outlives making the map again. */
@@ -139,6 +139,11 @@ export function useMapMaker(start: LibraryMod[], onTaken: (kind: "save" | "mods"
   const game = library.find((mod) => mod.isGame) ?? null;
   const mods = library.filter((mod) => !mod.isGame);
   const chosenMods = mods.filter((mod) => ticked.has(mod.key));
+  /** Mods of this map whose focus trees the library doesn't have, or only in
+   * an older form that can't say what a path leads to. */
+  const treesOf = (missing: (focuses: ListedVersion["focuses"]) => boolean) =>
+    [game, ...chosenMods].flatMap((mod) => (mod && missing(mod.versions[0].focuses) ? mod.name : []));
+  const lacking = { trees: treesOf((focuses) => !focuses), paths: treesOf((focuses) => !focuses?.whole) };
   /** Changes when the map on screen no longer matches what is picked. */
   const inputs = `${save?.key ?? ""}|${stackOf([game, ...chosenMods].flatMap((mod) => mod?.versions[0] ?? []))}`;
 
@@ -292,11 +297,11 @@ export function useMapMaker(start: LibraryMod[], onTaken: (kind: "save" | "mods"
 
   const store = () => {
     if (!made) return;
-    void run("Collecting the pictures", async (current) => {
+    void run("Making the focus trees", async (current) => {
       const title = name.trim();
-      const id = await saveMap(current, made.map, title, nations, (text, done, total) => setWork({ text, done, total }));
+      const result = await saveMap(current, made.map, title, nations, treesNote(made.map.date, made.map.mods), (text, done, total) => setWork({ text, done, total }));
       await showSaved();
-      setJustSaved({ id, name: title });
+      setJustSaved({ ...result, name: title });
       return null;
     });
   };
@@ -311,6 +316,7 @@ export function useMapMaker(start: LibraryMod[], onTaken: (kind: "save" | "mods"
     library,
     game,
     mods,
+    lacking,
     ticked,
     tick,
     save,

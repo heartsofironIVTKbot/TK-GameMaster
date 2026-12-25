@@ -20,6 +20,7 @@ export function NationSheet({
   scenario,
   ideologies,
   resources,
+  belowSpirits,
   onBack,
   children,
 }: {
@@ -29,6 +30,7 @@ export function NationSheet({
   scenario: CountryScenarioData | null;
   ideologies?: Record<string, IdeologyInfo>;
   resources?: Record<string, ResourceInfo>;
+  belowSpirits?: ReactNode;
   onBack: () => void;
   children?: ReactNode;
 }) {
@@ -54,7 +56,7 @@ export function NationSheet({
       {children}
       <div className="space-y-[18px]">
         <h3 className="border-t border-ink-800 pt-4 text-sm font-semibold text-ink-100">What players see</h3>
-        {scenario ? <NationFacts scenario={scenario} ideologies={ideologies} resources={resources} /> : <p className="text-xs text-ink-500">Loading nation details…</p>}
+        {scenario ? <NationFacts scenario={scenario} ideologies={ideologies} resources={resources} belowSpirits={belowSpirits} /> : <p className="text-xs text-ink-500">Loading nation details…</p>}
       </div>
     </section>
   );

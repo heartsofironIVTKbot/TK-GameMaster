@@ -65,10 +65,15 @@ export class MapReader {
     return (await this.ask<"built">({ type: "build", date })).map;
   }
 
-  /** Every nation's focus tree on the map built last. */
-  async focuses(): Promise<Pick<Answer<"focuses">, "focuses" | "without">> {
-    const { focuses, without } = await this.ask<"focuses">({ type: "focuses" });
-    return { focuses, without };
+  /** Every nation's focus tree on the map built last. The worker keeps them:
+   * `treeFiles` gives them, once their pictures have a place. */
+  async trees(): Promise<Pick<Answer<"trees">, "trees" | "without">> {
+    const { trees, without } = await this.ask<"trees">({ type: "trees" });
+    return { trees, without };
+  }
+
+  async treeFiles(places: ReadonlyMap<string, string>): Promise<Blob[]> {
+    return (await this.ask<"tree-files">({ type: "tree-files", places })).files;
   }
 
   async picture(path: string, width?: number): Promise<Blob | null> {

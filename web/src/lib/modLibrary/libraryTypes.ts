@@ -9,6 +9,8 @@ export interface StoredPack {
 export interface FocusPack extends StoredPack {
   /** Like a version's own: which of two is newer. */
   filesDate: number;
+  /** As in PackInfo. Copies made before 26 December 2026 aren't. */
+  whole?: true;
 }
 
 /** One stored copy of a mod. Never changed once stored: an update is a new
@@ -61,7 +63,7 @@ export interface LibraryMod {
 export const PART_SIZE = 8 * 1024 * 1024;
 /** Backblaze gives 10 GB for free. Nothing is taken past this and MAPS_LIMIT
  * (finished maps), so the library can never cost anything. */
-export const LIBRARY_LIMIT = 7.5e9;
+export const LIBRARY_LIMIT = 6.5e9;
 /** What one person may add in a day: the game and every big mod fit. */
 export const PERSON_LIMIT = 1.5e9;
 export const FINGERPRINT = /^[0-9a-f]{64}$/;

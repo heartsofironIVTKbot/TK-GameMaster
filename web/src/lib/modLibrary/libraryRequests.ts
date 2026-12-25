@@ -56,16 +56,19 @@ export class UploadMeter {
   }
 }
 
-/** `person` and `meter`: who sends it, and what they sent already. */
+/** `person` and `meter`: who sends it, and what they sent already. `inUse`:
+ * packs that saved maps show icons of. */
 export async function acceptFile(
   store: LibraryStore, person: LibraryPerson, meter: UploadMeter, fingerprint: string, name: string, bytes: Uint8Array, sha256: string | null,
+  inUse: ReadonlySet<string> = new Set(),
 ): Promise<void> {
   checkFileName(fingerprint, name);
   if (bytes.length === 0 || bytes.length > PART_SIZE) refuse(413, "This part is empty or too big");
   const digest = Buffer.from(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>)).toString("hex");
   if (digest !== sha256) refuse(400, "This part was damaged on the way. Try again.");
   // Games already use what is listed: it can't be swapped for something else.
-  if ((await store.versions()).flatMap(packsOf).some((pack) => pack.fingerprint === fingerprint)) refuse(409, "The library already has this version");
+  // Another browser packs the same icons differently, and maps know theirs by place.
+  if (inUse.has(fingerprint) || (await store.versions()).flatMap(packsOf).some((pack) => pack.fingerprint === fingerprint)) refuse(409, "The library already has this version");
   if (!meter.mayStore(fingerprint, person.id)) refuse(423, "Another host is adding this right now. Try again in a few minutes.");
   if (!meter.add(person.id, bytes.length)) refuse(429, "You have added a lot today. Try again tomorrow.");
   const stored = (await store.parts()).reduce((sum, part) => sum + part.size, 0);
@@ -108,7 +111,9 @@ function readVersion(body: unknown, person: LibraryPerson, now: number): Library
   if (typeof isGame !== "boolean") return refuse(400, "Not a valid version");
   // Pages opened before there were focus trees send none.
   const trees: FocusPack | null =
-    focuses === undefined ? null : { ...readPack(focuses, "trees", "icons"), filesDate: readDate((focuses as FocusPack).filesDate, now) };
+    focuses === undefined ? null : {
+      ...readPack(focuses, "trees", "icons"), filesDate: readDate((focuses as FocusPack).filesDate, now), ...((focuses as FocusPack).whole === true && { whole: true }),
+    };
   return {
     ...pack, name: name.trim(), workshopId, isGame, ...(trees && { focuses: trees }), filesDate: readDate(filesDate, now), addedAt: now, addedBy: person,
   };
@@ -152,8 +157,9 @@ export function acceptVersion(
 
 /** Make room: parts nobody listed within a day, and, once the library fills
  * up, replaced focus trees and the oldest copies of mods that have newer ones.
- * Finished maps don't need the copies they were made from. */
-export function tidyLibrary(store: LibraryStore, now = Date.now()): Promise<LibraryVersion[]> {
+ * Of the copies they were made from, finished maps only need the focus icons:
+ * `inUse` are the packs those are in. */
+export function tidyLibrary(store: LibraryStore, inUse: ReadonlySet<string> = new Set(), now = Date.now()): Promise<LibraryVersion[]> {
   return inTurn(async () => {
     // In this order: trees listed in between are not mistaken for missing.
     const versions = await store.versions();
@@ -166,7 +172,8 @@ export function tidyLibrary(store: LibraryStore, now = Date.now()): Promise<Libr
     // Two versions can share their focus trees.
     const isKept = () => {
       const kept = listedOf(left.values());
-      return ({ fingerprint, putAt }: (typeof parts)[number]) => kept.has(fingerprint) || (!before.has(fingerprint) && now - putAt <= DAY);
+      return ({ fingerprint, name, putAt }: (typeof parts)[number]) =>
+        kept.has(fingerprint) || (inUse.has(fingerprint) && name.startsWith("icons-")) || (!before.has(fingerprint) && now - putAt <= DAY);
     };
     const isFull = () => parts.filter(isKept()).reduce((sum, part) => sum + part.size, 0) > FULL;
     // Trees whose files went missing are forgotten: the next host who adds the

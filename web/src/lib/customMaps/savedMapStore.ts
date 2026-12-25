@@ -1,7 +1,7 @@
 // Where finished maps live: next to the mod library, in the same bucket, or
 // without one in a folder on the developer's PC (web/.mod-library/maps).
 //   map-list/<id>.json    what it is, one small file per map
-//   maps/<id>/<file>      drawing, nations and pictures; never changed
+//   maps/<id>/<file>      drawing, nations, pictures and focus trees; never changed
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -9,7 +9,8 @@ import { gunzip } from "node:zlib";
 import { Bucket, readBucketSettings, type BucketEntry } from "../modLibrary/bucket.ts";
 import { ByteCache } from "../modLibrary/byteCache.ts";
 import { MAP_ID, type GameMap } from "./gameMap.ts";
-import { findPicture, PICTURES_NAME, type SavedMap } from "./savedMap.ts";
+import { findPicture, findTree, PICTURES_NAME, type Piece, type SavedMap } from "./savedMap.ts";
+import { TREES_NAME } from "./savedTrees.ts";
 
 const unpack = promisify(gunzip);
 
@@ -99,8 +100,9 @@ export class SavedMapStore {
     this.known.set(this.listKey(saved.id), { etag: "", saved });
   }
 
-  putPictures(id: string, name: string, bytes: Uint8Array): Promise<void> {
-    if (!PICTURES_NAME.test(name)) throw new Error("Not a picture file");
+  /** Pictures or focus trees, before the map itself. */
+  putPart(id: string, name: string, bytes: Uint8Array): Promise<void> {
+    if (!PICTURES_NAME.test(name) && !TREES_NAME.test(name)) throw new Error("Not a part of a map");
     return this.shelf.put(this.fileKey(id, name), bytes);
   }
 
@@ -109,8 +111,21 @@ export class SavedMapStore {
     return this.read(id, name);
   }
 
-  async picture(saved: SavedMap, place: string): Promise<Uint8Array | null> {
-    const found = findPicture(saved, place);
+  picture(saved: SavedMap, place: string): Promise<Uint8Array | null> {
+    return this.piece(saved, findPicture(saved, place));
+  }
+
+  /** A nation's focus tree, compressed with gzip. */
+  tree(saved: SavedMap, place: string): Promise<Uint8Array | null> {
+    return this.piece(saved, findTree(saved, place));
+  }
+
+  /** Library copies that maps show icons of. */
+  async iconsInUse(): Promise<Set<string>> {
+    return new Set((await this.all()).flatMap(({ icons = [] }) => icons.map((pack) => pack.fingerprint)));
+  }
+
+  private async piece(saved: SavedMap, found: Piece | null): Promise<Uint8Array | null> {
     const bytes = found && (await this.read(saved.id, found.name));
     return bytes ? bytes.subarray(found.start, found.start + found.size) : null;
   }

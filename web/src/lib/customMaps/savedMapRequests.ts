@@ -2,19 +2,23 @@
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 import { LibraryRequestError, type UploadMeter } from "../modLibrary/libraryRequests.ts";
-import { PART_SIZE, type LibraryPerson } from "../modLibrary/libraryTypes.ts";
+import type { LibraryStore } from "../modLibrary/libraryStore.ts";
+import { packsOf, PART_SIZE, type LibraryPerson } from "../modLibrary/libraryTypes.ts";
 import { MAP_ID } from "./gameMap.ts";
 import { PICTURES_NAME, readContents, readSavedMap, SavedMapError, type ListedMap, type SavedMap } from "./savedMap.ts";
 import type { SavedMapStore } from "./savedMapStore.ts";
+import { readTreeLine, TREES_NAME } from "./savedTrees.ts";
 
 const unpack = promisify(gunzip);
 const pack = promisify(gzip);
 const DAY = 24 * 60 * 60 * 1000;
-/** Of the free 10 GB, next to the mods' LIBRARY_LIMIT: some 150 maps. */
-export const MAPS_LIMIT = 1.5e9;
+/** Of the free 10 GB, next to the mods' LIBRARY_LIMIT: some 250 maps. */
+export const MAPS_LIMIT = 2.5e9;
 /** The drawing and nations together, compressed and not. */
 export const DRAWING_SIZE = 12e6;
 const UNPACKED_SIZE = 80e6;
+/** One file of focus trees, unpacked: a browser starts another after 8 MB. */
+const TREES_SIZE = 24e6;
 /** A removed map stays this long for the games that are played on it. */
 const KEEP_REMOVED = 60 * DAY;
 
@@ -30,21 +34,52 @@ const refuse = (status: number, message: string): never => {
   throw new LibraryRequestError(status, message);
 };
 
-export async function acceptPictures(
+/** Pictures or focus trees, before the map itself. Says how large it is now,
+ * and of trees where each nation's is. */
+export async function acceptPart(
   store: SavedMapStore, person: LibraryPerson, meter: UploadMeter, id: string, name: string, bytes: Uint8Array,
-): Promise<void> {
-  if (!MAP_ID.test(id) || !PICTURES_NAME.test(name)) refuse(404, "No such file");
-  if (bytes.length === 0 || bytes.length > PART_SIZE) refuse(413, "These pictures are empty or too big");
+): Promise<{ places: Record<string, string>; size: number }> {
+  const isTrees = TREES_NAME.test(name);
+  if (!MAP_ID.test(id) || !(isTrees || PICTURES_NAME.test(name))) refuse(404, "No such file");
+  if (bytes.length === 0 || bytes.length > PART_SIZE) refuse(413, "This part of the map is empty or too big");
   // A saved map never changes: games are played on it.
   if (await store.find(id)) refuse(409, "This map is saved already");
   if (!meter.add(person.id, bytes.length)) refuse(429, "You have added a lot today. Try again tomorrow.");
-  const stored = (await store.stored()).reduce((sum, file) => sum + file.size, 0);
-  if (stored + bytes.length > MAPS_LIMIT) refuse(507, "There is no room for more maps. Remove one you no longer need.");
-  await store.putPictures(id, name, bytes);
+  const { places, file } = isTrees ? await packTrees(name, bytes) : { places: {}, file: bytes };
+  const stored = (await store.stored()).reduce((sum, part) => sum + part.size, 0);
+  if (stored + file.length > MAPS_LIMIT) refuse(507, "There is no room for more maps. Remove one you no longer need.");
+  await store.putPart(id, name, file);
+  return { places, size: file.length };
 }
 
-/** `body`: { about, map, scenario } as gzipped JSON, after its pictures. */
-export async function acceptMap(store: SavedMapStore, person: LibraryPerson, body: Uint8Array, now = Date.now()): Promise<SavedMap> {
+/** From one gzip of many nations to one of each, so that a player only loads
+ * the nation they look at. */
+async function packTrees(name: string, bytes: Uint8Array): Promise<{ places: Record<string, string>; file: Uint8Array }> {
+  const damaged = (): never => refuse(400, "The focus trees were damaged on the way. Try again.");
+  const text = await unpack(bytes, { maxOutputLength: TREES_SIZE }).then((plain) => plain.toString("utf8"), damaged);
+  const places: Record<string, string> = {};
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  const add = async (value: unknown) => {
+    const part = await pack(JSON.stringify(value));
+    const place = `${name}:${size}:${part.length}`;
+    parts.push(part);
+    size += part.length;
+    return place;
+  };
+  for (const line of text.split("\n")) {
+    const sent = readTreeLine(line);
+    // One nation less is better than a map without any tree.
+    if (!sent) console.warn(`[custom-maps] a focus tree was left out: ${line.slice(0, 40)}`);
+    else places[sent.tag] = await add({ ...(sent.tree as object), ...(sent.gains !== undefined && { gains: await add(sent.gains) }) });
+  }
+  if (parts.length === 0) return damaged();
+  return { places, file: Buffer.concat(parts) };
+}
+
+/** `body`: { about, map, scenario } as gzipped JSON, after its other parts.
+ * `library`: where the icons of its focus trees are. */
+export async function acceptMap(store: SavedMapStore, library: Pick<LibraryStore, "versions">, person: LibraryPerson, body: Uint8Array, now = Date.now()): Promise<SavedMap> {
   if (body.length === 0 || body.length > DRAWING_SIZE) refuse(413, "This map is too big to save");
   let sent: { about?: unknown };
   try {
@@ -57,7 +92,11 @@ export async function acceptMap(store: SavedMapStore, person: LibraryPerson, bod
     const contents = readContents(sent, saved);
     if (await store.find(saved.id)) refuse(409, "This map is saved already");
     const sizes = new Map((await store.stored()).filter((file) => file.id === saved.id).map((file) => [file.name, file.size]));
-    if (saved.pictures.some((file) => sizes.get(file.name) !== file.size)) refuse(409, "Not every picture has arrived yet. Try again.");
+    if ([...saved.pictures, ...(saved.trees ?? [])].some((file) => sizes.get(file.name) !== file.size)) refuse(409, "Not everything has arrived yet. Try again.");
+    if (saved.icons?.length) {
+      const packs = new Map((await library.versions()).flatMap(packsOf).map((entry) => [entry.fingerprint, entry.files]));
+      saved.icons = saved.icons.map(({ fingerprint }) => ({ fingerprint, files: (packs.get(fingerprint) ?? []).filter((file) => file.name.startsWith("icons-")) }));
+    }
     const [map, nations] = await Promise.all([contents.map, contents.scenario].map((part) => pack(JSON.stringify(part))));
     await store.save(saved, { map, nations });
     return saved;

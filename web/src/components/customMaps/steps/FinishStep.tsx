@@ -22,6 +22,7 @@ export default function FinishStep({
   made,
   unchecked,
   onCheck,
+  onMods,
   onShowSaved,
 }: {
   maker: MapMaker;
@@ -29,9 +30,10 @@ export default function FinishStep({
   /** Things on the checklist nobody ticked off. */
   unchecked: number;
   onCheck: () => void;
+  onMods: () => void;
   onShowSaved: () => void;
 }) {
-  const { nations, name, rename, justSaved, saved, store, busy } = maker;
+  const { nations, name, rename, justSaved, saved, store, busy, lacking } = maker;
   const playable = nations.filter((nation) => nation.playable);
   const majors = playable.filter((nation) => nation.major);
   if (justSaved) {
@@ -41,6 +43,9 @@ export default function FinishStep({
         <h2 className="gm-title mt-3 break-words text-[28px]">{justSaved.name} is saved</h2>
         <p className="mt-2 text-[13px] text-ink-300">
           {saved?.playable ? "Every host on this server can now pick it under Map when they schedule a game." : "Games on this server can't be played on custom maps yet: they are still being tested."}
+        </p>
+        <p className="mt-2 text-[13px] text-ink-300">
+          {typeof justSaved.trees === "number" ? `Players can open the focus trees of ${count(justSaved.trees, "nation")} on it.` : `It has no focus trees. ${justSaved.trees}`}
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           {saved?.playable && (
@@ -93,6 +98,18 @@ export default function FinishStep({
           )}
         </Fact>
       </dl>
+      {lacking.paths.length > 0 && (
+        <Note tone="warning" icon={TriangleAlert}>
+          <p>
+            {lacking.trees.length > 0
+              ? `This map will have no focus trees: the library doesn't have those of ${lacking.trees.join(", ")} yet.`
+              : `The focus trees will open, but paths can't be compared: the library has an older copy of ${lacking.paths.join(", ")}.`}{" "}
+            <button type="button" onClick={onMods} className="font-semibold underline underline-offset-2">
+              Add {lacking.paths.length === 1 ? "it" : "them"} again under Mods
+            </button>
+          </p>
+        </Note>
+      )}
       {playable.length === 0 && (
         <Note tone="warning" icon={TriangleAlert}>
           <p>At least one nation has to be playable.</p>

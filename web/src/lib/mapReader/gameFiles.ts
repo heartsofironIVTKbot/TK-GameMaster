@@ -10,6 +10,15 @@ export interface SourceFolder {
   /** Every file inside, relative to the folder, with forward slashes. */
   files: readonly string[];
   read(path: string): Promise<Uint8Array>;
+  /** Where the site keeps a focus icon. Only copies from the mod library know. */
+  placeOf?(path: string): LibraryPlace | null;
+}
+
+/** A picture in the mod library. */
+export interface LibraryPlace {
+  fingerprint: string;
+  /** "icons-1:1024:2048": which part, from where, how many bytes. */
+  place: string;
 }
 
 export interface ModInfo {
@@ -235,6 +244,12 @@ export class GameFiles {
   async read(path: string): Promise<Uint8Array | null> {
     const entry = this.entries.get(cleanPath(path));
     return entry ? entry.folder.read(entry.path) : null;
+  }
+
+  /** Where a file is in the mod library, when it is from there and a focus icon. */
+  placeOf(path: string): LibraryPlace | null {
+    const entry = this.entries.get(cleanPath(path));
+    return entry?.folder.placeOf?.(entry.path) ?? null;
   }
 
   /** Read many files at once, keeping their order. */

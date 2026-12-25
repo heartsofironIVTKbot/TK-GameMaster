@@ -1,4 +1,4 @@
-import { acceptPictures } from "@/lib/customMaps/savedMapRequests";
+import { acceptPart } from "@/lib/customMaps/savedMapRequests";
 import { getSavedMaps } from "@/lib/customMaps/savedMapStore";
 import { LibraryRequestError, UploadMeter } from "@/lib/modLibrary/libraryRequests";
 import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
@@ -9,6 +9,8 @@ import { PART_SIZE } from "@/lib/modLibrary/libraryTypes";
  *                                          the site's own maps, for anyone who
  *                                          has the (random) id.
  * PUT /api/custom-maps/<id>/pictures-<n> — a map's pictures, before saving it.
+ *                          trees-<n>       its focus trees. The answer says
+ *                                          where each nation's is now.
  */
 type Context = { params: Promise<{ id: string; file: string }> };
 
@@ -41,8 +43,8 @@ export async function PUT(request: Request, { params }: Context) {
   return libraryRoute(async (_, user) => {
     const store = getSavedMaps();
     const size = Number(request.headers.get("content-length") ?? NaN);
-    if (!store || !(size <= PART_SIZE)) throw new LibraryRequestError(413, "These pictures are too big");
-    await acceptPictures(store, { id: user.id, name: user.name, guildId: user.guildId }, meter, id, file, new Uint8Array(await request.arrayBuffer()));
-    return Response.json({ ok: true });
+    if (!store || !(size <= PART_SIZE)) throw new LibraryRequestError(413, "This part of the map is too big");
+    const stored = await acceptPart(store, { id: user.id, name: user.name, guildId: user.guildId }, meter, id, file, new Uint8Array(await request.arrayBuffer()));
+    return Response.json(stored);
   });
 }

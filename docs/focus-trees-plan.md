@@ -3,7 +3,31 @@
 A **Focus tree** button in a nation's panel opens a window that looks like
 HOI4's own: the nation's real tree, to drag and zoom, with a description box
 for every focus. Steps 1 (the reader) and 2 (the window, Road to 56 only) are
-live since 24 Dec 2026. Step 3 (all built-in maps) is built on 25 Dec 2026.
+live since 24 Dec 2026, step 3 (all built-in maps) and step 4 (maps hosts make
+themselves) since 25 Dec 2026.
+
+## Custom maps, as they stand on 25 Dec 2026
+
+Saving a map also saves every nation's focus tree, without anything extra for
+the host. Players open them from the nation's panel, like on a built-in map. On
+a map made from a save, finished focuses are marked.
+
+- The host's browser makes the trees from the mod library's copies. The server
+  checks every field and leaves out a nation whose tree isn't sound.
+- A map stores only its trees' text (Road to 56: 6.5-7 MB; Lord of the Rings:
+  0.9 MB). The icons stay in the library, which keeps them for as long as a map
+  uses them.
+- **Mods added to the library before the afternoon of 25 Dec 2026 need dropping
+  in once more, the game itself first.** Until then a map's trees open without Compare, or not at
+  all where the library has no trees for that mod. The Finish step says so.
+- A map whose trees fail is still saved, without them. Maps saved before this
+  have none; make them again to get them.
+- Checked on this PC with the real mods: all 100 nations of Road to 56 TK and all
+  35 of Lord of the Rings get exactly the trees, sums and small icons of the
+  built-in maps. Saving takes 16 s for Road to 56, 3 s for Lord of the Rings. A
+  real Road to 56 save (1 December 1937) gives 105 nations their trees.
+- Code: `web/src/lib/customMaps/makeTrees.ts` (browser), `savedTrees.ts` (the
+  check), `/api/custom-maps/[id]/tree/[place]`.
 
 ## Compare paths, as it stands on 25 Dec 2026
 
@@ -226,7 +250,7 @@ does. The same code reads mods from folders, from the library and with a save.
 - The wording was compared with the game's own tooltips in step 2.
 - Trees are an add-on pack per mod in the library (vanilla 22 MB, Lord of the
   Rings 12 MB, nearly all icons). Mods added before need adding once more.
-- Saved custom maps don't keep their trees yet. The nation panels still use their own, older wording.
+- The nation panels still use their own, older wording.
 - Reading a save's factions and trees needs four more numbers in the list of
   save codes; only the copy on Niko's PC has them.
 

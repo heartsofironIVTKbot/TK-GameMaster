@@ -1,5 +1,6 @@
 import { after, connection } from "next/server";
 import { recordAudit } from "@/lib/auditLog";
+import { getSavedMaps } from "@/lib/customMaps/savedMapStore";
 import { acceptVersion, tidyLibrary } from "@/lib/modLibrary/libraryRequests";
 import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
 import { writeLibraryTable } from "@/lib/modLibrary/libraryTable";
@@ -41,7 +42,7 @@ export async function POST(request: Request) {
         details: about(version),
       });
       after(async () => {
-        for (const old of await tidyLibrary(store)) {
+        for (const old of await tidyLibrary(store, await getSavedMaps()?.iconsInUse())) {
           await recordAudit({ ...audit, action: "mod_removed", actorId: null, actorName: null, summary: `Removed an old copy of ${old.name} from the mod library to make room`, details: about(old) });
         }
         await writeLibraryTable(await store.versions());
