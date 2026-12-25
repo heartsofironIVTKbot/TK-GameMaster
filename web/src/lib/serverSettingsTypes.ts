@@ -331,7 +331,7 @@ const DEFAULT_LINKS: Record<string, { mods: LinkEntry[]; rules: LinkEntry[] }> =
     rules: [],
   },
   "Historical (Vanilla)": {
-    mods: [{ name: "Vanilla Mod", link: "https://steamcommunity.com/sharedfiles/filedetails/?id=1827273767" }],
+    mods: [],
     rules: [],
   },
   "Historical (TFB)": {

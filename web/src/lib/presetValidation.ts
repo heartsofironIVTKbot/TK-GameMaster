@@ -163,8 +163,10 @@ export function validatePresetInput(raw: unknown, modeNations: string[] | null):
 /** Mods GameMaster no longer offers, by Steam Workshop id. Empty: the Road to 56 RP Submod is back (2026-12-13). */
 export const RETIRED_MOD_IDS = new Set<string>();
 
-export function isRetiredMod(entry: { link: string }): boolean {
+export function isRetiredMod(entry: { name?: string; link: string }): boolean {
   const id = /[?&]id=(\d+)/.exec(entry.link)?.[1];
+  // The Vanilla mode's "Vanilla Mod" led to Novum Vexillum (as bot.py.py _is_vanilla_mod).
+  if (id === "1827273767" && entry.name?.trim().toLowerCase() === "vanilla mod") return true;
   return id !== undefined && RETIRED_MOD_IDS.has(id);
 }
 

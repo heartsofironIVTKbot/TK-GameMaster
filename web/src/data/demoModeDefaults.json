@@ -3296,12 +3296,7 @@
       ]
     },
     "Historical (Vanilla)": {
-      "mods": [
-        {
-          "name": "Vanilla Mod",
-          "link": "https://steamcommunity.com/sharedfiles/filedetails/?id=1827273767"
-        }
-      ],
+      "mods": [],
       "rules": [
         {
           "name": "Historical Ruleset",
