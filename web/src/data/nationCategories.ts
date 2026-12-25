@@ -536,8 +536,8 @@ export function boardDisplayName(
   tag: string,
   name: string,
 ): string {
-  // A host's own map: its names are exact, and "Kingdom of Italy" may be next to "Italy".
-  if (isCustomScenario(scenarioId)) return name;
+  // A host's own map or another world: its names are exact, and "Kingdom of Italy" may be next to "Italy".
+  if (isCustomScenario(scenarioId) || scenarioOf(scenarioId).otherWorld) return name;
   const scenarioOverride = BOARD_NAME_OVERRIDES[scenarioId]?.[tag];
   if (scenarioOverride) return scenarioOverride;
   const tagOverride = BOARD_TAG_OVERRIDES[tag];

@@ -26,12 +26,18 @@ export interface StateDefinition {
   history: Block | null;
 }
 
-const DATE = /^(\d+)\.(\d+)\.(\d+)/;
+export const DATE = /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?/;
+/** For a start whose hour isn't given: what is dated that day has happened. */
+const END_OF_DAY = 99;
 
-function dateNumber(text: string): number | null {
-  const match = DATE.exec(text);
-  return match ? Number(match[1]) * 10000 + Number(match[2]) * 100 + Number(match[3]) : null;
+/** Later dates are higher numbers. `hour`: when the text says none. */
+export function dateNumber(text: string | null | undefined, hour = 0): number | null {
+  const match = DATE.exec(text ?? "");
+  return match ? Number(match[1]) * 1e6 + Number(match[2]) * 1e4 + Number(match[3]) * 100 + Number(match[4] ?? hour) : null;
 }
+
+/** The start date a world is read for. */
+export const startNumber = (date: string | null): number => dateNumber(date, END_OF_DAY) ?? dateNumber("1936.1.1", END_OF_DAY)!;
 
 function applyHistory(state: StateDefinition, history: Block, cities: Map<number, number>): void {
   for (const [key, value] of history.entries()) {
@@ -83,10 +89,10 @@ export async function loadGround(files: GameFiles, states: ReadonlyMap<number, S
   return ground;
 }
 
-/** Every state in the stack, as it stands on `date` (YYYY.M.D). */
+/** Every state in the stack, as it stands on `date` (YYYY.M.D, or with the hour). */
 export async function loadStates(files: GameFiles, date = "1936.1.1"): Promise<Map<number, StateDefinition>> {
   const states = new Map<number, StateDefinition>();
-  const start = dateNumber(date) ?? 19360101;
+  const start = startNumber(date);
   for (const file of await files.parseFolder("history/states")) {
     for (const block of file.blocks("state")) {
       const id = block.number("id");

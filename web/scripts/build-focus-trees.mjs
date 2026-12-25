@@ -4,6 +4,9 @@
 //   node scripts/build-focus-trees.mjs            every map in builtInMaps.mjs
 //   node scripts/build-focus-trees.mjs road_to_56 only that one
 //
+// Several at the same time: each with NO_TIDY=1, and when all are done once
+// `node scripts/build-focus-trees.mjs tidy`.
+//
 // Writes public/maps/focus/<map>/<TAG>-<hash>.json (one nation's tree each),
 // next to it <TAG>-gains-<hash>.json (what its focuses add up to, only loaded
 // for comparing paths; the tree says which it is),
@@ -22,7 +25,7 @@ import { cleanPath } from "../src/lib/mapReader/gameFiles.ts";
 import { readPicture } from "../src/lib/mapReader/pictures.ts";
 import { loadSprites } from "../src/lib/mapReader/definitions.ts";
 import { pictureOf, TEXT_ICON } from "../src/lib/mapReader/sprites.ts";
-import { chosenMaps, each, hashOf, keep, nationsOnMap, openMap, savePicture, STEAM, toWebp, web } from "./builtInMaps.mjs";
+import { chosenMaps, each, hashOf, keep, MAPS, nationsOnMap, openMap, savePicture, STEAM, toWebp, web } from "./builtInMaps.mjs";
 
 /** The game's own window, for the site's: src/components/focus/look/<name>.webp */
 const LOOK = {
@@ -131,7 +134,7 @@ async function build(map) {
   const began = Date.now();
   const source = await openMap(map);
   const { files } = source;
-  const { nations, icons, plates } = await readMapFocuses(source, await openFocusSource(files, true), null, startOf(source));
+  const { nations, icons, plates } = await readMapFocuses(source, await openFocusSource(files, true), null, startOf(source, MAPS[map].start));
   const onMap = nationsOnMap(map);
   const { defs } = source;
 
@@ -247,9 +250,10 @@ async function buttonPicture() {
     .toBuffer();
 }
 
-// `look`: only the window's own pictures.
-if (process.argv[2] !== "look") {
+// `look`: only the window's own pictures. `tidy`: only remove old files.
+if (process.argv[2] === "tidy") tidy();
+else if (process.argv[2] !== "look") {
   for (const map of chosenMaps()) await build(map);
-  tidy();
+  if (!process.env.NO_TIDY) tidy();
 }
-await buildLook();
+if (!process.env.NO_TIDY && process.argv[2] !== "tidy") await buildLook();

@@ -5,7 +5,7 @@
 import { asNumber, asText, Block, type Value } from "./block.ts";
 import { asTitle, countryName } from "./effectParts.ts";
 import { effectValues } from "./effects.ts";
-import { canBeYes } from "./modifierWords.ts";
+import { canBeYes, openModifier } from "./modifierWords.ts";
 import { formatNumber, paint, toLines, type Fillings, type TipLine } from "./tooltip.ts";
 import type { Here, Words } from "./words.ts";
 
@@ -129,7 +129,7 @@ export function giftLines(gifts: readonly Gift[], words: Words, here: Here): Tip
 
 function giftLine({ kind, name, value }: Gift, words: Words, here: Here): TipLine[] {
   const { tip } = words;
-  if (Number.isNaN(value)) return [{ depth: here.depth, text: name, unsure: true }];
+  if (Number.isNaN(value)) return [{ depth: here.depth, text: openModifier(name, words.tip), unsure: true }];
   const line = (text: string): TipLine[] => [{ depth: here.depth, text }];
   switch (kind) {
     case "text": {

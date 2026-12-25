@@ -306,6 +306,17 @@ const read = (file) => fs.readFileSync(new URL(file, out));
 const hashOf = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 12);
 const indexes = fs.readdirSync(new URL("../src/data/focusTrees/", import.meta.url));
 
+/** Trees that wait for an event, such as Black Monday or the death of an emperor. */
+const HELD_BACK = {
+  kaiserreich: ["AUS", "DOM", "EGY", "FOP", "ICE", "MON", "NIC", "PAP", "SIK", "SZC", "TUR"],
+  modern_md: ["CHE"],
+  modern_nv: ["CHI"],
+  oak: ["IRQ", "POR", "VEN"],
+  bffu: ["VIC"],
+  // PYT: its party needs a popularity that the mod's files leave open.
+  equestria: ["ABY", "BRF", "GRI", "HLQ", "MNC", "PYT"],
+};
+
 for (const file of indexes) {
   const map = path.basename(file, ".json");
   test(`${map}: every nation's file is there, whole and makes sense`, () => {
@@ -356,12 +367,10 @@ for (const file of indexes) {
       wanted.add(gains.textIcons.sheet);
       for (const [, id] of sums.toString("utf8").matchAll(/£\{([^}]*)\}/g)) assert.ok(gains.textIcons.places[id], `${tag}: ${id} in the comparison`);
       for (const part of [gains.focuses, gains.dates, gains.dangers, gains.order.before]) for (const id of Object.keys(part)) assert.ok(ids.has(id) || (part === gains.focuses && gains.things[/^after: (.+)$/.exec(id)?.[1]]), `${tag}: ${id} is a focus, or what follows a spirit`);
-      for (const { name: text } of gains.stats) assert.ok(text && !/[_$]/.test(text.replace(/£\{[^}]*\}/g, "")), `${tag}: "${text}" is said in words`);
+      for (const { name: text } of gains.stats) assert.ok(text && !/_|\$[A-Za-z]/.test(text.replace(/£\{[^}]*\}/g, "")), `${tag}: "${text}" is said in words`);
       for (const file of [name, tree.gains]) assert.ok(files.delete(`${file}.json`), file);
     }
-    // Kaiserreich holds some trees back until an event such as Black Monday.
-    const held = map === "kaiserreich" ? ["AUS", "DOM", "EGY", "FOP", "ICE", "MON", "NIC", "PAP", "SIK", "SZC", "TUR"] : [];
-    assert.deepEqual(waiting.sort(), held, "everybody else can start something");
+    assert.deepEqual(waiting.sort(), HELD_BACK[map] ?? [], "everybody else can start something");
     assert.deepEqual([...files], [], "no file that nobody asks for");
     for (const picture of wanted) assert.ok(icons.has(picture), `picture ${picture}`);
   });

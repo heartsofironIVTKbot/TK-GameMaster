@@ -259,6 +259,16 @@ test("a lake that touches the sea at one corner does not tangle the outline", as
   }
 });
 
+test("two starts on one day are told apart by the hour", async () => {
+  const source = await openStack([], {
+    "common/bookmarks/36.txt": 'bookmarks = { bookmark = { name = "WHOLE" date = 1936.1.1.12 default = yes } bookmark = { name = "WEST" date = 1936.1.1.20 } bookmark = { name = "LATER" date = 1939.8.14.12 } }',
+    "history/states/2-Two.txt": 'state = { id = 2 name = "STATE_2" provinces = { ' + provinceOf("b") + " } history = { owner = BBB 1936.1.1.20 = { owner = AAA } } }",
+  });
+  assert.deepEqual(source.startDates.map(({ date }) => date), ["1936.1.1.12", "1936.1.1.20", "1939.8.14"]);
+  assert.ok(featureOf(await buildCustomMap(source, null), "BBB"), "at noon the other start hasn't happened");
+  assert.equal(featureOf(await buildCustomMap(source, null, "1936.1.1.20"), "BBB"), undefined);
+});
+
 test("without a save the mod's own opening is played", async () => {
   const source = await openStack();
   assert.deepEqual(source.startDates, [

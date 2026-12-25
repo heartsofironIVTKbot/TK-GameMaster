@@ -1,5 +1,6 @@
 // The parts effects are put into words with: how to get a number, a country or
 // a name out of the script, and one of the game's sentences filled with them.
+import { plainName } from "./definitions.ts";
 import { asText, Block, type Value } from "./block.ts";
 import { readable } from "./conditionScopes.ts";
 import { paint, toLines, type Filled, type Fillings, type Scope, type TipLine } from "./tooltip.ts";
@@ -128,7 +129,7 @@ export const own = (text: string, places: Places = {}): Kind => (value, here, wo
 /** The same instruction for each entry of `key = { A B }` or for `key = A`. */
 export const each = (one: (id: string, here: Here, words: Words) => TipLine[] | null): Kind => (value, here, words) => {
   const ids = (value instanceof Block ? value.items() : [value]).map((item) => asText(item) ?? "").filter(Boolean);
-  const lines = ids.map((id) => one(id, here, words) ?? [{ depth: here.depth, text: id, unsure: true as const }]);
+  const lines = ids.map((id) => one(id, here, words) ?? [{ depth: here.depth, text: plainName(id.replace(/^var:/, "")), unsure: true as const }]);
   return ids.length > 0 ? lines.flat() : value instanceof Block && value.size === 0 ? [] : null;
 };
 

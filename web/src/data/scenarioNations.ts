@@ -38,7 +38,7 @@ export interface ScenarioNations {
   ideologies?: Record<string, IdeologyInfo>;
   /** The map's own resources. Absent: the game's usual seven. */
   resources?: Record<string, ResourceInfo>;
-  /** Custom maps bring their capitals; the others are in mapCapitals.json. */
+  /** Custom maps and other worlds bring their capitals; the others are in mapCapitals.json. */
   capitals?: Record<string, number[]>;
 }
 
@@ -57,6 +57,9 @@ const LOADERS: Record<ModeScenarioId, () => Promise<JsonModule>> = {
   oak: () => import("./scenarios/oak.json"),
   horst: () => import("./scenarios/horst.json"),
   bffu: () => import("./scenarios/bffu.json"),
+  old_world_blues: () => import("./scenarios/old_world_blues.json"),
+  equestria: () => import("./scenarios/equestria.json"),
+  lord_of_the_rings: () => import("./scenarios/lord_of_the_rings.json"),
 };
 
 const loaded = new Map<ScenarioId, ScenarioNations>();
@@ -75,11 +78,12 @@ async function loadCustom(id: CustomScenarioId): Promise<ScenarioNations> {
   return data;
 }
 
-/** The scraper writes ``{ nations, ideologies }``; older datasets are flat tag maps. */
+/** The files are ``{ nations, ideologies }``, other worlds also have resources
+ * and capitals; older datasets are flat tag maps. */
 function normalise(raw: unknown): ScenarioNations {
-  const data = raw as { nations?: Record<string, CountryScenarioData>; ideologies?: Record<string, IdeologyInfo> };
+  const data = raw as Partial<ScenarioNations>;
   if (data && typeof data === "object" && data.nations && typeof data.nations === "object") {
-    return { nations: data.nations, ideologies: data.ideologies };
+    return { ...data, nations: data.nations };
   }
   return { nations: (raw ?? {}) as Record<string, CountryScenarioData> };
 }

@@ -11,29 +11,30 @@ import type { Definitions } from "./definitions.ts";
 import type { GameFiles } from "./gameFiles.ts";
 import { constantsIn } from "./lookups.ts";
 import type { SaveCountry, SaveData, SaveFaction, SaveLeader } from "./saveData.ts";
-import { loadGround, type Ground, type StateDefinition } from "./states.ts";
+import { DATE, dateNumber, loadGround, startNumber, type Ground, type StateDefinition } from "./states.ts";
 
 export interface StartDate {
   name: string;
-  /** YYYY.M.D */
+  /** YYYY.M.D, with the hour (YYYY.M.D.H) when the mod has more starts that day. */
   date: string;
   isDefault: boolean;
 }
 
 /** The start dates the mod's own "new game" screen offers. */
 export async function loadStartDates(files: GameFiles, nameOf: (key: string) => string | undefined): Promise<StartDate[]> {
-  const dates = new Map<string, StartDate>();
+  const dates = new Map<string, StartDate & { day: string }>();
   for (const file of await files.parseFolder("common/bookmarks")) {
     for (const group of file.blocks("bookmarks")) {
       for (const bookmark of group.blocks("bookmark")) {
-        const match = /^(\d+\.\d+\.\d+)/.exec(bookmark.text("date") ?? "");
-        if (!match || dates.has(match[1])) continue;
+        const match = /^(\d+\.\d+\.\d+)(\.\d+)?/.exec(bookmark.text("date") ?? "");
+        if (!match || dates.has(match[0])) continue;
         const key = bookmark.text("name") ?? "";
-        dates.set(match[1], { name: nameOf(key) || key, date: match[1], isDefault: bookmark.text("default") === "yes" });
+        dates.set(match[0], { name: nameOf(key) || key, date: match[0], day: match[1], isDefault: bookmark.text("default") === "yes" });
       }
     }
   }
-  return [...dates.values()];
+  const found = [...dates.values()];
+  return found.map(({ day, date, ...rest }) => ({ ...rest, date: found.filter((other) => other.day === day).length > 1 ? date : day }));
 }
 
 interface CharacterRole {
@@ -47,7 +48,6 @@ type Country = SaveCountry & { orders: { land: string[]; navy: string[]; air: st
 
 const TAG = /^[A-Z][A-Z0-9]{2}$/;
 const OF_COUNTRY = /^([A-Z][A-Z0-9]{2})\.(.+)$/;
-const DATE = /^(\d+)\.(\d+)\.(\d+)/;
 const DEFAULT_DIVISION_MANPOWER = 10000;
 const MAX_DEPTH = 12;
 /** Research slots of a nation whose file says nothing of them. */
@@ -63,11 +63,6 @@ const SUMS: Record<string, (before: number, amount: number) => number> = {
 };
 /** Longer lists than this aren't kept track of. */
 const MAX_ITEMS = 300;
-
-const dateNumber = (text: string | undefined): number | null => {
-  const match = DATE.exec(text ?? "");
-  return match ? Number(match[1]) * 10000 + Number(match[2]) * 100 + Number(match[3]) : null;
-};
 
 /** `add_ideas = X` and `add_ideas = { X Y }` both occur. */
 function names(value: Value): string[] {
@@ -141,7 +136,7 @@ class Opening {
     this.unitManpower = sources.unitManpower;
     this.partyOf = sources.partyOf;
     this.factionNames = sources.factionNames;
-    this.start = dateNumber(save.date ?? "") ?? 19360101;
+    this.start = startNumber(save.date);
   }
 
   country(tag: string): Country {

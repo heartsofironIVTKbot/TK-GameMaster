@@ -3,7 +3,7 @@
 A **Focus tree** button in a nation's panel opens a window that looks like
 HOI4's own: the nation's real tree, to drag and zoom, with a description box
 for every focus. Steps 1 (the reader) and 2 (the window, Road to 56 only) are
-live since 24 Dec 2026.
+live since 24 Dec 2026. Step 3 (all built-in maps) is built on 25 Dec 2026.
 
 ## Compare paths, as it stands on 25 Dec 2026
 
@@ -94,6 +94,28 @@ nation has on day one is read, not one it is given later (`load_focus_tree`).
 What a mod sets anew every day, such as the budget in Millennium Dawn, is
 quoted.
 
+## Every built-in map, 25 Dec 2026
+
+All fourteen maps on `/explore` have focus trees. Three of them are new there:
+Old World Blues (221 nations), Equestria at War (156) and Lord of the Rings
+(36). `web/scripts/build-nation-panels.mjs` draws those from the mod's own files
+(`draws` in `builtInMaps.mjs`), with their regions, capitals and resources.
+They are for looking around: games on them still use a map from Custom maps.
+
+- **The start that counts.** Some mods have several starts on one day or a day
+  apart. Horstorical's "War in the West" removes Asia, and Their Finest Bruh's
+  second start has fewer nations. `start` in `builtInMaps.mjs` picks the one the
+  site's map shows. The map reader now also tells starts apart by their hour.
+- **Nations without a tree** have none, or an empty one, in the mod: about 180
+  small ones in The Fire Rises, 64 in Novum Vexillum, a few elsewhere
+  (`EVERY_TREE` in `web/tests/mapVersions.test.mjs`).
+- **The Fire Rises** shows six trees: France, Germany, Japan, China, Russia and
+  the USA. The mod hands out the others by script while a game runs. Players with
+  its MP sub-mod are told that it can differ.
+- **Millennium Dawn** is by far the biggest (158 MB of the 540). Sent to a
+  player it is small: one nation is 30 to 300 KB.
+- **Several maps at once:** `NO_TIDY=1` for each, then once `tidy`.
+
 ## Base game and Kaiserreich, 25 Dec 2026
 
 Listed in `web/src/lib/mapVersions.ts` (mods), `web/scripts/builtInMaps.mjs`
@@ -124,7 +146,7 @@ needs the Roleplay one).
   army sizes (54 before), 86 for spirits (58), 99 for war support (83) and 85 for
   stability (66).
 - **When one of the mods updates on Steam:** `node scripts/build-nation-panels.mjs`
-  and `node scripts/build-focus-trees.mjs`, in `web/`. Not two at the same time.
+  and `node scripts/build-focus-trees.mjs`, in `web/`.
 - **Size:** 99 MB of files in `web/public/maps/focus/`, about 40 MB more than
   before. They are only handed out one nation at a time.
 
@@ -204,8 +226,7 @@ does. The same code reads mods from folders, from the library and with a save.
 - The wording was compared with the game's own tooltips in step 2.
 - Trees are an add-on pack per mod in the library (vanilla 22 MB, Lord of the
   Rings 12 MB, nearly all icons). Mods added before need adding once more.
-- Saved custom maps don't keep their trees yet, and The Fire Rises only has
-  trees with a save. The nation panels still use their own, older wording.
+- Saved custom maps don't keep their trees yet. The nation panels still use their own, older wording.
 - Reading a save's factions and trees needs four more numbers in the list of
   save codes; only the copy on Niko's PC has them.
 
@@ -286,7 +307,7 @@ the site only hands out finished files, like the maps and flags today.
 | **2. Window** | Button and window on the live map, Road to 56 only | It looks right on PC and phone, and Render's traffic is measured in a real game |
 | **Sections** | The army, economy, politics … of every tree, and its political paths | The mod's own buttons agree, and the majors are checked by hand |
 | **Compare paths** | Two paths side by side: everything each one gives, how long it takes, what can go wrong | The sums match the game for paths added up by hand |
-| **3. Other built-in maps** | One at a time, The Fire Rises last. Done on 25 Dec 2026: the base game (96 nations) and Kaiserreich (109) | Each passes the same checks |
+| **3. Other built-in maps** | All fourteen, built on 25 Dec 2026 | Each passes the same checks |
 | **4. Custom maps** | Trees from the mod library; on a map made from a save, finished focuses are marked | A host's map has trees without extra work |
 
 Trees are a separate add-on per mod in the library (built with step 1). Maps

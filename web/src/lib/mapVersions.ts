@@ -9,6 +9,16 @@ export const MAP_MODS = {
   road_to_56: ["820260968"],
   road_to_56_tk: ["820260968", "2790635823", "3342783457"],
   kaiserreich: ["1521695605"],
+  modern_md: ["2777392649"],
+  modern_nv: ["1827273767"],
+  modern_tfr: ["3350890356"],
+  tfb: ["2559317737", "3642935694"],
+  oak: ["2566601386"],
+  horst: ["3516496049"],
+  bffu: ["3765324616"],
+  old_world_blues: ["2265420196"],
+  equestria: ["1826643372"],
+  lord_of_the_rings: ["1314446921"],
 } as const;
 
 export type MapWithTrees = keyof typeof MAP_MODS;

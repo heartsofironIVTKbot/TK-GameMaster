@@ -370,7 +370,7 @@ test("what the game only shows is not counted", async () => {
   assert.equal(after("inside").total(PP), 0);
   assert.ok(after("inside").said.every(({ maybe }) => maybe));
   assert.equal(after("later").gained.length, 0);
-  assert.match(textOf(after("later").said), /works/);
+  assert.match(textOf(after("later").said), /works/i);
   assert.equal(after("later").said[0].maybe, true);
   assert.equal(after("sometimes").total(PP), 0);
   assert.equal(after("sometimes").said.length, 1, "what may happen is told once");
@@ -1219,6 +1219,7 @@ test("a reward the focus has already ruled out by its own flag isn't quoted", as
 for (const file of fs.readdirSync(new URL("../src/data/focusTrees/", import.meta.url))) {
   const map = file.replace(".json", "");
   test(`${map}: every path of every nation adds up`, () => {
+    const late = new Set();
     const read = (path) => JSON.parse(fs.readFileSync(new URL(path, import.meta.url), "utf8"));
     for (const [tag, name] of Object.entries(read(`../src/data/focusTrees/${file}`))) {
       const tree = read(`../public/maps/focus/${map}/${name}.json`);
@@ -1244,7 +1245,7 @@ for (const file of fs.readdirSync(new URL("../src/data/focusTrees/", import.meta
           day = from + days;
         }
         assert.equal(outcome.days, day, what);
-        assert.deepEqual(outcome.late, [], what);
+        for (const { focus } of outcome.late) late.add(focus);
         for (const [at, { total, passing, from }] of outcome.stats) {
           assert.ok(Number.isFinite(total) && Number.isFinite(passing), `${what}: ${gains.stats[at].id}`);
           assert.ok(Math.abs(from.filter(({ days, until }) => !days && !until).reduce((sum, { amount }) => sum + amount, 0) - total) < 1e-6, `${what}: ${gains.stats[at].id} is the sum of what it comes from`);
@@ -1253,5 +1254,7 @@ for (const file of fs.readdirSync(new URL("../src/data/focusTrees/", import.meta
         for (const { text } of dangersOf(outcome)) assert.doesNotMatch(text, /undefined|§|\bFROM\b/, what);
       }
     }
+    // Open until 2005, and at the end of a path that takes longer. The window says so.
+    assert.deepEqual([...late], map === "modern_md" ? ["AZE_The_dust_settles"] : []);
   });
 }

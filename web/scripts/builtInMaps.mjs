@@ -8,6 +8,7 @@ import sharp from "sharp";
 import { openMapSource } from "../src/lib/mapReader/customMap.ts";
 import { GameFiles } from "../src/lib/mapReader/gameFiles.ts";
 import { readPicture } from "../src/lib/mapReader/pictures.ts";
+import { NV_TAG_ALIASES, TFR_TAG_ALIASES } from "../src/data/tagAliases.ts";
 import { MAP_MODS } from "../src/lib/mapVersions.ts";
 import { diskFolder } from "../tests/support/diskFolder.mjs";
 
@@ -15,12 +16,25 @@ export const STEAM = process.env.STEAM_APPS ?? "C:/Program Files (x86)/Steam/ste
 export const web = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 /** Each map's mods in load order, whose outlines (public/maps/<land>.geojson)
- * it is drawn with, and whether its nation panels are made here too. */
+ * it is drawn with, and whether its nation panels are made here too. `draws`:
+ * the outlines as well, as another world has its own. */
 export const MAPS = {
   vanilla_1936: { mods: MAP_MODS.vanilla_1936, land: "vanilla" },
   road_to_56: { mods: MAP_MODS.road_to_56, land: "road_to_56", panels: true },
   road_to_56_tk: { mods: MAP_MODS.road_to_56_tk, land: "road_to_56", panels: true },
   kaiserreich: { mods: MAP_MODS.kaiserreich, land: "kaiserreich" },
+  modern_md: { mods: MAP_MODS.modern_md, land: "modern" },
+  modern_nv: { mods: MAP_MODS.modern_nv, land: "modern", aliases: NV_TAG_ALIASES },
+  modern_tfr: { mods: MAP_MODS.modern_tfr, land: "modern", aliases: TFR_TAG_ALIASES },
+  // Its other start, a day later, has fewer nations.
+  tfb: { mods: MAP_MODS.tfb, land: "tfb", start: "1936.1.1" },
+  oak: { mods: MAP_MODS.oak, land: "oak" },
+  // Its "I hate Asia" start is the same day at 20:00.
+  horst: { mods: MAP_MODS.horst, land: "horst", start: "1936.1.1.16" },
+  bffu: { mods: MAP_MODS.bffu, land: "bffu" },
+  old_world_blues: { mods: MAP_MODS.old_world_blues, land: "old_world_blues", panels: true, draws: true },
+  equestria: { mods: MAP_MODS.equestria, land: "equestria", panels: true, draws: true },
+  lord_of_the_rings: { mods: MAP_MODS.lord_of_the_rings, land: "lord_of_the_rings", panels: true, draws: true },
 };
 
 /** The maps named on the command line, or all of `possible`. */
@@ -33,10 +47,12 @@ export function chosenMaps(possible = Object.keys(MAPS)) {
 export const openMap = async (map) =>
   openMapSource(await GameFiles.open(diskFolder(`${STEAM}/common/Hearts of Iron IV`), MAPS[map].mods.map((id) => diskFolder(`${STEAM}/workshop/content/394360/${id}`))));
 
-/** Tag → name of the nations drawn on a map. Players reserve by these names. */
+/** Tag → name of the nations drawn on a map. Players reserve by these names.
+ * The tags are the mod's own, which the outlines may know by others. */
 export function nationsOnMap(map) {
   const { features } = JSON.parse(fs.readFileSync(path.join(web, `public/maps/${MAPS[map].land}.geojson`), "utf8"));
-  return new Map(features.map(({ properties }) => [properties.tag, properties.name]));
+  const { aliases = {} } = MAPS[map];
+  return new Map(features.map(({ properties }) => [aliases[properties.tag] ?? properties.tag, properties.name]));
 }
 
 export const hashOf = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 12);

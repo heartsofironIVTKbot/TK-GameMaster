@@ -247,12 +247,12 @@ test("scratch numbers are the same for everyone, other variables belong to one c
 });
 
 test("what nobody can know or word is marked, never guessed or left out", async () => {
-  await does("make_tea = yes add_political_power = 5 make_coffee = { sugar = 2 }", ["make_tea (?)", "Political Power: +5.", "make_coffee (?)"]);
-  await does("custom_effect_tooltip = nowhere_written", ["custom_effect_tooltip (?)"]);
+  await does("make_tea = yes add_political_power = 5 make_coffee = { sugar = 2 }", ["Make tea (?)", "Political Power: +5.", "Make coffee (?)"]);
+  await does("custom_effect_tooltip = nowhere_written", ["Custom effect tooltip (?)"]);
   await does("custom_effect_tooltip = heir", ["takes over (?)"], "a gap in the sentence");
   await does("custom_effect_tooltip = decree", ["The decree:", "Signed by . (?)", "It is final."], "only the line with the gap");
   await does("custom_effect_tooltip = decree_unsigned", ["The decree: (?)"], "a whole line is missing");
-  await does("add_political_power = global.turn", ["add_political_power (?)"]);
+  await does("add_political_power = global.turn", ["Add political power (?)"]);
 });
 
 test("a sentence filled by the script; parts of a list it doesn't use stay empty", async () => {
@@ -284,7 +284,7 @@ test("if with a known answer: only what happens", async () => {
 
 test("if nobody knows the answer: the question and every outcome", async () => {
   await does("if = { limit = { unheard_of = yes } add_political_power = 1 } else = { add_political_power = 2 }", [
-    "If:", "  unheard_of (?)", "Then:", "  Political Power: +1.", "Otherwise:", "  Political Power: +2.",
+    "If:", "  Unheard of (?)", "Then:", "  Political Power: +1.", "Otherwise:", "  Political Power: +2.",
   ]);
   await does("if = { limit = { unheard_of = yes } set_country_flag = x }", [], "nothing to see whichever it is");
 });
@@ -312,7 +312,7 @@ test("groups say who is meant", async () => {
   const pick = (more) => `random_owned_state = { limit = { NOT = { has_state_flag = xq7 } } ${more} ${BUILD} }`;
   const picked = (line) => ["A random owned state where:", `    ${line}`, `  ${BUILT}`];
   await does(pick("set_state_flag = xq7"), picked("Was not picked before"));
-  await does(pick(""), picked("has_state_flag (?)"), "somebody else's flag");
+  await does(pick(""), picked("Has state flag (?)"), "somebody else's flag");
 });
 
 test("chances are those of the script", async () => {
@@ -327,7 +327,7 @@ test("effects a script puts together from pieces", async () => {
   const pieces = (which) => `meta_effect = { text = { remove_ideas = [WHICH]_nation } WHICH = "${which}" }`;
   await does(pieces("prouder"), ["Remove National Spirit Prouder Nation."]);
   await does(`set_temp_variable = { best = token:prouder } ${pieces("[?best.GetTokenKey]")}`, ["Remove National Spirit Prouder Nation."]);
-  await does(pieces("[?global.best.GetTokenKey]"), ["meta_effect (?)"]);
+  await does(pieces("[?global.best.GetTokenKey]"), ["Something the mod works out during the game (?)"]);
 });
 
 test("units get better, in some terrain more than elsewhere", async () => {
@@ -339,7 +339,7 @@ test("units get better, in some terrain more than elsewhere", async () => {
 
 test("hidden scripts without end are left at some point, and what they may have changed is not known", async () => {
   await does("set_temp_variable = { late = 1 present = 3 } hidden_effect = { last_step = yes } add_political_power = late", ["Political Power: +5."], "a short one is followed");
-  await does("set_temp_variable = { late = 1 } hidden_effect = { many = yes } add_political_power = late", ["add_political_power (?)"], "not 1 and not 0");
+  await does("set_temp_variable = { late = 1 } hidden_effect = { many = yes } add_political_power = late", ["Add political power (?)"], "not 1 and not 0");
   await does("set_temp_variable = { present = 3 } hidden_effect = { many = yes } custom_effect_tooltip = gift", ["We get 3 ships"], "the rest still counts");
 });
 
@@ -347,9 +347,9 @@ test("effects as people write them", async () => {
   await does("ADD_POLITICAL_POWER = 5 Hidden_Effect = { add_political_power = 5 }", ["Political Power: +5."], "capital letters");
   await does("add_ideas = { }", []);
   await does('add_political_power = { } add_political_power = "" swap_ideas = yes random_list = 5 country_event = { } add_ideas = { gone }', [
-    "add_political_power (?)", "add_political_power (?)", "swap_ideas (?)", "random_list (?)", "country_event (?)", "gone (?)",
+    "Add political power (?)", "Add political power (?)", "Swap ideas (?)", "Random list (?)", "Country event (?)", "Gone (?)",
   ]);
-  await does("if = yes else = { add_political_power = 5 } random = { } BBB = { } every_owned_state = yes", ["every_owned_state (?)"]);
+  await does("if = yes else = { add_political_power = 5 } random = { } BBB = { } every_owned_state = yes", ["Every owned state (?)"]);
 });
 
 test("every modifier of a spirit gets a line, whatever its label is called", async () => {
@@ -412,7 +412,7 @@ test("how long a spirit lasts, in the units of the script", async () => {
   const span = async (time) => (await words(`add_timed_idea = { idea = broken ${time} }`))[0];
   assert.equal(await span("years = 2"), "Gains 'Broken' for 2 years.");
   assert.equal(await span("days = 5 months = 1 years = 1"), "Gains 'Broken' for 1 year, 1 month, 5 days.");
-  assert.equal(await span("days = global.turn"), "add_timed_idea (?)");
+  assert.equal(await span("days = global.turn"), "Add timed idea (?)");
   await does("modify_timed_idea = { idea = broken months = -2 }", ["Decrease duration of 'Broken' by 2 months."]);
 });
 
@@ -461,7 +461,7 @@ test("numbers and places the game's sentence alone would hide", async () => {
   await does("create_ship = { type = dockyard amount = 3 }", ["Create a Dockyard ship from Kingdom of Alpha (3x)"]);
   await does("remove_building = { type = dockyard level = 1 state = 5 }", ["Remove 1 Dockyard in Hills."]);
   await does("2 = { damage_building = { type = dockyard damage = 1 state = 5 } }", ["Bay:", "  The Dockyard receives 1 levels of damage (Hills)."]);
-  await does("remove_building = { type = dockyard level = 1 }", ["remove_building (?)"], "nobody says where");
+  await does("remove_building = { type = dockyard level = 1 }", ["Remove building (?)"], "nobody says where");
   await does("remove_wargoal = { type = all target = BBB }", ["Remove all war goals on Free State."]);
   await does("set_popularities = { democratic = 54.5 }", ["Party Popularities will change:", "  Democratic: 54.5%"]);
   await does("reduce_focus_completion_cost = { focus = AAA_plan focus = AAA_other cost = 14 }", ["Reduce the time by 14 days for:", "  Plan", "  Other"]);

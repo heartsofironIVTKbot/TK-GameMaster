@@ -25,6 +25,16 @@ const NOTES: Partial<Record<string, string>> = {
   road_to_56: "1 January 1936, Road to 56 without sub-mods",
   road_to_56_tk: "1 January 1936, with the Roleplay and TommyKay sub-mods",
   kaiserreich: "1 January 1936, Kaiserreich without sub-mods",
+  modern_md: "1 January 2000, Millennium Dawn without sub-mods",
+  modern_nv: "1 January 2000, Novum Vexillum without sub-mods",
+  modern_tfr: "1 January 2020, The Fire Rises without sub-mods",
+  tfb: "1 January 1936, with the Cope sub-mod",
+  oak: "1 January 1936, Hearts of Oak 2 without sub-mods",
+  horst: "1 January 1936, Horstorical without sub-mods",
+  bffu: "1 January 1936, BFFU 2 without sub-mods",
+  old_world_blues: "1 January 2275, Old World Blues without sub-mods",
+  equestria: "1 January 1007, Equestria at War without sub-mods",
+  lord_of_the_rings: "1 January 3018, Lord of the Rings without sub-mods",
 };
 
 function noteFor(scenarioId: ScenarioId, otherMods: string[]): string {

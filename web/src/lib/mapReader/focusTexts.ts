@@ -182,6 +182,7 @@ export class FocusReader {
     const { world } = tip;
     const { focuses, opensAt, unsure } = layOut(tree, country, world, source.trees);
     if (focuses.length === 0) return null;
+    const set = tree.block.text("alternate_icon_set");
     const entries = focuses.map(({ id, block, x, y, needs, excludes }): FocusEntry => {
       const names = block.text("text") ?? id;
       const plain = (key: string) => plainText(tip.alone(key) ?? "") || undefined;
@@ -190,7 +191,8 @@ export class FocusReader {
       const overlay = this.picture(block, "overlay", country, world);
       const plate = block.text("text_icon");
       const open = !done && this.mayStart(block, excludes, country) && words.meets(block.block("available") ?? new Block());
-      const alternate = this.picture(block, "alternate_icon", country, world);
+      // Without a name for the second set, the game never shows it.
+      const alternate = set && this.picture(block, "alternate_icon", country, world);
       const cancel = conditions("cancel");
       const unmet = whenUnmet(block);
       return {
@@ -218,7 +220,6 @@ export class FocusReader {
     });
     for (const [kind, count] of words.missing) this.missing.set(kind, (this.missing.get(kind) ?? 0) + count);
     const shortcuts = this.shortcuts(tree.block, country, new Set(entries.map(({ id }) => id)), world);
-    const set = tree.block.text("alternate_icon_set");
     const notes = source.sequels && new GainNotes(words, focuses.map(({ block }) => block), source.sequels, source.trees.joint);
     if (notes) for (const [at, { id, block }] of focuses.entries()) notes.read(id, block, entries[at].effects);
     const parts = partsOf({

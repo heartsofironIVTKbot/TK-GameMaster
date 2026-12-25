@@ -1,6 +1,7 @@
 // The line of a modifier for which the usual rules (effects.ts) have none.
 // The game writes one for every modifier, but its label often goes by another
 // name than the modifier itself, and mods write whole lines of their own.
+import { plainName } from "./definitions.ts";
 import { labelKeys, visibleEffects } from "./effects.ts";
 import { iconsInFront, withoutIcons } from "./sprites.ts";
 import { effectValue, formatNumber, type Tooltip } from "./tooltip.ts";
@@ -232,6 +233,13 @@ function withIcon(label: string, key: string, tip: Tooltip): string {
   return label;
 }
 
+/** One whose number only the running game knows: "Stability: ?". */
+export function openModifier(key: string, tip: Tooltip): string {
+  const { loc } = tip.world.defs;
+  const label = labelKeys(key.toLowerCase(), loc).map((name) => loc.get(name)).find((text) => text && !text.includes("$"));
+  return `${label ? withoutIcons(label).replace(/:\s*$/, "").trim() : tip.nameFor(key)}: ?`;
+}
+
 /** `stability_factor = 0.05` as "Stability: +5%". Empty for what the game
  * doesn't show either: zero, and what is meant for the computer player. */
 export function modifierText(key: string, value: number, tip: Tooltip): { text: string; sure: boolean } {
@@ -253,7 +261,9 @@ export function modifierText(key: string, value: number, tip: Tooltip): { text: 
     if (own) return { text: own, sure: true };
     if (usual && !inTable) {
       // "Food Gain per $OIL|H$" borrows a word that may be missing.
-      const label = usual.label.includes("$") ? tip.fill(usual.label) : { text: usual.label, sure: true };
+      // Millennium Dawn's texts leave out the names of some of the game's own.
+      const known = usual.label === id ? (loc.get(OTHER_LABELS[id]?.[0] ?? "") ?? plainName(id)) : usual.label;
+      const label = known.includes("$") ? tip.fill(known) : { text: known, sure: true };
       const share = line === undefined ? IN_PERCENT.get(id) : undefined;
       const shown = share ? formatNumber(value, share) : effectValue(usual);
       // Next to nothing is still more than nothing.
@@ -264,5 +274,5 @@ export function modifierText(key: string, value: number, tip: Tooltip): { text: 
     const other = text(id, value, tip);
     if (other !== undefined) return { text: other, sure: true };
   }
-  return { text: `${tip.nameFor(key)}: ${formatNumber(value, "=")}`, sure: false };
+  return { text: `${plainName(key)}: ${formatNumber(value, "=")}`, sure: false };
 }

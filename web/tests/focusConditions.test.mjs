@@ -251,7 +251,7 @@ test("if asks only when it applies, and else belongs to the if before it", async
   await says("if = { limit = { tag = BBB } has_war = yes } else = { is_in_faction = yes }", ["Is in Faction"]);
   await says("if = { limit = { tag = BBB } has_war = yes else = { is_in_faction = yes } }", ["Is in Faction"], "written inside");
   await says("if = { limit = { unheard_of = yes } has_war = yes } else_if = { limit = { tag = AAA } is_in_faction = yes } else = { is_subject = yes }", [
-    "If:", "  unheard_of (?)", "Then:", "  At war", "Otherwise:", "  Is in Faction",
+    "If:", "  Unheard of (?)", "Then:", "  At war", "Otherwise:", "  Is in Faction",
   ], "both ways when nobody can know, up to the one that surely applies");
   const inner = "if = { limit = { tag = BBB } has_war = yes } else = { is_in_faction = yes }";
   await says(`if = { limit = { tag = BBB } ${inner} }`, [], "the else of an if inside");
@@ -259,7 +259,7 @@ test("if asks only when it applies, and else belongs to the if before it", async
 });
 
 test("what nobody can know or word is marked, never guessed", async () => {
-  await says("has_war_with = var:somebody no_such_condition = yes is_subject = no", ["has_war_with (?)", "no_such_condition (?)", "Is fully independent"]);
+  await says("has_war_with = var:somebody no_such_condition = yes is_subject = no", ["Has war with (?)", "No such condition (?)", "Is fully independent"]);
 });
 
 test("circular scripts and odd input don't break the reader", async () => {
@@ -280,7 +280,7 @@ test("a condition is not lost because another kind of block steers with it", asy
 
 test("a group says how many of it, or that this can't be known", async () => {
   await says("any_state_of = { count = 2 target = { 2 5 } is_owned_by = ROOT }", ["At least 2 of (Bay, Hills):", "  Owned by Kingdom of Alpha"]);
-  await says("any_state_of = { count > 1 target = { 2 5 } is_owned_by = ROOT }", ["any_state_of (?)"]);
+  await says("any_state_of = { count > 1 target = { 2 5 } is_owned_by = ROOT }", ["Any state of (?)"]);
 });
 
 test("groups the script names in a roundabout way", async () => {
@@ -324,7 +324,7 @@ test("any_claim = yes is about the country spoken of", async () => {
 test("a modifier says which country or state it is about", async () => {
   await says("has_dynamic_modifier = { modifier = sick_economy }", ["Has Modifier: Sick Economy"]);
   await says("has_dynamic_modifier = { modifier = sick_economy scope = 5 }", ["Has Modifier: Sick Economy (Hills)"]);
-  await says("has_dynamic_modifier = { modifier = sick_economy scope = var:somebody }", ["has_dynamic_modifier (?)"]);
+  await says("has_dynamic_modifier = { modifier = sick_economy scope = var:somebody }", ["Has dynamic modifier (?)"]);
 });
 
 test("a technology without a name is called what it unlocks", async () => {
@@ -359,13 +359,13 @@ test("a flag right before a name leaves no letters behind", async () => {
 
 test("the outermost conditions say whether they are met", async () => {
   const marks = async (script) => (await linesOf(script)).map((line) => [plain(line), line.met]);
-  assert.deepEqual(await marks("has_war = no is_subject = yes unheard_of = yes"), [["At peace", true], ["Is a subject of another country", false], ["unheard_of (?)", undefined]]);
+  assert.deepEqual(await marks("has_war = no is_subject = yes unheard_of = yes"), [["At peace", true], ["Is a subject of another country", false], ["Unheard of (?)", undefined]]);
   assert.deepEqual(await marks("NOT = { has_war = yes is_subject = no }"), [["At peace", true], ["Is a subject of another country", false]]);
   assert.deepEqual(await marks("OR = { has_war = yes is_subject = no } BBB = { has_war = yes }"), [
     [ONE, true], ["  At war", undefined], ["  Is fully independent", undefined], ["Free State:", false], ["  At war", undefined],
   ], "of a group only its title");
   assert.deepEqual(await marks("opened = yes"), [["At peace", true], ["Is fully independent", true]], "of the mod's own conditions what is inside");
-  assert.deepEqual(await marks("OR = { has_war = yes unheard_of = yes }"), [[ONE, undefined], ["  At war", undefined], ["  unheard_of (?)", undefined]], "nobody knows, so no cross");
+  assert.deepEqual(await marks("OR = { has_war = yes unheard_of = yes }"), [[ONE, undefined], ["  At war", undefined], ["  Unheard of (?)", undefined]], "nobody knows, so no cross");
 });
 
 /** Answers for AAA on day one, with `history` added to its history file. */
@@ -507,7 +507,7 @@ test("a variable that must not have a value, or is compared with another one", a
   await says("check_variable = { var = secret_plans value = 3 compare = not_equals }", ["Secret plans is not 3"]);
   await says("NOT = { check_variable = { var = secret_plans value = 3 compare = not_equals } }", ["Secret plans is 3"]);
   await says("check_variable = { var = secret_plans value = other_plans compare = greater_than_or_equals }", ["Secret plans is at least Other plans"]);
-  await says("check_variable = { var = secret_plans compare = greater_than }", ["check_variable (?)"], "with what isn't said");
+  await says("check_variable = { var = secret_plans compare = greater_than }", ["Something the mod works out during the game (?)"], "with what isn't said");
 });
 
 test("a counter that may be anything by then is left out, the rest stays", async () => {

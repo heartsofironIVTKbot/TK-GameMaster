@@ -4,7 +4,7 @@
 import { asNumber, asText, Block, type Value } from "./block.ts";
 import type { Definitions } from "./definitions.ts";
 import type { SaveCountry, SaveData, SaveState } from "./saveData.ts";
-import type { StateDefinition } from "./states.ts";
+import { dateNumber, type StateDefinition } from "./states.ts";
 
 export interface World {
   save: SaveData;
@@ -649,11 +649,13 @@ function isCoreOf(tag: string, definition: StateDefinition | undefined, world: W
 
 /** `>1936.1.1` style comparisons. */
 function compareDates(now: string | null, test: string): Answer {
-  const parts = /^([<>]?)=?(\d+)\.(\d+)\.(\d+)/.exec(test);
-  const today = /^(\d+)\.(\d+)\.(\d+)/.exec(now ?? "");
+  const parts = /^([<>]?)=?(\d+\.\d+\.\d+)(\.\d+)?/.exec(test);
+  const today = /^(\d+\.\d+\.\d+)(\.\d+)?/.exec(now ?? "");
   if (!parts || !today) return null;
-  const left = Number(today[1]) * 10000 + Number(today[2]) * 100 + Number(today[3]);
-  const right = Number(parts[2]) * 10000 + Number(parts[3]) * 100 + Number(parts[4]);
+  // The hour only counts when both have one.
+  const hours = Boolean(parts[3] && today[2]);
+  const left = dateNumber(hours ? today[0] : today[1])!;
+  const right = dateNumber(hours ? parts[2] + parts[3] : parts[2])!;
   if (parts[1] === "<") return left < right;
   if (parts[1] === ">") return left > right;
   return left === right;

@@ -5,6 +5,7 @@ import { asText, Block, type Value } from "./block.ts";
 import { elsesOf, holds, holdsInState, type Answer } from "./conditions.ts";
 import { settled, wordsForCondition } from "./conditionKinds.ts";
 import { conditionScope } from "./conditionScopes.ts";
+import { plainName } from "./definitions.ts";
 import { EFFECT_KINDS, effectScope, SILENT_EFFECTS } from "./effectKinds.ts";
 import { FocusMemory, verdict } from "./focusMemory.ts";
 import type { GainNotes } from "./gains.ts";
@@ -57,6 +58,8 @@ export interface Step {
   not?: boolean;
 }
 
+/** Script about the mod's own sums and lists: its name says nothing to a player. */
+const SUMS = /variable|array|collection|^meta_|^check_expr/i;
 const MAX_DEPTH = 14;
 const MAX_OPENED = 8;
 /** Hidden instructions followed in one focus. A handful have scripts that open
@@ -146,7 +149,7 @@ export class Words {
 
   private unknown(key: string, here: Here): TipLine {
     if (!here.hidden) this.missing.set(key, (this.missing.get(key) ?? 0) + 1);
-    return { depth: here.depth, text: key, unsure: true };
+    return { depth: here.depth, text: SUMS.test(key) ? "Something the mod works out during the game" : plainName(key), unsure: true };
   }
 
   effects(block: Block, here: Here = this.begin(), skip?: ReadonlySet<string>): TipLine[] {

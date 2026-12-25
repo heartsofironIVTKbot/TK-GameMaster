@@ -11,12 +11,22 @@ import type { FocusGains, FocusTree } from "./types";
 type TreeIndex = Record<string, string>;
 
 const FOLDER = "/maps/focus";
-/** The maps that have trees so far. */
+/** Every map that comes with the site. */
 const INDEXES: Partial<Record<string, () => Promise<{ default: TreeIndex }>>> = {
   vanilla_1936: () => import("@/data/focusTrees/vanilla_1936.json"),
   road_to_56: () => import("@/data/focusTrees/road_to_56.json"),
   road_to_56_tk: () => import("@/data/focusTrees/road_to_56_tk.json"),
   kaiserreich: () => import("@/data/focusTrees/kaiserreich.json"),
+  modern_md: () => import("@/data/focusTrees/modern_md.json"),
+  modern_nv: () => import("@/data/focusTrees/modern_nv.json"),
+  modern_tfr: () => import("@/data/focusTrees/modern_tfr.json"),
+  tfb: () => import("@/data/focusTrees/tfb.json"),
+  oak: () => import("@/data/focusTrees/oak.json"),
+  horst: () => import("@/data/focusTrees/horst.json"),
+  bffu: () => import("@/data/focusTrees/bffu.json"),
+  old_world_blues: () => import("@/data/focusTrees/old_world_blues.json"),
+  equestria: () => import("@/data/focusTrees/equestria.json"),
+  lord_of_the_rings: () => import("@/data/focusTrees/lord_of_the_rings.json"),
 };
 
 /** Whether any nation of this map has a tree. */
