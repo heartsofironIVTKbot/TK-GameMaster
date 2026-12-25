@@ -20,6 +20,8 @@ export interface FoundFolder {
   name: string;
   /** What is in its descriptor.mod. Null: it is the game. */
   descriptor: string | null;
+  /** It was in Steam's folder with all mods, so the others were seen too. */
+  amongAll?: boolean;
   /** Look through it, stepping over everything a map never needs. */
   open(onProgress?: (files: number) => void): Promise<PickedFolder>;
   /** How many bytes all of it is, as Steam counts it. */
@@ -69,6 +71,7 @@ export async function sortPickedFiles(picked: Iterable<File>): Promise<FoundFold
       return {
         name,
         descriptor: descriptor ? await descriptor.file.text() : null,
+        amongAll: severalMods && all[0].parts[0] === MODS_FOLDER,
         open: async () => ({ name, files: new Map(files.filter(({ path }) => isUsefulFile(path)).map(({ path, file }) => [path, file])) }),
         weigh: async () => files.reduce((sum, { file }) => sum + file.size, 0),
       };
@@ -142,11 +145,12 @@ export async function readDropped(entries: readonly FileSystemEntry[]): Promise<
   const dropped: Dropped = { folders: [], saves: [] };
   const named = (contents: readonly FileSystemEntry[], name: string) => contents.find((entry) => entry.name.toLowerCase() === name);
   const isModOrGame = (contents: readonly FileSystemEntry[]) => named(contents, "descriptor.mod") !== undefined || (named(contents, "common") !== undefined && named(contents, "map") !== undefined);
-  const add = async (root: FileSystemDirectoryEntry, contents: readonly FileSystemEntry[]) => {
+  const add = async (root: FileSystemDirectoryEntry, contents: readonly FileSystemEntry[], amongAll = false) => {
     const file = named(contents, "descriptor.mod");
     dropped.folders.push({
       name: root.name,
       descriptor: file && isFile(file) ? await (await openPickedFile(file)).text() : null,
+      amongAll,
       open: (onProgress = () => {}) => openDropped(root, onProgress),
       weigh: () => weighDropped(root),
     });
@@ -164,16 +168,18 @@ export async function readDropped(entries: readonly FileSystemEntry[]): Promise<
       continue;
     }
     // Perhaps a folder of mods, like Steam's own.
+    let { name } = entry;
     for (;;) {
       const next = DOWN_TO_MODS.map((name) => named(contents, name)).find((found) => found && isFolder(found));
       if (!next || !isFolder(next)) break;
       contents = await listFolder(next);
+      name = next.name;
     }
     for (const child of contents) {
       if (!isFolder(child)) continue;
       const inside = await listFolder(child);
       // The game is in a folder with all of Steam's other games.
-      if (named(inside, "descriptor.mod") || (child.name === "Hearts of Iron IV" && isModOrGame(inside))) await add(child, inside);
+      if (named(inside, "descriptor.mod") || (child.name === "Hearts of Iron IV" && isModOrGame(inside))) await add(child, inside, name === MODS_FOLDER);
     }
   }
   return dropped;

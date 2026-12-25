@@ -542,7 +542,7 @@ const CUSTOM_MAPS: Tour = {
       placement: "left",
       title: "Mods",
       body:
-        "A save switches on its own mods by itself. A mod that isn't on the list yet is added once, and is then there for every host.\n\n" +
+        "A save switches on its own mods by itself. If one isn't on the list yet, the first step says how to add it from your PC, or where to get it on Steam. It is then there for every host.\n\n" +
         "A **yellow line** means Steam has a newer version: drop its folder again.",
     },
     {

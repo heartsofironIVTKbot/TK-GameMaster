@@ -12,9 +12,10 @@ import { dlcsOf, GameFiles } from "../src/lib/mapReader/gameFiles.ts";
 import { acceptFile, acceptVersion, decideOn, placeOf, setBlocked, tidyLibrary, undoUpdate, UploadMeter } from "../src/lib/modLibrary/libraryRequests.ts";
 import { isSameName, serverDoubt } from "../src/lib/modLibrary/libraryReview.ts";
 import { LocalLibraryStore } from "../src/lib/modLibrary/libraryStore.ts";
-import { groupVersions, idOf, liveCopy, modsBelow, printOf, requestsIn } from "../src/lib/modLibrary/libraryTypes.ts";
+import { groupVersions, idOf, inLoadOrder, liveCopy, matchSaveMods, modsBelow, printOf, requestsIn } from "../src/lib/modLibrary/libraryTypes.ts";
 import { makeNews, marksOf } from "../src/lib/modLibrary/modNews.ts";
 import { makePack, openPack, planPack } from "../src/lib/modLibrary/modPack.ts";
+import { fetchSteamMods, findOnSteam, searchSteam } from "../src/lib/modLibrary/steamUpdates.ts";
 import { needsLook, suggestParent } from "../src/lib/modLibrary/updateMod.ts";
 import { baseGame, memoryFolder, tga } from "./support/fakeGame.mjs";
 
@@ -142,6 +143,47 @@ test("an update that only changes focus trees goes the same way", async (t) => {
   assert.equal(await seen("99"), "a1");
   await send(host, "a", "4", steam(NOW));
   assert.equal(await seen("99"), "a4");
+});
+
+test("a mod is found on Steam by the name a save gives it", async () => {
+  const mods = {
+    "1000001": ["Releasable RP States", 13021], "1000002": ["Releasable RP States", 3], "1000003": ["Releasable RP States Russian Localisation", 90000],
+    "1000004": ["The Great War Redux", 50], "1000005": ["RELEASABLE  RP-STATES", 99999, 220], "1000006": ["Kaiserredux 2", 5],
+  };
+  const asked = [];
+  const steam = async (address, options) => {
+    asked.push(address);
+    if (address.startsWith("https://steamcommunity.com/")) return new Response(Object.keys(mods).map((id) => `<a href="https://steamcommunity.com/sharedfiles/filedetails/?id=${id}&searchtext=x">`).join(""));
+    const ids = [...options.body].filter(([key]) => key.startsWith("publishedfileids")).map(([, id]) => id);
+    return Response.json({ response: { publishedfiledetails: ids.map((id) => ({ publishedfileid: id, result: 1, title: mods[id][0], subscriptions: mods[id][1], consumer_app_id: mods[id][2] ?? 394360, visibility: id === "1000004" ? 0 : 3, time_updated: 5, file_size: "7" })) } });
+  };
+  assert.deepEqual(await searchSteam("releasable rp states", steam), { id: "1000001", name: "Releasable RP States", updated: 5000, size: 7, unlisted: true }, "the one most people have, and only of this game");
+  assert.match(asked[0], /appid=394360&searchtext=releasable\+rp\+states/);
+  assert.equal((await searchSteam("The Great War Redux - 1.19.*", steam)).id, "1000004", "without the version");
+  assert.equal(await searchSteam("Kaiserredux", steam), null, "a number can be part of the name");
+  assert.equal(await searchSteam("Something else", steam), null);
+  assert.equal(await searchSteam("Nothing", async () => new Response("no hits")), null);
+  assert.deepEqual([...(await fetchSteamMods(["1000004"], steam))], [["1000004", { name: "The Great War Redux", updated: 5000, size: 7 }]]);
+
+  const before = asked.length;
+  await Promise.all([findOnSteam("The Great War Redux", steam, 0), findOnSteam("the great war redux ", steam, 1000)]);
+  assert.equal(asked.length, before + 2, "asked once for everyone");
+  await assert.rejects(findOnSteam("Down", async () => new Response("", { status: 503 }), 0));
+  assert.equal(await findOnSteam("Down", steam, 1), null, "Steam being down is not remembered");
+});
+
+test("sub-mods load after what they go on top of, whatever they are called", () => {
+  const mod = (key, name, parent, size) => ({ key, name, parent, isGame: false, versions: [{ name, fingerprint: key, files: [{ name: "texts-0", size }] }] });
+  const [other, addition, main, rp, tk] = [mod("5", "A sub-mod", "2", 1), mod("4", "Releasable RP States", null, 20), mod("1", "The Road to 56", null, 98), mod("2", "The Road to 56 RP", "1", 7), mod("3", "TommyKay R56RP Submod", "2", 4)];
+  const library = [other, addition, main, rp, tk];
+  const order = (mods) => inLoadOrder(mods, library).map(({ key }) => key).join("");
+  assert.equal(order(library), "12534", "an addition that names nothing comes after the big mod it changes");
+  assert.equal(order([addition, main]), "14", "nothing is added");
+  assert.equal(order([other, main]), "15");
+
+  const steamId = (name) => (name === "The Road to 56 - 1.21.*" ? "1" : undefined);
+  const { found, missing } = matchSaveMods(["Releasable RP States", "The Road to 56 - 1.21.*", "Something else"], library, steamId);
+  assert.deepEqual([found, missing], [[addition, main], ["Something else"]], "also under the name of another version");
 });
 
 test("the DLCs of a copy of the game, wherever it keeps them", () => {

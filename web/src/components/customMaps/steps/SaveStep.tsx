@@ -1,8 +1,9 @@
 "use client";
 
-import { CircleCheck, CircleDashed, FileUp, FolderOpen, History, TriangleAlert } from "lucide-react";
+import { CircleCheck, FileUp, FolderOpen, History, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { SectionCard } from "@/components/schedule/ui";
+import MissingMods from "../MissingMods";
 import { ChoiceCard, Note, PathRow, PickButton } from "../parts";
 import type { MapMaker } from "../useMapMaker";
 import { count, gameDay } from "../words";
@@ -26,31 +27,18 @@ export default function SaveStep({ maker, wantsSave, onWantsSave, onMods }: { ma
           </button>
         }
       >
-        {save.mods.length > 0 && (
+        {match.found.length > 0 && (
           <ul className="space-y-1.5 text-[13px]">
             {match.found.map((mod) => (
               <li key={mod.key} className="flex items-start gap-2">
                 <CircleCheck aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" strokeWidth={1.75} /> {mod.name}
               </li>
             ))}
-            {match.missing.map((name) => (
-              <li key={name} className="flex items-start gap-2 text-yellow-100">
-                <CircleDashed aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-yellow-300" strokeWidth={1.75} />
-                <span>
-                  {name} <span className="text-ink-400">is not in the library</span>
-                </span>
-              </li>
-            ))}
           </ul>
         )}
         {match.missing.length > 0 && (
-          <div className="mt-3">
-            <Note id="missing" tone="warning" icon={TriangleAlert}>
-              <p>
-                Drop {match.missing.length === 1 ? "its folder" : "their folders"} on this page to add {match.missing.length === 1 ? "it" : "them"}. Mods that change nothing on the map,
-                like music or graphics, can be left out.
-              </p>
-            </Note>
+          <div className={match.found.length > 0 ? "mt-3" : ""}>
+            <MissingMods maker={maker} onMods={onMods} />
           </div>
         )}
       </SectionCard>

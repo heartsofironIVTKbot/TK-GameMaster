@@ -239,7 +239,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
   const dropped = useEffectEvent((event: DragEvent) => {
     event.preventDefault();
     setOver(false);
-    if (!busy && !editing && event.dataTransfer) maker.drop(event.dataTransfer.items);
+    if (!busy && !editing && event.dataTransfer) maker.drop(event.dataTransfer.items, step === "save");
   });
   useEffect(() => {
     const dragged = (event: DragEvent) => {

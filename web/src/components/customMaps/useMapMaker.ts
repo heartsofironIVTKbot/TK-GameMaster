@@ -12,16 +12,17 @@ import { copiesOf, MAX_NAME, newerMods, type ListedMap, type Recipe, type SavedN
 import { changeMap, fetchDrawing, fetchSavedMaps, removeMap, type SavedMaps } from "@/lib/customMaps/savedMapClient";
 import type { OlderMap } from "@/lib/customMaps/savedMapRequests";
 import { saveMap, type SavedResult } from "@/lib/customMaps/saveMap";
-import { useModUpdates, type Work } from "@/components/mods/useModUpdates";
-import { droppedEntries, readDropped } from "@/lib/mapReader/browserFolder";
+import { isCalled, useModUpdates, type ModEntry, type SaveNeeds, type Work } from "@/components/mods/useModUpdates";
+import { droppedEntries, readDropped, sortPickedFiles, type FoundFolder } from "@/lib/mapReader/browserFolder";
 import type { CustomMap } from "@/lib/mapReader/customMap";
+import { readDescriptor } from "@/lib/mapReader/gameFiles";
 import { toSiteMap } from "@/lib/mapReader/siteShape";
 import { MapReader } from "@/lib/mapReader/workerClient";
-import type { LibraryView } from "@/lib/modLibrary/libraryClient";
-import { dateOf, matchSaveMods, modsBelow, type LibraryMod, type ListedVersion } from "@/lib/modLibrary/libraryTypes";
+import { findModOnSteam, type LibraryView } from "@/lib/modLibrary/libraryClient";
+import { dateOf, inLoadOrder, matchSaveMods, modsBelow, type LibraryMod, type ListedVersion, type SteamFind } from "@/lib/modLibrary/libraryTypes";
 import { compareMaps, describeChanges } from "@/lib/modLibrary/mapChanges";
 import type { NationFeatureCollection } from "@/lib/types";
-import { day, suggestName, treesNote } from "./words";
+import { andList, day, suggestName, treesNote } from "./words";
 
 export type { Work };
 
@@ -29,6 +30,20 @@ export type { Work };
 export interface Message {
   tone: "good" | "bad";
   text: string;
+}
+
+/** What Steam says to a mod's name. */
+export type Lookup = SteamFind | "asking" | "none" | "failed";
+
+/** A mod of the save that the library doesn't have. */
+export interface MissingMod {
+  name: string;
+  /** Undefined: Steam wasn't asked. */
+  steam: Lookup | undefined;
+  /** Its folder, once it was here. */
+  entry: ModEntry | null;
+  /** More than one of the host's mods has this name. */
+  several: boolean;
 }
 
 /** The save game the next map is made from. */
@@ -84,6 +99,19 @@ function inWorld(collection: NationFeatureCollection): Pick<MadeMap, "data" | "w
   return { data: withWorldCopies(collection, world), world };
 }
 
+const infoOf = ({ name, descriptor }: FoundFolder) => readDescriptor(name, descriptor === null ? null : new TextEncoder().encode(descriptor));
+const needsOf = (names: readonly string[], finds: ReadonlyMap<string, Lookup>): SaveNeeds => ({
+  names,
+  steamId: (name) => {
+    const find = finds.get(name);
+    return typeof find === "object" ? find.id : undefined;
+  },
+});
+const matchOf = ({ names, steamId }: SaveNeeds, library: readonly LibraryMod[]) => matchSaveMods(names, library, steamId);
+/** A save can list dozens of small mods. */
+const LOOKED_UP = 20;
+const LOOKUPS_AT_ONCE = 3;
+
 /** The same for the same copies of the same mods, focus trees included. */
 const stackOf = (versions: readonly ListedVersion[]) => versions.flatMap(({ fingerprint, focuses }) => [fingerprint, focuses?.fingerprint ?? ""]).join();
 const newest = (mod: LibraryMod) => mod.versions[0];
@@ -101,24 +129,32 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
   /** Keys of the mods the map is made with. */
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [save, setSave] = useState<Save | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
+  /** What Steam says about the mods that are missing, by their names. */
+  const [finds, setFinds] = useState<ReadonlyMap<string, Lookup>>(new Map());
+  const needs = needsOf(save?.mods ?? [], finds);
   /** A sub-mod is nothing without what it goes on top of. */
   const withBelow = (keys: Iterable<string>, mods: readonly LibraryMod[]) => [...keys].flatMap((key) => [key, ...modsBelow(key, mods).map((mod) => mod.key)]);
   const updates = useModUpdates(
     start,
     // The mods of the save may be there now.
-    ({ mods }) => save && setTicked(new Set(matchSaveMods(save.mods, mods).found.map((mod) => mod.key))),
+    ({ mods }) => save && setTicked(new Set(matchOf(needs, mods).found.map((mod) => mod.key))),
     (keys, mods) => {
-      if (save) return;
+      if (save) {
+        const added = matchOf(needs, mods).found.filter((mod) => keys.includes(mod.key));
+        if (added.length > 0) setMessage({ tone: "good", text: `${andList(added.map((mod) => mod.name))} ${added.length === 1 ? "is" : "are"} added and switched on.` });
+        return;
+      }
       const all = new Set(withBelow(keys, mods).filter((key) => key !== "game"));
       // One mod with what is below it was meant for this map. Several main
       // mods were only being updated.
       const isOne = keys.some((key) => withBelow([key], mods).filter((other) => other !== "game").length === all.size);
       if (isOne) setTicked((before) => (before.size === 0 ? all : before));
     },
+    needs,
   );
   const library = updates.view.mods;
   const [work, setWork] = useState<Work | null>(null);
-  const [message, setMessage] = useState<Message | null>(null);
   const [made, setMade] = useState<MadeMap | null>(null);
   const [nations, setNations] = useState<SavedNation[]>([]);
   /** The water's color. Null: the usual one. */
@@ -165,7 +201,8 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
 
   const game = library.find((mod) => mod.isGame) ?? null;
   const mods = library.filter((mod) => !mod.isGame);
-  const chosenMods = mods.filter((mod) => ticked.has(mod.key));
+  const chosenMods = inLoadOrder(mods.filter((mod) => ticked.has(mod.key)), library);
+  const match = save ? matchOf(needs, library) : null;
   /** Mods of this map whose focus trees the library doesn't have, or only in
    * an older form that can't say what a path leads to. */
   const treesOf = (missing: (focuses: ListedVersion["focuses"]) => boolean) =>
@@ -175,34 +212,85 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
   const stack = game ? [game, ...chosenMods] : [];
   const inputs = inputsOf(save, stack);
 
-  const takeSave = async (current: MapReader, file: File): Promise<Message> => {
+  /** The save on the page, for answers that come later. */
+  const saveNow = useRef("");
+  const lookUp = async (from: string, names: readonly string[]) => {
+    const next = names.filter((name) => ["failed", undefined].includes(finds.get(name) as string | undefined)).slice(0, LOOKED_UP);
+    const note = (name: string, find: Lookup) => setFinds((before) => new Map(before).set(name, find));
+    next.forEach((name) => note(name, "asking"));
+    const lane = async () => {
+      for (let name = next.shift(); name !== undefined; name = next.shift()) {
+        const find: Lookup = await findModOnSteam(name).then((mod) => mod ?? "none", () => "failed");
+        note(name, find);
+        // The library has it under another name.
+        if (typeof find === "object" && saveNow.current === from && library.some(({ key }) => key === find.id)) setTicked((before) => new Set([...before, find.id]));
+      }
+    };
+    await Promise.all(Array.from({ length: LOOKUPS_AT_ONCE }, lane));
+  };
+  const missing = (match?.missing ?? []).map((name): MissingMod => {
+    const all = updates.entries.filter((entry) => isCalled(name, entry, needs));
+    const known = all.find(({ info }) => info.workshopId !== null && info.workshopId === needs.steamId(name));
+    return { name, steam: finds.get(name), entry: known ?? all[0] ?? null, several: !known && all.length > 1 };
+  });
+
+  const takeSave = async (current: MapReader, file: File): Promise<{ message: Message; needs: SaveNeeds }> => {
     setWork({ text: "Reading the save" });
     const { mods: names, date } = await current.readSave(file);
-    setSave({ key: `${file.name}:${file.size}:${file.lastModified}`, name: file.name, mods: names, date });
-    setTicked(new Set(matchSaveMods(names, library).found.map((mod) => mod.key)));
+    const key = `${file.name}:${file.size}:${file.lastModified}`;
+    setSave({ key, name: file.name, mods: names, date });
+    saveNow.current = key;
+    const itsNeeds = needsOf(names, finds);
+    const { found, missing: lacks } = matchOf(itsNeeds, library);
+    setTicked(new Set(found.map((mod) => mod.key)));
     onTaken("save");
-    return { tone: "good", text: `${file.name} is ready.` };
+    void lookUp(key, lacks);
+    return { message: { tone: "good", text: `${file.name} is ready.` }, needs: itsNeeds };
+  };
+
+  /** `forSave`: they came where the save's missing mods are listed. */
+  const takeFolders = (folders: readonly FoundFolder[], of: SaveNeeds, forSave: boolean) => {
+    const lacks = matchOf(of, library).missing;
+    const isNeeded = (folder: FoundFolder) => {
+      const info = infoOf(folder);
+      return lacks.some((name) => isCalled(name, { name: info.name, info }, of));
+    };
+    const isMeant = forSave && lacks.length > 0 && (folders.length > 1 || folders.some(isNeeded));
+    updates.take(folders, isMeant);
+    if (!isMeant) onTaken("mods");
   };
 
   /** Call it while the drop event is still being handled. */
-  const drop = (items: DataTransferItemList) => {
+  const drop = (items: DataTransferItemList, forSave: boolean) => {
     const entries = droppedEntries(items);
     void run("Looking at what you dropped", async (current) => {
       const { folders, saves } = await readDropped(entries);
       const answer = saves.length > 0 ? await takeSave(current, saves[0]) : null;
-      if (folders.length > 0) {
-        updates.take(folders);
-        onTaken("mods");
-      }
-      return answer ?? (folders.length > 0 ? null : { tone: "bad", text: 'Nothing usable there. It has to be your mods folder "394360", a mod folder such as 820260968, or a .hoi4 save.' });
+      if (folders.length > 0) takeFolders(folders, answer?.needs ?? needs, forSave || answer !== null);
+      else if (answer) updates.addFor(answer.needs);
+      return answer?.message ?? (folders.length > 0 ? null : { tone: "bad", text: 'Nothing usable there. It has to be your mods folder "394360", a mod folder such as 820260968, or a .hoi4 save.' });
     });
   };
 
-  const pickSave = (files: FileList) => void run("Reading the save", (current) => takeSave(current, files[0]));
+  const pickSave = (files: FileList) =>
+    void run("Reading the save", async (current) => {
+      const { message: said, needs: itsNeeds } = await takeSave(current, files[0]);
+      updates.addFor(itsNeeds);
+      return said;
+    });
+  /** The folder of a mod the save needs, or the one with all of them. */
+  const pickMissing = (files: FileList) =>
+    void run("Sorting the files", async () => {
+      const folders = await sortPickedFiles(files);
+      if (folders.length === 0) return { tone: "bad", text: "That isn't a mod's folder. Copy the address again and paste it into the window." };
+      takeFolders(folders, needs, true);
+      return null;
+    });
   const withoutSave = () =>
     void run("One moment", async (current) => {
       await current.readSave(null);
       setSave(null);
+      saveNow.current = "";
       return null;
     });
 
@@ -242,7 +330,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
 
   /** The same map, made once more after a change, still takes the older one's
    * place; with other mods or a save it is another map. */
-  const replacing = () => (save || made?.replaces?.recipe?.mods.join() !== chosenMods.map((mod) => mod.key).join() ? null : made.replaces);
+  const replacing = () => (save || made?.replaces?.recipe?.mods.toSorted().join() !== chosenMods.map((mod) => mod.key).sort().join() ? null : made.replaces);
 
   /** Resolves to whether there is a new map on the screen. */
   const make = async (): Promise<boolean> => {
@@ -267,6 +355,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     await run("Opening the mods", async (current) => {
       await current.readSave(null);
       setSave(null);
+      saveNow.current = "";
       setTicked(new Set(mods.slice(1).map((mod) => mod.key)));
       await open(current, mods, newest);
       setWork({ text: "Drawing the map", done: 3, total: 4 });
@@ -434,7 +523,10 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     tick,
     save,
     /** What the save was played with, against the library. */
-    match: save ? matchSaveMods(save.mods, library) : null,
+    match,
+    missing,
+    /** Whether the host's Steam folder was here and doesn't have it. */
+    isAbsent: (name: string) => updates.installed !== null && !updates.installed.some((mod) => isCalled(name, mod, needs)),
     made,
     /** The map on screen was made from something else than what is picked now. */
     stale: made !== null && made.read !== null && made.inputs !== inputs,
@@ -455,6 +547,7 @@ export function useMapMaker(start: LibraryView, onTaken: (kind: "save" | "mods")
     justSaved,
     drop,
     pickSave,
+    pickMissing,
     withoutSave,
     make,
     renew,

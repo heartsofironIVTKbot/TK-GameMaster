@@ -5,7 +5,7 @@ import type { ResourceInfo } from "../../data/resources.ts";
 import type { CountryScenarioData, IdeologyInfo, NationalSpirit, NationalSpiritEffect, NationalSpiritTrait } from "../../data/scenarioData.ts";
 import type { MapCollection, MapFeature } from "../mapReader/customMap.ts";
 import type { Edition } from "../mapEditions/editionTypes.ts";
-import { FINGERPRINT, printOf, type LibraryMod, type LibraryPerson, type LibraryVersion, type StoredPack } from "../modLibrary/libraryTypes.ts";
+import { FINGERPRINT, inLoadOrder, printOf, type LibraryMod, type LibraryPerson, type LibraryVersion, type StoredPack } from "../modLibrary/libraryTypes.ts";
 import { LONGEST_NAME, nameClashes, plainName } from "./nationNames.ts";
 import { MAP_ID, type GameMap } from "./gameMap.ts";
 import { ICON_PLACE, TAG, TREE_PLACE, TREES_NAME } from "./savedTrees.ts";
@@ -154,10 +154,12 @@ export const copiesOf = (versions: readonly Pick<LibraryVersion, "fingerprint" |
  * nothing newer than it shows, or lacks one of them. */
 export function newerMods({ recipe }: Pick<SavedMap, "recipe">, library: readonly LibraryMod[]): LibraryMod[] | null {
   if (!recipe) return null;
-  const stack = library.filter((mod) => mod.isGame || recipe.mods.includes(mod.key));
-  if (stack.length !== recipe.mods.length + 1) return null;
-  const copies = copiesOf(stack.map((mod) => mod.versions[0]));
-  return copies.length === recipe.copies.length && copies.every((copy, index) => copy === recipe.copies[index]) ? null : stack;
+  const game = library.find((mod) => mod.isGame);
+  const mods = recipe.mods.flatMap((key) => library.find((mod) => !mod.isGame && mod.key === key) ?? []);
+  if (!game || mods.length !== recipe.mods.length) return null;
+  const copies = copiesOf([game, ...mods].map((mod) => mod.versions[0]));
+  const isSame = copies.length === recipe.copies.length && copies.every((copy, index) => copy === recipe.copies[index]);
+  return isSame ? null : [game, ...inLoadOrder(library.filter((mod) => mods.includes(mod)), library)];
 }
 
 function readRecipe(value: unknown): Recipe {

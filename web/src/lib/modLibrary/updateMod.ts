@@ -27,6 +27,8 @@ export interface CheckedMod {
   size: number;
   mod: LibraryMod | null;
   steam: SteamMod | null;
+  /** Steam didn't answer, which says nothing about the mod. */
+  noAnswer?: boolean;
   /** "old": the PC doesn't have what Steam has now, and nothing was compared.
    * "same": the library has exactly these files. */
   state: "new" | "changed" | "same" | "old";
@@ -53,10 +55,10 @@ export async function checkMod(reader: MapReader, found: FoundFolder, info: ModI
   const [size, onSteam] = await Promise.all([
     // Steam says nothing about the size of the game.
     isGame ? 0 : found.weigh(),
-    mod?.steam || !info.workshopId ? { mod: mod?.steam ?? null, needs: [] } : fetchFromSteam(info.workshopId).catch(() => ({ mod: null, needs: [] })),
+    mod?.steam || !info.workshopId ? { mod: mod?.steam ?? null, needs: [] } : fetchFromSteam(info.workshopId).catch(() => ({ mod: null, needs: [], noAnswer: true })),
   ]);
   const steam = onSteam.mod;
-  const base = { size, mod, steam, news: null, needs: { ids: onSteam.needs, names: [] as string[] } };
+  const base = { size, mod, steam, news: null, needs: { ids: onSteam.needs, names: [] as string[] }, ...("noAnswer" in onSteam && onSteam.noAnswer && { noAnswer: true }) };
   // Nothing else is read: it would only be the wrong version.
   if (!anyVersion && steam && steam.size > 0 && steam.size !== size) return { ...base, folder: { name: found.name, files: new Map() }, state: "old", parent: null };
 

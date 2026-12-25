@@ -103,7 +103,7 @@ function Invitation({ maker, canMake, onMake }: { maker: MapMaker; canMake: bool
       </p>
       {match && match.missing.length > 0 && (
         <p className="mt-3 flex items-start gap-2 text-[13px] text-yellow-200">
-          <TriangleAlert aria-hidden className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} /> {count(match.missing.length, "mod")} from this save {match.missing.length === 1 ? "is" : "are"} not in the library yet.
+          <TriangleAlert aria-hidden className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} /> {count(match.missing.length, "mod")} from this save {match.missing.length === 1 ? "is" : "are"} missing. GameMaster can add {match.missing.length === 1 ? "it" : "them"} from your PC: see the steps.
         </p>
       )}
       <div className="mt-6 flex flex-wrap items-center gap-2.5">

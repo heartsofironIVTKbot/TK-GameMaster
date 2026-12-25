@@ -221,7 +221,7 @@ test("who sees and removes a map", () =>
 test("a map of the first day can be made again once a mod has an update", () =>
   withStore(async (store) => {
     const print = (digit) => digit.repeat(64);
-    const mod = (key, digit, trees) => ({ key, isGame: key === "game", versions: [{ fingerprint: print(digit), ...(trees && { focuses: { fingerprint: print(trees), files: [] } }) }] });
+    const mod = (key, digit, trees) => ({ key, isGame: key === "game", versions: [{ fingerprint: print(digit), files: [], ...(trees && { focuses: { fingerprint: print(trees), files: [] } }) }] });
     const [game, main, other] = [mod("game", "a", "b"), mod("820260968", "c", "d"), mod("1", "e")];
     const recipe = { mods: ["820260968"], copies: copiesOf([game, main].map((entry) => entry.versions[0])) };
     await save(store, await finished((sent) => Object.assign(sent.about, { recipe })));

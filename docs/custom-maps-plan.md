@@ -384,7 +384,10 @@ map shows.
 1. **Any normal save works.** Hosts change no settings and don't relaunch (see
    "Reading normal saves").
 2. **All its mods must be in the library.** The save lists them by name. If one is
-   missing, the website names it and asks for its folder.
+   missing, the website looks it up on Steam, links to it, and copies the address
+   of its folder for the host to paste. Once it has the folder it adds the mod by
+   itself. It can't search the PC unasked: browsers keep websites out of
+   `Program Files`, where Steam puts mods.
 3. **Same mod version.** "Total War V6.5" was made before Road to 56 added states;
    17 of today's states aren't in it. The library keeps old versions once it has
    them; otherwise the host re-saves on the current version.

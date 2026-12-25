@@ -29,7 +29,18 @@ export interface SteamMod {
   updated: number;
   /** Of everything in its folder, in bytes. */
   size: number;
+  /** Not for everyone to see: only for friends, or with the link. */
+  unlisted?: true;
 }
+
+/** A mod found on Steam by its name. */
+export interface SteamFind extends SteamMod {
+  /** Its Workshop number. */
+  id: string;
+}
+
+/** Hearts of Iron IV's number on Steam. Its mods are in a folder of this name. */
+export const STEAM_GAME = 394360;
 
 /** Why a copy doesn't count for every server yet. */
 export interface Waiting {
@@ -292,6 +303,17 @@ export function modsBelow(key: string, library: readonly LibraryMod[]): LibraryM
   return below;
 }
 
+/** In the order they load: later ones change what earlier ones say. Each comes
+ * after what it goes on top of. Where nobody said what that is, the big mods
+ * come first: small ones are made to change them, not the other way round. */
+export function inLoadOrder(mods: readonly LibraryMod[], library: readonly LibraryMod[]): LibraryMod[] {
+  const mainOf = (mod: LibraryMod) => modsBelow(mod.key, library)[0] ?? mod;
+  const sizes = new Map<LibraryMod, number>();
+  for (const mod of mods) sizes.set(mainOf(mod), (sizes.get(mainOf(mod)) ?? 0) + sizeOf(mod.versions[0]));
+  const sorted = [...mods].sort((a, b) => sizes.get(mainOf(b))! - sizes.get(mainOf(a))!);
+  return [...new Set(sorted.flatMap((mod) => [...modsBelow(mod.key, library), mod]))].filter((mod) => mods.includes(mod));
+}
+
 export interface SaveMods {
   /** Library mods the save was played with. */
   found: LibraryMod[];
@@ -299,14 +321,19 @@ export interface SaveMods {
   missing: string[];
 }
 
-/** A save lists its mods by name only. */
-export function matchSaveMods(names: readonly string[], library: readonly LibraryMod[]): SaveMods {
+/** For comparing the names of mods. */
+export const nameKey = (name: string) => name.trim().toLowerCase();
+
+/** A save lists its mods by name only. Some change their name with every
+ * version: `steamId` says what Steam knows a name as. */
+export function matchSaveMods(names: readonly string[], library: readonly LibraryMod[], steamId: (name: string) => string | undefined = () => undefined): SaveMods {
   const byName = new Map<string, LibraryMod>();
-  for (const mod of [...library].reverse()) for (const version of mod.versions) byName.set(version.name.trim().toLowerCase(), mod);
+  for (const mod of [...library].reverse()) for (const version of mod.versions) byName.set(nameKey(version.name), mod);
   const found = new Set<LibraryMod>();
   const missing: string[] = [];
   for (const name of names) {
-    const mod = byName.get(name.trim().toLowerCase());
+    const id = steamId(name);
+    const mod = byName.get(nameKey(name)) ?? (id && library.find(({ key }) => key === id));
     if (mod) found.add(mod);
     else missing.push(name);
   }

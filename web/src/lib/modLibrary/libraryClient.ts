@@ -1,6 +1,6 @@
 // The page's side of the mod library: see what is in it, and send files to it.
 import type { MapState } from "../mapEditions/editionTypes.ts";
-import { LIBRARY_VERSION, type LibraryMod, type ListedVersion, type OwnersView, type SteamMod } from "./libraryTypes.ts";
+import { LIBRARY_VERSION, type LibraryMod, type ListedVersion, type OwnersView, type SteamFind, type SteamMod } from "./libraryTypes.ts";
 
 const TRIES = 3;
 const ADDRESS = `/api/mod-library?v=${LIBRARY_VERSION}`;
@@ -41,8 +41,14 @@ export async function fetchLibrary(): Promise<LibraryView> {
 
 /** For a mod the library doesn't have. `needs`: Workshop numbers of the mods
  * it goes on top of. */
-export async function fetchFromSteam(workshopId: string): Promise<{ mod: SteamMod | null; needs: string[] }> {
+export async function fetchFromSteam(workshopId: string): Promise<{ mod: SteamMod | null; needs: string[]; /** Steam did not answer. */ noAnswer?: boolean }> {
   return readAnswer(await fetch(`/api/mod-library/steam?id=${workshopId}`, { cache: "no-store" }));
+}
+
+/** A mod known only by its name, like those in a save. Null: Steam has none
+ * that is called that. */
+export async function findModOnSteam(name: string): Promise<SteamFind | null> {
+  return (await readAnswer<{ mod: SteamFind | null }>(await fetch(`/api/mod-library/steam?${new URLSearchParams({ name })}`, { cache: "no-store" }))).mod;
 }
 
 const send = (address: string, body: unknown) => fetch(address, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });

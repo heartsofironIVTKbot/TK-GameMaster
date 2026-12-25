@@ -18,21 +18,26 @@ interface PickButtonProps {
   /** Tells what is being waited for while the folder window is open. */
   onWait: (work: Work | null) => void;
   onPick: (files: FileList) => void;
+  /** Copied on the way: pasted into the window, it leads straight there. */
+  copies?: string;
   className?: string;
 }
 
 /** Opens the browser's own window to pick a save or a folder. */
-export function PickButton({ id, label, icon: Icon, folder = false, disabled, onWait, onPick, className = "gm-btn-secondary" }: PickButtonProps) {
+export function PickButton({ id, label, icon: Icon, folder = false, disabled, onWait, onPick, copies, className = "gm-btn-secondary" }: PickButtonProps) {
   const input = useRef<HTMLInputElement>(null);
   /** Whether the folder window is open or its answer still on the way. */
   const asking = useRef(false);
-  const choose = () => {
-    if (!input.current) return;
+  const choose = async () => {
+    const element = input.current;
+    if (!element) return;
     // The same folder can be picked again after a mistake.
-    input.current.value = "";
+    element.value = "";
+    // Before the window opens: a page behind another window may not copy.
+    if (copies) await Promise.race([navigator.clipboard?.writeText(copies).catch(() => {}), new Promise((resolve) => setTimeout(resolve, 400))]);
     if (folder) {
       asking.current = true;
-      onWait({ text: "Waiting for you to pick a folder" });
+      onWait({ text: copies ? "The folder's address is copied. Paste it into the window and press Enter" : "Waiting for you to pick a folder" });
       // The page only hears about the folder once the browser has listed all
       // of it. The window closing is the first sign that this has begun.
       const closed = () => {
@@ -40,7 +45,7 @@ export function PickButton({ id, label, icon: Icon, folder = false, disabled, on
       };
       window.addEventListener("focus", closed, { once: true });
     }
-    input.current.click();
+    element.click();
   };
   useEffect(() => {
     const element = input.current;
@@ -53,7 +58,7 @@ export function PickButton({ id, label, icon: Icon, folder = false, disabled, on
   }, [onWait]);
   return (
     <>
-      <button type="button" className={`gm-btn ${className}`} disabled={disabled} onClick={choose}>
+      <button type="button" className={`gm-btn ${className}`} disabled={disabled} onClick={() => void choose()}>
         <Icon aria-hidden strokeWidth={1.75} /> {label}
       </button>
       <input
