@@ -10,6 +10,7 @@ export default function GGBetSlip({
   bet,
   team,
   standing,
+  ownTeam,
   open,
   busy,
   onChange,
@@ -18,6 +19,8 @@ export default function GGBetSlip({
   bet: MyBet;
   team: BetsTeamView | null;
   standing: BetStanding | null;
+  /** The team they play on, if any. */
+  ownTeam: BetsTeamView | null;
   open: boolean;
   busy: boolean;
   onChange: () => void;
@@ -74,6 +77,11 @@ export default function GGBetSlip({
           )}
         </div>
       </div>
+      {!settled && ownTeam && ownTeam.id !== bet.team_id && (
+        <p className="ggb-note">
+          You play for {ownTeam.name} now, so this bet on another team will be called off: you keep your points.{open ? ` You can change it to a bet on ${ownTeam.name}.` : ""}
+        </p>
+      )}
       {!settled && standing && standing[bet.kind] < bet.amount && (
         <p className="ggb-note">You have {standing[bet.kind]} left now, less than you bet. Only the points you still have count when the bet is paid.</p>
       )}

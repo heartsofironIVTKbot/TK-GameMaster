@@ -8,15 +8,16 @@ Players back a team of The Great Game with their points on `/greatgame/bets`. De
 - **Win:** commends pay 2×, Merit pays 4×. The bet is part of what comes back (5 commends → 10 back, so 5 more than before).
 - **Lose:** the points are gone. A bet over 5 also costs **one warning**, in the mode of the commends (Merit: Roleplay). Someone with 2 warnings gets none, so a bet can never cause the 3-warning game ban.
 - Commends falling under 5 cost Trusted in that mode; Merit falling under 25 costs Hearts of Valor and the Trusted that came with it. VIPs and a Hearts of Valor holder's own pick keep Trusted, as everywhere else. The page warns before the bet is placed and asks for a tick.
-- Great Game players can only bet on their own team. Game-banned players and people outside TommyKay's server can't bet.
-- Bets close at kickoff (27 December 2026, 17:00 CET). Until then a bet can be changed or taken back.
+- Great Game players can only bet on their own team. Someone who joins a team after betting on another one (a stand-in) has that bet called off when the winner is named.
+- Game-banned players and people outside TommyKay's server can't bet.
+- Kickoff is 27 December 2026, 16:00 CET. Bets stay open for the first hour and close at 17:00 CET. Until then a bet can be changed or taken back.
 - Points stay with the player until the winner is named. If hosts took points away in the meantime, only what is left counts, both ways.
 
 ## Running it (organizers)
 
-The "For organizers" part at the bottom of the page is visible to the event's organizers and GameMaster's owners.
+The "For organizers" part at the bottom of the page is visible to the event's organizers and GameMaster's owners, unless they play in the event themselves.
 
-1. Bets close by themselves. "Close bets now" and "Give 30 more minutes" are there if kickoff moves.
+1. Bets close by themselves. "Close bets now" and "Give 30 more minutes" are there if the game starts late or you want to stop sooner.
 2. After the game: pick the winner and "Pay out the bets". "No winner" calls every bet off.
 3. For two minutes the winner can be taken back. Then the bot pays: first everyone's points, then roles and one DM each. A summary goes to the host log.
 

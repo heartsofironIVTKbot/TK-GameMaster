@@ -21,8 +21,9 @@ export const BET_WARN_OVER = 5;
 export const BET_WARN_LIMIT = 2;
 /** What a winner gets back in all, per point bet (the stake is part of it). */
 export const BET_PAYOUT: Record<BetKind, number> = { rp: 2, hist: 2, merit: 4 };
-/** Kickoff of the Great Game 2026: 27 December, 17:00 CET (epoch seconds). */
-export const BETS_CLOSE_AT = Date.UTC(2026, 11, 27, 16, 0, 0) / 1000;
+/** Kickoff of the Great Game 2026: 27 December, 16:00 CET (epoch seconds). Bets stay open for its first hour. */
+export const GG_KICKOFF_AT = Date.UTC(2026, 11, 27, 15, 0, 0) / 1000;
+export const BETS_CLOSE_AT = GG_KICKOFF_AT + 3600;
 /** How long an organizer can take the winner back before the bot pays out. */
 export const BET_UNDO_SECONDS = 120;
 export const BET_EXTEND_SECONDS = 30 * 60;

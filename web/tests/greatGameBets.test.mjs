@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { betOutlook, betPhase, betProblem, BETS_CLOSE_AT, maxBet, settleBet } from "../src/lib/greatGame/bets.ts";
+import { betOutlook, betPhase, betProblem, BETS_CLOSE_AT, GG_KICKOFF_AT, maxBet, settleBet } from "../src/lib/greatGame/bets.ts";
 
 const NOTHING = { rp: 0, hist: 0, merit: 0, rp_warns: 0, hist_warns: 0, banned: false, rp_trusted: false, hist_trusted: false, vip: false, valor: false, valor_pick: null };
 const who = (changes) => ({ ...NOTHING, ...changes });
@@ -78,8 +78,10 @@ test("who can bet what", () => {
   for (const phase of ["closed", "decided", "paid"]) assert.match(betProblem(bet, { ...context, phase }), /closed/);
 });
 
-test("bets close at kickoff: 27 December 2026, 17:00 in Berlin", () => {
-  assert.equal(new Date(BETS_CLOSE_AT * 1000).toLocaleString("en-GB", { timeZone: "Europe/Berlin" }), "27/12/2026, 17:00:00");
+test("kickoff is 27 December 2026, 16:00 in Berlin, and bets close an hour later", () => {
+  const berlin = (seconds) => new Date(seconds * 1000).toLocaleString("en-GB", { timeZone: "Europe/Berlin" });
+  assert.equal(berlin(GG_KICKOFF_AT), "27/12/2026, 16:00:00");
+  assert.equal(berlin(BETS_CLOSE_AT), "27/12/2026, 17:00:00");
   const round = { closes_at: BETS_CLOSE_AT, winner_team: null, winner_name: null, decided_at: null, payout_at: null, paid_at: null };
   assert.equal(betPhase(round, BETS_CLOSE_AT - 1), "open");
   assert.equal(betPhase(round, BETS_CLOSE_AT), "closed");

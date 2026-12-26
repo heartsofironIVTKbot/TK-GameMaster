@@ -15,7 +15,7 @@ export const GG_RULESET_INTRO: { title: string; items: string[] }[] = [
     title: "Win conditions",
     items: [
       "The game will run for a maximum of 6-8 hours (give or take)",
-      "Game will start at approximately 17:00 CET (Central European Time)",
+      "Game will start at approximately 16:00 CET (Central European Time)",
       "At approximately 23:00 CET, Tommy and the community will decide which team has won",
       "Tommy and his chat will decide who is the champion.",
       "Sudden death will start if no winning team can be decided on by these win conditions, where all teams would fight until there is a clear winner (Tommy decides when or if at all sudden death is started)",

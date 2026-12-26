@@ -50,7 +50,7 @@ with open(os.path.join(BOT, "..", "web", "tests", "fixtures", "gg-bets.json"), e
 # ————— A small database: bets, one round and the players' records —————
 USERS_COLUMNS = {"rp_commends": "commends", "hist_commends": "hist_commends", "merit_points": "merit_points", "rp_warns": "warns", "hist_warns": "hist_warns"}
 SERVER = 1434977277115891725
-db = types.SimpleNamespace(bets={}, users={}, round=None, fail_users=set(), commits=0)
+db = types.SimpleNamespace(bets={}, users={}, round=None, fail_users=set(), slow_users=set(), busy_users=set(), commits=0)
 
 
 class Cursor:
@@ -168,7 +168,17 @@ async def refresh():
     gm._player_stats_cache.replace({uid: dict(row) for uid, row in db.users.items()})
 
 
+late = []  # saves that outlast their timeout and finish afterwards
+
+
 async def direct(func, *args, label=""):
+    if label == "great game bet" and args[0]["user_id"] in db.slow_users:
+        late.append(lambda: func(*args))
+        raise TimeoutError("the database is slow")
+    if label == "great game bet" and args[0]["user_id"] in db.busy_users:
+        stats = gm._player_stats_cache[args[0]["user_id"]]
+        stats["commends"] += 1  # a host gives a commend while the bet is being saved
+        db.users[args[0]["user_id"]].update(stats)
     return func(*args)
 
 
@@ -206,7 +216,7 @@ gm.asyncio = types.SimpleNamespace(**{**vars(asyncio), "sleep": lambda _s: real_
 
 
 def start(winner="t1", name="Team Germany", decided_ago=200):
-    db.bets, db.users, db.fail_users, db.commits = {}, {}, set(), 0
+    db.bets, db.users, db.fail_users, db.slow_users, db.busy_users, db.commits = {}, {}, set(), set(), set(), 0
     db.round = {"slug": "gg2026", "guild_id": str(SERVER), "closes_at": 1, "winner_team": winner, "winner_name": name, "decided_by": "1200000000000000001",
                 "decided_at": int(gm.time.time()) - decided_ago, "payout_at": None, "paid_at": None}
     members.clear()
@@ -310,6 +320,35 @@ async def main():
     check("then it is finished, once", db.users["1"]["commends"] == 1 and db.users["1"]["warns"] == 1 and db.users["2"]["commends"] == 4
           and len(members["2"].dms) == 1 and len(members["1"].dms) == 1 and db.round["paid_at"] and len(host_log) == 1)
 
+    # The database is so slow that the bot stops waiting, but the save still goes through a moment later.
+    start()
+    join("1", "t1", "rp", 6, rp=8)
+    join("2", "t2", "hist", 6, hist=6)
+    db.slow_users = {"1", "2"}
+    await run()
+    check("a slow save isn't called done", db.round["paid_at"] is None and not members["1"].dms and cached("1")["commends"] == 8)
+    db.slow_users = set()
+    with gm.guild_scope(SERVER):
+        for finish in late:
+            finish()
+    await run()
+    check("and still ends with the right points, once", db.users["1"]["commends"] == 14 and db.users["2"]["hist_commends"] == 0 and db.users["2"]["hist_warns"] == 1
+          and cached("1")["commends"] == 14 and fields("1")["Your Roleplay commends"] == "8 → **14**" and len(members["1"].dms) == 1 and db.round["paid_at"], db.users)
+
+    # A host gives a commend in the same moment.
+    start()
+    join("1", "t1", "rp", 3, rp=3)
+    db.busy_users = {"1"}
+    await run()
+    check("a commend given in that moment isn't lost", db.users["1"]["commends"] == 7 and cached("1")["commends"] == 7, db.users["1"])
+
+    # A stand-in who had bet on another team: the website called the bet off.
+    start()
+    join("1", "t1", "merit", 9, merit=9)
+    db.bets["1"].update(status="void", change_points=0, settled_at=5)
+    await run()
+    check("a stand-in's bet on another team: told, nothing changed", db.users["1"]["merit_points"] == 9 and "joined another team" in members["1"].dms[0].description)
+
     # A restart between the points and the DMs.
     start()
     join("1", "t2", "rp", 2, [TRUSTED], rp=6)
@@ -333,7 +372,7 @@ async def main():
 
 
 asyncio.run(main())
-check("only the planned failure was logged", output.getvalue().count("⚠️") == 1, output.getvalue())
+check("only the planned failures were logged", output.getvalue().count("⚠️") == 3, output.getvalue())
 print("\n".join(results))
 failed = sum(line.startswith("FAIL") for line in results)
 print(f"\n{len(results) - failed}/{len(results)} passed")

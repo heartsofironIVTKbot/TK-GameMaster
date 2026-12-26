@@ -73,6 +73,7 @@ class DemoBets {
     round.payout_at = now;
     round.paid_at = now;
     for (const [id, bet] of this.bets) {
+      if (bet.status !== "open") continue;
       const standing = this.standingOf(id) ?? { ...BASE };
       const result = settleBet(standing, bet, round.winner_team);
       Object.assign(bet, result);

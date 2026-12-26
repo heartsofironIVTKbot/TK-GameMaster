@@ -200,6 +200,33 @@ export async function withdrawBet(slug: string, userId: string): Promise<void> {
   publicCache.delete(slug);
 }
 
+/**
+ * Players may only bet on their own team, but someone can join a team after
+ * betting (a stand-in on game day). Called when the winner is named: those bets
+ * are called off, and the bot tells them.
+ */
+export async function voidRivalBets(slug: string, teams: { id: string; members: string[] }[]): Promise<void> {
+  if (isSchedulerDemo()) {
+    for (const team of teams) {
+      for (const id of team.members) {
+        const bet = demoBets().bets.get(id);
+        if (bet?.status === "open" && bet.team_id !== team.id) Object.assign(bet, { status: "void", change: 0 });
+      }
+    }
+    return;
+  }
+  await ensureTables();
+  for (const team of teams) {
+    if (!team.members.length) continue;
+    await getPool().query("UPDATE gg_bets SET status = 'void', change_points = 0, settled_at = ? WHERE slug = ? AND status = 'open' AND user_id IN (?) AND team_id <> ?", [
+      nowSec(),
+      slug,
+      team.members,
+      team.id,
+    ]);
+  }
+}
+
 export type RoundChange = { kind: "close" } | { kind: "extend" } | { kind: "winner"; team: string; name: string } | { kind: "undo" };
 
 /** An organizer's step. False: the round had moved on (someone else was first, or the payout started). */

@@ -3,7 +3,7 @@
 import { ArrowLeft, Check, Clock, LogIn, ShieldAlert, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { BET_KINDS, BET_MAX, BET_PAYOUT, BET_WARN_OVER, betOutlook, maxBet, pointsName, TRUSTED_AT, VALOR_AT, type BetKind, type BetStanding, type BetStatus, type BetsTeamView, type BetsView } from "@/lib/greatGame/bets";
+import { BET_KINDS, BET_MAX, BET_PAYOUT, BET_WARN_OVER, betOutlook, GG_KICKOFF_AT, maxBet, pointsName, TRUSTED_AT, VALOR_AT, type BetKind, type BetStanding, type BetStatus, type BetsTeamView, type BetsView } from "@/lib/greatGame/bets";
 import { Flag } from "../ggUi";
 import GGBetsOrganizer from "./GGBetsOrganizer";
 import GGBetSlip from "./GGBetSlip";
@@ -97,6 +97,10 @@ function when(seconds: number): string {
 
 const BET_TITLE: Record<BetStatus, string> = { open: "Your bet is in", won: "You won!", lost: "Not this time", void: "Bet called off" };
 
+function clockTime(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
 export default function GGBets() {
   const { view, error, busy, skew, send } = useBets();
   const now = useNow(skew);
@@ -128,7 +132,9 @@ export default function GGBets() {
               {open ? (
                 <span>
                   Bets close in <b>{duration(view.round.closes_at - now)}</b>
-                  <small>{when(view.round.closes_at)}, your time</small>
+                  <small>
+                    {when(view.round.closes_at)}, your time. {now < GG_KICKOFF_AT ? `The game starts at ${clockTime(GG_KICKOFF_AT)}.` : "The game is on!"}
+                  </small>
                 </span>
               ) : phase === "closed" ? (
                 <span>
@@ -162,6 +168,7 @@ export default function GGBets() {
             bet={bet}
             team={view.teams.find((team) => team.id === bet.team_id) ?? null}
             standing={viewer?.standing ?? null}
+            ownTeam={view.teams.find((team) => team.id === viewer?.own_team) ?? null}
             open={open}
             busy={busy}
             onChange={() => setEditing(true)}
@@ -434,7 +441,7 @@ function Rules() {
       <ul>
         <li>One bet per person, on one team, with one kind of points: up to {BET_MAX}.</li>
         <li>Commends pay {BET_PAYOUT.rp}× your bet and Merit pays {BET_PAYOUT.merit}×. Your bet is part of what you get back: win with 5 commends and you get 10.</li>
-        <li>Your points stay with you until the winner is named. You can change your bet or take it back until bets close at kickoff.</li>
+        <li>Your points stay with you until the winner is named. You can change your bet or take it back until bets close, one hour after the game starts.</li>
         <li>
           Lose a bet over {BET_WARN_OVER} and you also get 1 warning. On a Merit bet it counts as a Roleplay warning. A bet never gives anyone a third warning, so it can&apos;t get you
           banned.

@@ -22,10 +22,10 @@ import GGTeams from "./GGTeams";
  * lib/greatGame/public.ts lets out, refreshed every 20 seconds.
  */
 
-/** The dates. A null time shows as "time to be announced" and counts down in days. */
+/** The dates. A time has its offset (+01:00 is CET); a null one shows as "time to be announced" and counts down in days. */
 export const GG_DATES: { key: string; label: string; date: string; time: string | null; confirmed: boolean; note: string }[] = [
   { key: "draft", label: "Draft part 2", date: "2026-12-06", time: null, confirmed: true, note: "Steps 5 to 8, live on stream: bans, the minor draft, assigning players and the lock" },
-  { key: "game", label: "Game day", date: "2026-12-27", time: null, confirmed: true, note: "Seven teams, one map, Road to 56. Kickoff around 17:00 CET, live on stream" },
+  { key: "game", label: "Game day", date: "2026-12-27", time: "16:00:00+01:00", confirmed: true, note: "Seven teams, one map, Road to 56. Kickoff around 16:00 CET, live on stream" },
 ];
 
 // Neon colours for the majors on the globe before teams own them.
@@ -253,7 +253,7 @@ function Dates() {
             </div>
             <div className="ggf-count">
               {left <= 0 ? (
-                <b className="ggf-count-big">{entry.key === "draft" ? "Under way" : "Today"}</b>
+                <b className="ggf-count-big">{left < -86_400_000 ? "Done" : entry.key === "draft" ? "Under way" : "Today"}</b>
               ) : parts ? (
                 ["days", "hrs", "min", "sec"].map((unit, i) => (
                   <span key={unit} className="ggf-count-cell">
@@ -270,7 +270,7 @@ function Dates() {
             </div>
             <p>
               {entry.note}
-              {!entry.time && " · time to be announced"}
+              {!entry.time && left > 0 && " · time to be announced"}
             </p>
           </article>
         );

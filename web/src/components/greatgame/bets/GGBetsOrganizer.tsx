@@ -27,7 +27,7 @@ export default function GGBetsOrganizer({ view, phase, now, busy, send }: { view
 
       {phase === "open" && (
         <>
-          <p>Bets close by themselves at kickoff. Close them early if the game starts sooner, or give people more time if it starts late.</p>
+          <p>Bets close by themselves at 17:00 CET, an hour after the game starts. You can close them sooner, or give people more time if the game starts late.</p>
           <div className="ggb-go">
             {asking === "close" ? (
               <>

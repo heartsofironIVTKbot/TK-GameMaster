@@ -3,9 +3,9 @@ import { recordAudit } from "@/lib/auditLog";
 import { HOME_GUILD_ID } from "@/lib/currentGuild";
 import { DatabaseConfigError } from "@/lib/db";
 import { BET_UNDO_SECONDS, betPhase, betProblem, NO_WINNER, type BetKind, type BetsView } from "@/lib/greatGame/bets";
-import { changeRound, getBets, getMyBet, getStanding, placeBet, withdrawBet, type RoundChange } from "@/lib/greatGame/betStore";
+import { changeRound, getBets, getMyBet, getStanding, placeBet, voidRivalBets, withdrawBet, type RoundChange } from "@/lib/greatGame/betStore";
 import { DEMO_ORGANIZER } from "@/lib/greatGame/demo";
-import type { GGState } from "@/lib/greatGame/model";
+import type { GGState, GGTeam } from "@/lib/greatGame/model";
 import { publicView } from "@/lib/greatGame/public";
 import { featuredSlug, getState } from "@/lib/greatGame/store";
 import { isSchedulerDemo } from "@/lib/scheduleStore";
@@ -35,9 +35,12 @@ function failure(error: unknown) {
 interface Viewer {
   id: string;
   name: string;
+  /** Runs the bets. Not while playing: like in the draft room, that needs someone without a team. */
   organizer: boolean;
   ownTeam: string | null;
 }
+
+const membersOf = (team: GGTeam) => [team.captain, team.vice, ...team.recruits].filter((id): id is string => Boolean(id));
 
 /** Anyone logged in (the draft room is the private part, not this). */
 async function viewerOf(state: GGState): Promise<Viewer | null> {
@@ -55,11 +58,12 @@ async function viewerOf(state: GGState): Promise<Viewer | null> {
   }
   const person = state.config.people.find((entry) => entry.id === id);
   const admin = !isSchedulerDemo() && (await isSystemAdmin(id));
+  const ownTeam = state.teams.find((team) => membersOf(team).includes(id))?.id ?? null;
   return {
     id,
     name: person?.name ?? name,
-    organizer: admin || person?.role === "organizer" || person?.organizer === true,
-    ownTeam: state.teams.find((team) => [team.captain, team.vice, ...team.recruits].includes(id))?.id ?? null,
+    organizer: !ownTeam && (admin || person?.role === "organizer" || person?.organizer === true),
+    ownTeam,
   };
 }
 
@@ -160,7 +164,7 @@ export async function POST(request: Request) {
     const [state, body] = await Promise.all([openEvent(), bodyOf(request)]);
     if (!state) return refuse("There's nothing to bet on yet.", 404);
     const viewer = await viewerOf(state);
-    if (!viewer?.organizer) return refuse("Only the Great Game's organizers can do this.", 403);
+    if (!viewer?.organizer) return refuse("Only Great Game organizers who aren't playing can do this.", 403);
     let change: RoundChange;
     let did: string;
     if (body.action === "close") {
@@ -177,6 +181,9 @@ export async function POST(request: Request) {
       [change, did] = [{ kind: "winner", team: team.id, name: team.name }, `named ${team.name} the Great Game winner (bets pay out in ${BET_UNDO_SECONDS / 60} minutes)`];
     } else {
       return refuse("Unknown action.", 400);
+    }
+    if (change.kind === "winner" && betPhase((await getBets(state.slug)).round, Math.floor(Date.now() / 1000)) === "closed") {
+      await voidRivalBets(state.slug, state.teams.map((team) => ({ id: team.id, members: membersOf(team) })));
     }
     if (!(await changeRound(state.slug, viewer.id, change))) return refuse(TOO_LATE[change.kind], 409);
     await recordAudit({ guildId: HOME_GUILD_ID, category: "game", action: `gg_bets_${change.kind}`, actorId: viewer.id, actorName: viewer.name, summary: `${viewer.name} ${did}` });
