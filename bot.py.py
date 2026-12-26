@@ -33797,7 +33797,8 @@ async def mod_update_review_loop():
 # happens here, once the organizer's two minutes to take it back are over:
 #   won   the stake doubles (commends) or becomes four times as much (Merit)
 #   lost  the stake is gone; a bet over 5 also costs one warning, never a third
-#   void  no winner, or game-banned since: nothing changes
+#   void  no winner, game-banned since, or a stand-in who bet on another team
+#         than the one they joined (the website marks those): nothing changes
 # First everyone's points: a bet is marked settled in the same transaction
 # that changes the points, so a restart can never pay a bet twice. Then, one
 # by one, roles, the player's record and one DM. Rules shared with
@@ -33891,9 +33892,11 @@ def _unfinished_gg_bets_mysql(slug: str) -> list[dict]:
     ) or []
 
 
-def _settle_gg_bet_mysql(bet: dict, stats: dict, status: str, change: int, warned: int) -> bool:
-    """The points and the bet's result in one transaction; False when the bet was settled before."""
-    key, column, warn_key, warn_column, _, _ = GG_BET_KINDS[bet["kind"]]
+def _settle_gg_bet_mysql(bet: dict, points: int, warns: int, status: str, change: int, warned: int) -> bool:
+    """The points and the bet's result in one transaction; False when the bet was
+    settled before. `points` and `warns` are plain numbers, not the cached record:
+    a save that outlasts its timeout still finishes with the right ones."""
+    _, column, _, warn_column, _, _ = GG_BET_KINDS[bet["kind"]]
     conn = None
     cur = None
     try:
@@ -33911,7 +33914,7 @@ def _settle_gg_bet_mysql(bet: dict, stats: dict, status: str, change: int, warne
             table, where, params = _users_where_one(bet["user_id"])
             cur.execute(
                 f"UPDATE {table} SET {column} = %s, {warn_column} = %s WHERE {where}",
-                (int(stats.get(key, 0) or 0), int(stats.get(warn_key, 0) or 0), *params),
+                (points, warns, *params),
             )
         conn.commit()
         return True
@@ -33943,17 +33946,17 @@ async def _settle_gg_bet(bet: dict, winner: str) -> None:
     stats = await _load_stats_for_write(uid)
     status, change, warned = _gg_bet_outcome(stats, bet, winner)
     # The cached record first: anything else saving this player meanwhile then writes the new numbers too.
-    stats[key] = int(stats.get(key, 0) or 0) + change
-    stats[warn_key] = int(stats.get(warn_key, 0) or 0) + warned
+    points = stats[key] = int(stats.get(key, 0) or 0) + change
+    warns = stats[warn_key] = int(stats.get(warn_key, 0) or 0) + warned
     saved = False
     try:
-        saved = await _run_mysql_io(_settle_gg_bet_mysql, bet, stats, status, change, warned, label="great game bet")
+        saved = await _run_mysql_io(_settle_gg_bet_mysql, bet, points, warns, status, change, warned, label="great game bet")
     finally:
         if not saved:
             stats[key] -= change
             stats[warn_key] -= warned
-    if saved:
-        bet.update(status=status, change_points=change, warned=warned)
+    if saved and (stats[key], stats[warn_key]) != (points, warns):
+        await save_mysql_player_stats(uid, stats)  # a host changed them in that moment: keep both
 
 
 def _gg_bet_points(kind: str, amount: int) -> str:
@@ -33985,7 +33988,8 @@ def _gg_bet_embed(bet: dict, round_: dict, stats: dict, notes: list[str]) -> dis
         )
     else:
         why = ("The Great Game ended without a winner." if round_.get("winner_team") == GG_BET_NO_WINNER
-               else "You were game-banned after placing it.")
+               else "You were game-banned after placing it." if _is_game_banned_any(stats)
+               else "You joined another team of the Great Game after placing it.")
         embed = discord.Embed(
             title="Your Great Game bet was called off",
             description=f"{why} Your {stake} on {team} neither won nor lost anything.",
