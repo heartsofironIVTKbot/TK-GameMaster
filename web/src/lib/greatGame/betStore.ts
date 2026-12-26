@@ -184,7 +184,8 @@ export async function placeBet(slug: string, user: { id: string; name: string },
   await getPool().query(
     `INSERT INTO gg_bets (slug, user_id, user_name, team_id, team_name, kind, amount, placed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE user_name = VALUES(user_name), team_id = VALUES(team_id), team_name = VALUES(team_name),
-       kind = VALUES(kind), amount = VALUES(amount), placed_at = VALUES(placed_at)`,
+       kind = VALUES(kind), amount = VALUES(amount), placed_at = VALUES(placed_at),
+       status = 'open', change_points = NULL, settled_at = NULL`, // a called-off bet (voidRivalBets) counts again
     [slug, user.id, user.name.slice(0, 64), bet.team_id, bet.team_name.slice(0, 80), bet.kind, bet.amount, nowSec()],
   );
   publicCache.delete(slug);
