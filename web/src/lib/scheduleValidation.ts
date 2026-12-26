@@ -1,13 +1,14 @@
 import { MAX_CO_HOSTS, sanitizeCasinoConfig, toCasinoLevel, type CasinoConfig } from "@/lib/casinoSettings";
 import { MAP_ID } from "@/lib/customMaps/gameMap";
 import { parseRequireIronLegion } from "@/lib/ironlegion";
+import { readModMode } from "@/lib/modModes/modMode";
 import {
   ADD_ON_VALUES,
   HOME_ONLY_ADD_ONS,
   LOCK_LEVEL_RANK,
   MAX_LOCK_GROUPS,
   MAX_LOCKED_NATIONS,
-  SCHEDULE_MODE_VALUES,
+  isModeName,
   addOnOption,
   isLockLevel,
   lockLevelLabel,
@@ -186,7 +187,7 @@ export function validateSchedulePayload(raw: unknown, nowSec: number): Validatio
   const input = asRecord(raw);
 
   const mode = typeof input.mode === "string" ? input.mode : "";
-  if (!SCHEDULE_MODE_VALUES.has(mode)) issue("game", "Pick a game mode.");
+  if (!isModeName(mode)) issue("game", "Pick a game mode.");
 
   const { game_timestamp: gameTs, day, week, timezone } = checkTime(input, nowSec, issue);
 
@@ -365,9 +366,12 @@ export function validateSchedulePayload(raw: unknown, nowSec: number): Validatio
   if (customMapId !== null) {
     if (!MAP_ID.test(customMapId)) issue("game", "Pick a map.");
     if (mode === "Other") issue("game", 'The "Other" mode can\'t use a custom map.');
-    if (typeof addOn === "string" && HOME_ONLY_ADD_ONS.has(addOn)) issue("extras", "Games on a custom map can't use the Casino yet.");
-    if (draft.ok && draft.value) issue("extras", "Games on a custom map can't be drafts yet.");
-    if (wanted) issue("extras", "Games on a custom map can't be Wanted games yet.");
+  }
+  // So does a mode that came with a mod.
+  if (customMapId !== null || readModMode(mode)) {
+    if (typeof addOn === "string" && HOME_ONLY_ADD_ONS.has(addOn)) issue("extras", "Games on a mod's or your own map can't use the Casino yet.");
+    if (draft.ok && draft.value) issue("extras", "Games on a mod's or your own map can't be drafts yet.");
+    if (wanted) issue("extras", "Games on a mod's or your own map can't be Wanted games yet.");
   }
 
   if (issues.length > 0 || !layout.ok || !rules.ok || !mods.ok || !draft.ok) return { ok: false, issues };

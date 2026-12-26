@@ -4,12 +4,13 @@ import { FileText, Gamepad2, Globe } from "lucide-react";
 import ModeIcon from "@/components/schedule/ModeIcon";
 import { Toggle } from "@/components/schedule/ui";
 import { PRESET_LIMITS } from "@/lib/presetTypes";
-import { SCHEDULE_MODES } from "@/lib/scheduleOptions";
+import type { ScheduleModeOption } from "@/lib/scheduleOptions";
 import { Section } from "./parts";
 import type { MakerState } from "./model";
 
 /** Mode, name, description and sharing of a preset. */
 export default function BasicsTab({
+  modes,
   state,
   update,
   onModeChange,
@@ -17,6 +18,7 @@ export default function BasicsTab({
   serverName,
   disabled,
 }: {
+  modes: ScheduleModeOption[];
   state: MakerState;
   update: (patch: Partial<MakerState>) => void;
   onModeChange: (mode: string) => void;
@@ -33,7 +35,7 @@ export default function BasicsTab({
         subtitle={modeLocked ? "A saved preset keeps its mode. Duplicate it for another mode." : "A preset belongs to one mode."}
       >
         <div className="grid grid-cols-2 gap-1">
-          {SCHEDULE_MODES.map((mode) => {
+          {modes.map((mode) => {
             const active = mode.value === state.mode;
             return (
               <button
@@ -42,6 +44,7 @@ export default function BasicsTab({
                 disabled={disabled || (modeLocked && !active)}
                 onClick={() => onModeChange(mode.value)}
                 aria-pressed={active}
+                title={mode.label}
                 className={`gm-cut flex h-9 items-center gap-2 px-2.5 text-left text-[13px] font-semibold [--cut:7px] disabled:cursor-not-allowed disabled:opacity-30 ${
                   active ? "bg-brand-400 text-brand-950" : "bg-ink-950 text-ink-300 hover:text-ink-100"
                 }`}

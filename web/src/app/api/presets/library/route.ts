@@ -1,6 +1,6 @@
 import { getHostStatus, hostStatusError } from "@/lib/hostAuth";
 import { listLibrary, presetErrorResponse } from "@/lib/presetStore";
-import { SCHEDULE_MODE_VALUES } from "@/lib/scheduleOptions";
+import { isModeName } from "@/lib/scheduleOptions";
 
 /**
  * GET /api/presets/library[?mode=<mode>&q=<search>]
@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   const mode = params.get("mode");
   const search = (params.get("q") ?? "").trim().slice(0, 60) || null;
   try {
-    const presets = await listLibrary(status.host, mode && SCHEDULE_MODE_VALUES.has(mode) ? mode : null, search);
+    const presets = await listLibrary(status.host, mode && isModeName(mode) ? mode : null, search);
     return Response.json({ presets }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return presetErrorResponse(error, "library");

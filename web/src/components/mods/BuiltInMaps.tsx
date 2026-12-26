@@ -9,7 +9,10 @@ import { SectionCard } from "@/components/schedule/ui";
 import { scenarioOf } from "@/data/scenarioData";
 import type { MapState } from "@/lib/mapEditions/editionTypes";
 import type { LibraryView } from "@/lib/modLibrary/libraryClient";
-import type { BuiltInUpdates } from "./useBuiltInMaps";
+import type { BuiltInUpdates, MapJob } from "./useBuiltInMaps";
+import { isModeMap } from "@/lib/mapEditions/editionTypes";
+
+export const jobOf = ({ map }: Pick<MapState, "map">): MapJob => ({ map, label: scenarioOf(map).label });
 
 const TAGS: Record<MapState["state"], { text: string; look: string; title?: string }> = {
   current: { text: "Up to date", look: "bg-emerald-950 text-emerald-200" },
@@ -49,13 +52,13 @@ export default function BuiltInMaps({ view, builtIn, busy, refresh }: { view: Li
       subtitle={old.length > 0 ? `${count(old.length, "map")} can show what is new: leaders, national spirits, numbers and focus trees.` : "They show the mods as they are now."}
     >
       <div className="space-y-3">
-        {work ? (
+        {work && !isModeMap(work.map) ? (
           <>
             <WorkBar work={work} />
             <p className="text-xs text-ink-400">About a minute for each map. Keep this page open until the last one is done.</p>
           </>
         ) : old.length === 0 ? null : view.mayMake ? (
-          <button type="button" disabled={busy} onClick={() => update(old, view.mods, refresh)} className="gm-btn gm-btn-primary">
+          <button type="button" disabled={busy} onClick={() => update(old.map(jobOf), view.mods, refresh)} className="gm-btn gm-btn-primary">
             <RefreshCw aria-hidden strokeWidth={1.75} /> Update {count(old.length, "map")}
           </button>
         ) : (
@@ -67,7 +70,7 @@ export default function BuiltInMaps({ view, builtIn, busy, refresh }: { view: Li
               {view.owner && state.state === "kept" && (
                 <button
                   type="button" disabled={busy} title="Show what is new after all" className="gm-btn gm-btn-quiet h-7 px-2.5 text-xs [--cut:6px]"
-                  onClick={() => update([state], view.mods, refresh)}
+                  onClick={() => update([jobOf(state)], view.mods, refresh)}
                 >
                   <RefreshCw aria-hidden strokeWidth={1.75} /> Update
                 </button>

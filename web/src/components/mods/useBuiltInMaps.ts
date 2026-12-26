@@ -2,25 +2,30 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Work } from "@/components/customMaps/useMapMaker";
-import { scenarioOf } from "@/data/scenarioData";
-import type { MapState } from "@/lib/mapEditions/editionTypes";
+import { modsOf, type MadeMapId, type MapState } from "@/lib/mapEditions/editionTypes";
 import { MapReader } from "@/lib/mapReader/workerClient";
-import { MAP_MODS, type MapWithTrees } from "@/lib/mapVersions";
 import type { LibraryMod } from "@/lib/modLibrary/libraryTypes";
 import { makeEdition, undoEdition } from "./makeEdition";
 
 /** Whether a map is made with any of these mods, or with the game itself. */
-export const usesAny = (map: MapWithTrees, keys: readonly string[]) => keys.some((key) => key === "game" || (MAP_MODS[map] as readonly string[]).includes(key));
+export const usesAny = (map: MadeMapId, keys: readonly string[]) => keys.some((key) => key === "game" || modsOf(map).includes(key));
+
+/** A map to make, and what it is called. */
+export interface MapJob {
+  map: MadeMapId;
+  label: string;
+}
 
 const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Reads the library again. */
 type Refresh = () => Promise<unknown>;
 
-/** Making the built-in maps again from the library, one after the other. */
+/** Making the built-in maps again from the library, and those of mods' own game
+ * modes, one after the other. */
 export function useBuiltInMaps() {
-  const [work, setWork] = useState<Work | null>(null);
-  const [problems, setProblems] = useState<Partial<Record<MapWithTrees, string>>>({});
+  const [work, setWork] = useState<(Work & { map: MadeMapId }) | null>(null);
+  const [problems, setProblems] = useState<Partial<Record<MadeMapId, string>>>({});
   const reader = useRef<MapReader | null>(null);
   useEffect(() => () => reader.current?.stop(), []);
   /** Closing the page now would stop it halfway: the browser asks first. */
@@ -32,13 +37,12 @@ export function useBuiltInMaps() {
     return () => window.removeEventListener("beforeunload", ask);
   }, [isWorking]);
 
-  const update = async (maps: readonly MapState[], library: readonly LibraryMod[], refresh: Refresh) => {
+  const update = async (maps: readonly MapJob[], library: readonly LibraryMod[], refresh: Refresh) => {
     if (maps.length === 0) return;
     setProblems({});
-    for (const [index, { map }] of maps.entries()) {
-      const { label } = scenarioOf(map);
+    for (const [index, { map, label }] of maps.entries()) {
       const title = maps.length > 1 ? `${label} (${index + 1} of ${maps.length})` : label;
-      const say = (step: string, done?: number, total?: number) => setWork({ text: `${title}: ${step.charAt(0).toLowerCase()}${step.slice(1)}`, done, total });
+      const say = (step: string, done?: number, total?: number) => setWork({ map, text: `${title}: ${step.charAt(0).toLowerCase()}${step.slice(1)}`, done, total });
       say("Starting");
       // A new one for each: what a big mod took stays with the old one.
       const own = new MapReader(say);
@@ -68,7 +72,7 @@ export function useBuiltInMaps() {
 
   return {
     work, problems,
-    update: (maps: readonly MapState[], library: readonly LibraryMod[], refresh: Refresh) => void update(maps, library, refresh),
+    update: (maps: readonly MapJob[], library: readonly LibraryMod[], refresh: Refresh) => void update(maps, library, refresh),
     undo: (state: MapState, refresh: Refresh) => void undo(state, refresh),
   };
 }

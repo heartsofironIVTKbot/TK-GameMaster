@@ -2,8 +2,8 @@
 // The live map takes colours and icons from the game's preset, and the note
 // from the game (lib/lobbySnapshot.ts). The database is a stand-in (2026-12-26).
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { test } from "node:test";
+import { openSite } from "./support/siteLoader.mjs";
 
 const db = {
   asked: [],
@@ -20,29 +20,8 @@ const db = {
     return [[]];
   },
 };
-globalThis.__lobbyLooksDb = db;
-const root = new URL("../src/", import.meta.url).href;
-register(
-  `data:text/javascript,${encodeURIComponent(`
-import { existsSync, readFileSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
-import { fileURLToPath } from "node:url";
-const stub = (code) => ({ url: "data:text/javascript," + encodeURIComponent(code), shortCircuit: true });
-export async function resolve(specifier, context, next) {
-  if (specifier === "@/lib/db") return stub("export const getPool = () => globalThis.__lobbyLooksDb; export class DatabaseConfigError extends Error {}");
-  if (/^next\\/\\w+$/.test(specifier)) return next(specifier + ".js", context);
-  if (specifier.startsWith("@/")) {
-    const url = ${JSON.stringify(root)} + specifier.slice(2);
-    for (const end of ["", ".ts", ".tsx", "/index.ts"]) if (/\\.[a-z]+$/.test(url + end) && existsSync(fileURLToPath(url + end))) return next(url + end, end || /ts$/.test(url) ? context : { ...context, importAttributes: { type: "json" } });
-  }
-  return next(specifier, context);
-}
-export async function load(url, context, next) {
-  // Some of the site's files use TypeScript that has to be rewritten, not just taken out.
-  if (/^file:.*\\/src\\/.*\\.tsx?$/.test(url)) return { format: "module", shortCircuit: true, source: stripTypeScriptTypes(readFileSync(fileURLToPath(url), "utf8"), { mode: "transform" }) };
-  return next(url, url.endsWith(".json") ? { ...context, importAttributes: { type: "json" } } : context);
-}`)}`,
-);
+globalThis.__siteDb = db;
+openSite();
 const { lobbySnapshot } = await import("../src/lib/lobbySnapshot.ts");
 
 const ID = "ab".repeat(16);
@@ -102,6 +81,11 @@ test("no colours: no preset, a deleted or another server's own one, a custom map
     assert.deepEqual(shown.nation_layout, layout, why);
     assert.equal(shown.nation_colors, null, why);
     assert.equal(shown.water, null, why);
+  }
+  const map = { id: ID, name: "Old World Blues", nations: ["Germany", "Hungary", "France"], tags: ["GER", "HUN", "FRA"], majors: [] };
+  for (const [guild, mode, color] of [["17", undefined, undefined], ["18", "Roleplay (Old World Blues)", "#30437E"]]) {
+    const own = await seen({ custom_map: { ...map, mode } }, preset({}, { guild_id: guild }), guild);
+    assert.equal(own.nation_layout[0].color, color, "a mode's own map has them, a host's doesn't");
   }
   const shared = await seen({}, preset({}, { guild_id: "99", shared: 1 }), "15");
   assert.equal(shared.nation_layout[0].color, "#30437E", "a shared one from another server counts");

@@ -12,7 +12,7 @@ export async function GET() {
   const status = await getHostStatus();
   if (status.status !== "ok") return hostStatusError(status);
   try {
-    const defaults = await getPresetDefaults(SCHEDULE_MODES.map((mode) => mode.value));
+    const defaults = await getPresetDefaults([...SCHEDULE_MODES.map((mode) => mode.value), ...status.host.mod_modes.map((mode) => mode.value)]);
     return Response.json(defaults, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return presetErrorResponse(error, "defaults");

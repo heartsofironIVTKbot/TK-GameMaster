@@ -6,18 +6,20 @@ import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
 import { writeLibraryTable } from "@/lib/modLibrary/libraryTable";
 import { FINGERPRINT } from "@/lib/modLibrary/libraryTypes";
 import { closeReview, settleReviews } from "@/lib/modLibrary/reviewTable";
+import { moveModMode, refreshModModes } from "@/lib/modModes/modModes";
 
 /**
  * POST /api/mod-library/owner — only for GameMaster's owner:
  *   { action: "approve" | "decline", id }        what is waiting
  *   { action: "undo", key }                      a mod's last update, for everyone
  *   { action: "parent", key, parent }            what a mod goes on top of
+ *   { action: "mode", key, branch }              whose hosts a mod's game mode is for; null: no mode
  *   { action: "block" | "unblock", id, name }    a person's uploads
  */
 export async function POST(request: Request) {
   return libraryRoute(async (store, user) => {
     if (!user.isOwner) throw new LibraryRequestError(403, "Only GameMaster's owner can do this.");
-    const { action, id, key, name, parent } = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+    const { action, id, key, name, parent, branch } = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
     const wrong = () => {
       throw new LibraryRequestError(400, "Not a valid request");
     };
@@ -38,6 +40,11 @@ export async function POST(request: Request) {
       if (typeof key !== "string") return wrong();
       const version = await setParent(store, key, parent);
       await log("mod_parent", `changed what ${version.name} goes on top of`, { parent, workshop_id: version.workshopId });
+    } else if (action === "mode") {
+      if (typeof key !== "string" || !(branch === null || branch === "Roleplay" || branch === "Historical")) return wrong();
+      const row = await moveModMode(key, branch);
+      if (!row) throw new LibraryRequestError(404, "This mod has no game mode yet. Reload this page.");
+      await log("mod_mode", branch ? `made ${row.label} a ${branch} game mode` : `took the game mode ${row.label} off every server`, { mode: row.mode, workshop_id: key });
     } else if (action === "block" || action === "unblock") {
       if (typeof id !== "string" || !/^\d{1,25}$/.test(id) || typeof name !== "string" || id === user.id) return wrong();
       await setBlocked(store, { id, name: name.slice(0, 64) }, action === "block");
@@ -49,6 +56,7 @@ export async function POST(request: Request) {
       const versions = await store.versions();
       await settleReviews(before, versions);
       await writeLibraryTable(versions);
+      await refreshModModes(versions);
     });
     return Response.json({ ok: true });
   });

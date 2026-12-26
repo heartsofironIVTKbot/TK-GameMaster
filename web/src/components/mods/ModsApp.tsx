@@ -10,7 +10,8 @@ import { SectionCard } from "@/components/schedule/ui";
 import SiteHeader from "@/components/site/SiteHeader";
 import { askAsOwner, type LibraryView, type OwnersAction } from "@/lib/modLibrary/libraryClient";
 import { dateOf, type LibraryMod, type OwnersView } from "@/lib/modLibrary/libraryTypes";
-import BuiltInMaps from "./BuiltInMaps";
+import BuiltInMaps, { jobOf } from "./BuiltInMaps";
+import GameModes, { modeJob, needsMap } from "./GameModes";
 import { KindHeading, KindLine } from "./ModKinds";
 import ModUpdatesPanel from "./ModUpdatesPanel";
 import ParentSelect from "./ParentSelect";
@@ -157,8 +158,9 @@ export default function ModsApp({ start }: { start: LibraryView }) {
     },
     // The maps made from what was just sent.
     (keys, library, readAgain) => {
-      const { maps, mayMake } = latest.current;
-      if (mayMake) builtIn.update(maps.filter(({ map, state }) => state === "old" && usesAny(map, keys)), library, readAgain);
+      const { maps, modes, mayMake } = latest.current;
+      const old = [...modes.filter((mode) => needsMap(mode) && usesAny(mode.map, keys)).map(modeJob), ...maps.filter(({ map, state }) => state === "old" && usesAny(map, keys)).map(jobOf)];
+      if (mayMake) builtIn.update(old, library, readAgain);
     },
   );
   const { view, entries, drop, refresh } = updates;
@@ -237,6 +239,7 @@ export default function ModsApp({ start }: { start: LibraryView }) {
             )}
             <ModUpdatesPanel updates={updates} kind={kind} makingMaps={builtIn.work !== null} />
           </SectionCard>
+          <GameModes view={view} builtIn={builtIn} busy={busy || acting} refresh={refresh} onMove={(key, branch) => act({ action: "mode", key, branch })} />
           <BuiltInMaps view={view} builtIn={builtIn} busy={busy || acting} refresh={refresh} />
           {problem && (
             <Note tone="warning" icon={ShieldQuestion}>

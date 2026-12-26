@@ -268,6 +268,7 @@ export async function getGameControl(gameId: string, viewer: HostProfile): Promi
     ? { majors: allNations.majors.filter((name) => !hidden.has(name)), minors: allNations.minors.filter((name) => !hidden.has(name)) }
     : null;
   const layout = parsePresetData({ layout: data.nation_layout ?? null }).layout;
+  const ownMap = readGameMap(data.custom_map);
   const standard = options?.mode_resources?.[raw.mode ?? ""];
   // `chaos`: All Add-ons games announced before that add-on was removed.
   const casino = Boolean(data.randomizer_only || data.chaos);
@@ -325,7 +326,8 @@ export async function getGameControl(gameId: string, viewer: HostProfile): Promi
             not_playable: notPlayable,
           }
         : null,
-    custom_map: readGameMap(data.custom_map)?.name ?? null,
+    // A preset's groups count on a mode's own map, so that says more.
+    custom_map: ownMap && !(ownMap.mode && data.preset_name) ? ownMap.name : null,
     resources: {
       mods: gameResourceEntries(data, "mods", standard?.mods ?? [], casino),
       rules: gameResourceEntries(data, "rules", standard?.rules ?? [], casino),

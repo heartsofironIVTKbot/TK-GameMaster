@@ -556,6 +556,7 @@ export const DEMO_HOST: HostProfile = {
   rate_branches: ["RP", "HIST"],
   branches: ["RP", "HIST"],
   disabled_modes: [],
+  mod_modes: [],
   booking_days: null,
   guild_id: HOME_GUILD_ID,
   home_server: true,

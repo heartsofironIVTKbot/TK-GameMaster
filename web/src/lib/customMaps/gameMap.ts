@@ -11,6 +11,8 @@ export interface GameMap {
   tags: string[];
   /** Names of the majors among them. */
   majors: string[];
+  /** The mod's game mode it comes with (modModes). Not there: a host picked it. */
+  mode?: string;
 }
 
 /** What the live map needs to draw it. */
@@ -46,9 +48,9 @@ export function readGameMap(raw: unknown): GameMap | null {
     }
   }
   if (typeof value !== "object" || value === null) return null;
-  const { id, name, nations, tags, majors } = value as Record<string, unknown>;
+  const { id, name, nations, tags, majors, mode } = value as Record<string, unknown>;
   if (typeof id !== "string" || !MAP_ID.test(id) || typeof name !== "string") return null;
-  const map = { id, name, nations: texts(nations), tags: texts(tags), majors: texts(majors) };
+  const map = { id, name, nations: texts(nations), tags: texts(tags), majors: texts(majors), ...(typeof mode === "string" && mode && { mode }) };
   return map.nations.length > 0 && map.tags.length === map.nations.length ? map : null;
 }
 

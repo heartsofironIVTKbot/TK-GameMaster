@@ -8,7 +8,7 @@ import {
   type LockLevel,
   type LoggingMode,
 } from "@/lib/scheduleOptions";
-import { pickedMap, type PickedMap } from "@/lib/customMaps/gameMap";
+import { pickedMap, type GameMap, type PickedMap } from "@/lib/customMaps/gameMap";
 import type { GamePreset, PresetGroup, ResourceEntry } from "@/lib/presetTypes";
 import { bookingTimeIssue, canBookDay, type BookingDays } from "@/lib/bookingWindow";
 import type {
@@ -158,6 +158,15 @@ export interface EditTarget {
   originalGameSec: number;
   hostId: string;
   hostName: string | null;
+  /** The mode it is on came with a mod: the map it was scheduled on stays. */
+  modeMap: { mode: string; map: PickedMap } | null;
+}
+
+/** The map of a stored game that came with its mode. */
+export function modeMapOf({ custom_map: map, not_playable: hidden }: SlotSettings): EditTarget["modeMap"] {
+  if (!map?.mode) return null;
+  // Nations a preset left out are in that list too.
+  return { mode: map.mode, map: pickedMap(map, hidden.filter((nation) => !map.nations.includes(nation))) };
 }
 
 let groupCounter = 0;
@@ -257,6 +266,13 @@ export function changeMap(form: SetupForm, customMap: PickedMap | null): SetupFo
   return { ...form, customMap, lockGroups: form.lockGroups.map((group) => ({ ...group, nations: [] })) };
 }
 
+/** The groups a mode's own map has by itself: its majors and its minors, all
+ * of them. A game keeps those too, but they aren't a preset's. */
+const isWholeMap = ({ nations, majors }: GameMap, layout: PresetGroup[]): boolean =>
+  layout.every(({ name, tiers }) =>
+    (name === "Majors" || name === "Minors") && tiers.length === 1 && !tiers[0].label && tiers[0].nations.every((nation) => majors.includes(nation) === (name === "Majors"))) &&
+  layout.reduce((sum, { tiers }) => sum + tiers[0].nations.length, 0) === nations.length;
+
 /** A preset's nation groups, where they apply: a custom map brings its own nations. */
 export const presetGroups = (form: SetupForm) => (form.customMap ? null : form.layout);
 
@@ -328,8 +344,10 @@ export function formFromSettings(settings: SlotSettings, timeZone: string): Setu
   form.presetId = settings.preset_id;
   form.presetName = settings.preset_name;
   form.ironlegion = typeof settings.require_ironlegion === "boolean" ? settings.require_ironlegion : null;
-  form.customMap = settings.custom_map ? pickedMap(settings.custom_map, settings.not_playable) : null;
-  form.layout = form.customMap ? null : settings.nation_layout;
+  // A mode's own map comes with the mode (EditTarget.modeMap), and presets' groups count on it.
+  const map = settings.custom_map;
+  form.customMap = map && !map.mode ? pickedMap(map, settings.not_playable) : null;
+  form.layout = form.customMap || (map && settings.nation_layout && isWholeMap(map, settings.nation_layout)) ? null : settings.nation_layout;
   form.rules = settings.rules;
   form.mods = settings.mods;
   if (settings.casino_settings) form.casino = sanitizeCasinoConfig(settings.casino_settings);

@@ -19,6 +19,7 @@ export const scenarioOfSaved = ({ id, name, nations }: ListedMap): ScenarioId =>
 export default function SavedMapPanel({
   map,
   playable,
+  ofMode,
   selected,
   onSelect,
   onBack,
@@ -30,6 +31,8 @@ export default function SavedMapPanel({
   map: ListedMap;
   /** Games on this server can be played on it. */
   playable: boolean;
+  /** It is the map of a mod's game mode. */
+  ofMode: boolean;
   selected: string | null;
   onSelect: (tag: string | null, focus?: boolean) => void;
   onBack: () => void;
@@ -111,7 +114,7 @@ export default function SavedMapPanel({
           ))}
         </dl>
         <div className="gm-cut bg-ink-900 px-3.5 py-3 [--cut:10px]">
-          <p className="text-[13px] text-ink-300">Names, colours, the water and who can be played. Games already scheduled on this map keep it as it is.</p>
+          <p className="text-[13px] text-ink-300">{ofMode && "Everyone plays this game mode on it. "}Names, colours, the water, the majors and who can be played. Games already scheduled on this map keep it as it is.</p>
           {question("change") ?? (
             <button type="button" disabled={!onChange} onClick={() => press("change")} className="gm-btn gm-btn-secondary mt-2.5 h-9 px-3 text-[13px]">
               <Pencil aria-hidden strokeWidth={1.75} /> Change it
@@ -172,7 +175,7 @@ export default function SavedMapPanel({
             ) : (
               <span />
             )}
-            {playable ? (
+            {playable || ofMode ? (
               <Link href="/schedule/new" className="gm-btn gm-btn-primary">
                 <CalendarPlus aria-hidden strokeWidth={1.75} /> Schedule a game
               </Link>

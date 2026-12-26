@@ -1,7 +1,7 @@
 // Which edition of each built-in map players get, and what the server accepts
 // as a new one. Players' browsers show these, so everything is checked as with
 // a host's own map; whatever an edition lacks comes from the map as it came
-// with the site.
+// with the site. modeMaps.ts does the same for the maps of mods' own game modes.
 import type { CountryScenarioData } from "../../data/scenarioData.ts";
 import { readSavedMap, readScenario, type SavedMap, type SavedScenario } from "../customMaps/savedMap.ts";
 import { checkArrived, openSent, refused } from "../customMaps/savedMapRequests.ts";
@@ -10,8 +10,8 @@ import type { MapWithTrees } from "../mapVersions.ts";
 import { isBlocked, LibraryRequestError } from "../modLibrary/libraryRequests.ts";
 import type { Sender } from "../modLibrary/libraryReview.ts";
 import type { LibraryStore } from "../modLibrary/libraryStore.ts";
-import { isEveryones, liveCopy, printOf, type LibraryVersion } from "../modLibrary/libraryTypes.ts";
-import { BUILT_IN, isSameSources, sourcesOf, type Edition, type MapState } from "./editionTypes.ts";
+import { isEveryones, liveCopy, ownCopy, printOf, type LibraryVersion } from "../modLibrary/libraryTypes.ts";
+import { BUILT_IN, isModeMap, isSameSources, sourcesOf, type Edition, type MadeMapId, type MapState } from "./editionTypes.ts";
 
 export type SavedEdition = SavedMap & { edition: Edition };
 
@@ -34,21 +34,25 @@ const refuse = (status: number, message: string): never => {
 };
 
 /** Every edition of a map there is, the newest first. */
-export const editionsOf = (maps: readonly SavedMap[], map: MapWithTrees): SavedEdition[] =>
+export const editionsOf = (maps: readonly SavedMap[], map: MadeMapId): SavedEdition[] =>
   maps.filter((saved): saved is SavedEdition => saved.edition?.map === map).sort((a, b) => b.addedAt - a.addedAt);
 
-const wantedFor = (map: MapWithTrees, versions: readonly LibraryVersion[]) => sourcesOf(map, (key) => liveCopy(versions, key));
+/** `guildId`: a new mod's mode can have its map while it waits for the owner's
+ * yes. Only the server that sent the mod can make it then. */
+export const wantedFor = (map: MadeMapId, versions: readonly LibraryVersion[], guildId?: string) =>
+  sourcesOf(map, (key) => liveCopy(versions, key) ?? (guildId && isModeMap(map) ? ownCopy(versions, key, guildId) : null));
 
 /** What a copy holds and held, also after its files went to make room. */
 const printsOf = ({ focuses, earlier = [], ...pack }: LibraryVersion) => [pack, ...(focuses ? [focuses] : []), ...earlier].map(printOf);
 
 /** The one made from what the library has now, or else the last one. Null: the
  * map as it came with the site. An update that was taken back takes the
- * editions made with it along. */
-export function liveEdition(map: MapWithTrees, maps: readonly SavedMap[], versions: readonly LibraryVersion[]): SavedEdition | null {
+ * editions made with it along, and a mode's map made while its mod waited for
+ * a yes counts from then on. */
+export function liveEdition(map: MadeMapId, maps: readonly SavedMap[], versions: readonly LibraryVersion[]): SavedEdition | null {
   const good = new Set(versions.filter(isEveryones).flatMap(printsOf));
   const bad = new Set(versions.filter((version) => version.declinedAt).flatMap(printsOf).filter((print) => !good.has(print)));
-  const usable = editionsOf(maps, map).filter(({ removedAt, edition }) => !removedAt && !edition.madeFrom.some((print) => bad.has(print)));
+  const usable = editionsOf(maps, map).filter(({ removedAt, edition }) => !removedAt && !edition.madeFrom.some((print) => bad.has(print)) && (!isModeMap(map) || edition.agreed || edition.madeFrom.slice(1).every((print) => good.has(print))));
   const wanted = wantedFor(map, versions);
   return usable.find(({ edition }) => wanted && isSameSources(edition.madeFrom, wanted.madeFrom)) ?? usable[0] ?? null;
 }
@@ -64,33 +68,33 @@ export const liveIds = (maps: readonly SavedMap[], versions: readonly LibraryVer
  * storage, which only sends so much a day. GameMaster's owner needn't wait:
  * some maps only they can send. */
 export class Leases {
-  private readonly held = new Map<MapWithTrees, { id: string; name: string; until: number }>();
+  private readonly held = new Map<MadeMapId, { id: string; name: string; until: number }>();
 
   /** Who else is at it; null: it is this person's now. */
-  take(map: MapWithTrees, person: { id: string; name: string; isOwner?: boolean }, now = Date.now()): string | null {
+  take(map: MadeMapId, person: { id: string; name: string; isOwner?: boolean }, now = Date.now()): string | null {
     const other = this.held.get(map);
     if (other && other.id !== person.id && !person.isOwner && other.until > now) return other.name;
     this.held.set(map, { id: person.id, name: person.name, until: now + LEASE });
     return null;
   }
 
-  holder(map: MapWithTrees, now = Date.now()): string | null {
+  holder(map: MadeMapId, now = Date.now()): string | null {
     const held = this.held.get(map);
     return held && held.until > now ? held.name : null;
   }
 
   /** This person is done with it, or was refused. */
-  drop(map: MapWithTrees, { id }: { id: string }): void {
+  drop(map: MadeMapId, { id }: { id: string }): void {
     if (this.held.get(map)?.id === id) this.held.delete(map);
   }
 }
 
-function stateOf(map: MapWithTrees, maps: readonly SavedMap[], versions: readonly LibraryVersion[]): { state: MapState["state"]; live: SavedEdition | null } {
-  const live = liveEdition(map, maps, versions);
-  const wanted = wantedFor(map, versions);
+export function stateOf(map: MadeMapId, maps: readonly SavedMap[], versions: readonly LibraryVersion[], guildId?: string): { state: MapState["state"]; live: SavedEdition | null } {
+  const wanted = wantedFor(map, versions, guildId);
   const isWanted = ({ edition }: SavedEdition) => wanted !== null && isSameSources(edition.madeFrom, wanted.madeFrom);
-  const state = !wanted ? "lacking" : live && isWanted(live) ? "current" : editionsOf(maps, map).some((saved) => saved.removedAt && isWanted(saved)) ? "kept" : "old";
-  return { state, live };
+  const made = editionsOf(maps, map).filter(isWanted);
+  const ready = made.find((saved) => !saved.removedAt);
+  return { state: !wanted ? "lacking" : ready ? "current" : made.length > 0 ? "kept" : "old", live: liveEdition(map, maps, versions) ?? ready ?? null };
 }
 
 export const statesOf = (maps: readonly SavedMap[], versions: readonly LibraryVersion[], leases: Leases): MapState[] =>
@@ -101,10 +105,10 @@ export const statesOf = (maps: readonly SavedMap[], versions: readonly LibraryVe
 
 /** Whether this person can update this map now. The page only offers what it
  * can, but it may have been open for a while. */
-export async function checkMaker(store: SavedMapStore, library: Pick<LibraryStore, "versions" | "blocked">, sender: Sender, map: MapWithTrees): Promise<void> {
+export async function checkMaker(store: SavedMapStore, library: Pick<LibraryStore, "versions" | "blocked">, sender: Sender, map: MadeMapId): Promise<void> {
   if (sender.doubt) refuse(403, `${sender.doubt} A host of another server or GameMaster's owner can update this map.`);
   if (await isBlocked(library, sender)) refuse(403, "You can't update maps any more. Ask the GameMaster team if that is a mistake.");
-  const { state } = stateOf(map, await store.all(), await library.versions());
+  const { state } = stateOf(map, await store.all(), await library.versions(), sender.guildId);
   if (state === "lacking") refuse(409, "The library doesn't have all mods of this map yet.");
   if (state === "current") refuse(409, "This map is up to date already. Reload this page.");
   if (state === "kept" && !sender.isOwner) refuse(403, "GameMaster's owner took this update of the map back.");
@@ -160,7 +164,7 @@ function withShipped(read: SavedScenario, nations: readonly { tag: string; name:
 }
 
 /** `tags`: the nations its mods had until now. */
-function checkChanges(before: ShippedMap, after: SavedScenario, tags: readonly string[]): void {
+export function checkChanges(before: Pick<ShippedMap, "nations">, after: SavedScenario, tags: readonly string[]): void {
   const lost = tags.filter((tag) => !after.nations[tag]);
   const led = tags.filter((tag) => after.nations[tag]?.leader.name && before.nations[tag] && after.nations[tag].leader.name !== before.nations[tag].leader.name);
   const isMany = (some: readonly string[], share: number) => some.length > Math.max(FEW, tags.length * share);

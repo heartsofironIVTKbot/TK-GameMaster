@@ -6,7 +6,9 @@ import {
   presetErrorResponse,
 } from "@/lib/presetStore";
 import { validatePresetInput } from "@/lib/presetValidation";
-import { SCHEDULE_MODE_VALUES } from "@/lib/scheduleOptions";
+import { findModMode } from "@/lib/modModes/modModes";
+import { readModMode } from "@/lib/modModes/modMode";
+import { isModeName } from "@/lib/scheduleOptions";
 
 /**
  * GET  /api/presets[?mode=<mode>]  — this server's game mode presets (hosts).
@@ -21,7 +23,7 @@ export async function GET(request: Request) {
   if (status.status !== "ok") return hostStatusError(status);
   const mode = new URL(request.url).searchParams.get("mode");
   try {
-    const presets = await listPresets(status.host, mode && SCHEDULE_MODE_VALUES.has(mode) ? mode : null);
+    const presets = await listPresets(status.host, mode && isModeName(mode) ? mode : null);
     return Response.json({ presets, server_id: status.host.guild_id }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return presetErrorResponse(error, "list");
@@ -41,6 +43,7 @@ export async function POST(request: Request) {
     const mode = typeof (body as { mode?: unknown })?.mode === "string" ? (body as { mode: string }).mode : "";
     const validation = validatePresetInput(body, await modeNationNames(mode, status.host.guild_id));
     if (!validation.ok) return Response.json({ error: validation.error }, { status: 400 });
+    if (readModMode(mode) && !(await findModMode(mode))) return Response.json({ error: "That game mode is gone: pick another one." }, { status: 409 });
     const copiedFrom = (body as { copied_from?: unknown })?.copied_from;
     const source = typeof copiedFrom === "string" && /^[0-9a-f]{32}$/.test(copiedFrom) ? copiedFrom : null;
     const preset = await createPreset(status.host, validation.value, source);

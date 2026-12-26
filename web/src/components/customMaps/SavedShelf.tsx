@@ -8,23 +8,24 @@ import { count, gameDay } from "./words";
 
 /** The maps this host can schedule games on, along the bottom of the map. */
 export default function SavedShelf({ saved, open, onOpen, onPick }: { saved: SavedMaps; open: boolean; onOpen: ((open: boolean) => void) | null; onPick: (map: ListedMap) => void }) {
-  if (saved.maps.length === 0) return null;
+  const maps = [...saved.maps, ...saved.modeMaps];
+  if (maps.length === 0) return null;
   return (
     <section id="saved-maps" data-tour="maps.saved" aria-label="Saved maps" className={open ? "border-t border-ink-800 bg-ink-950/90 pb-3" : "pb-3 pl-3"}>
       {onOpen ? (
         <button type="button" aria-expanded={open} onClick={() => onOpen(!open)} className={`gm-btn h-9 text-[13px] ${open ? "gm-btn-quiet mx-1 my-1" : "gm-btn-secondary bg-ink-950"}`}>
-          Saved maps <span className="font-normal text-ink-400">{saved.maps.length}</span>
+          Saved maps <span className="font-normal text-ink-400">{maps.length}</span>
           <ChevronDown aria-hidden className={`transition-transform ${open ? "" : "rotate-180"}`} strokeWidth={1.75} />
         </button>
       ) : (
         <h2 className="px-5 pb-2.5 pt-3 text-[13px] font-semibold text-ink-100">
-          Saved maps <span className="font-normal text-ink-400">{saved.maps.length}</span>
+          Saved maps <span className="font-normal text-ink-400">{maps.length}</span>
         </h2>
       )}
       {open && (
         <>
           <ul className="roster-scroll flex gap-2.5 overflow-x-auto px-5 pb-1.5">
-            {saved.maps.map((map) => (
+            {maps.map((map) => (
               <li key={map.id} className="w-[220px] shrink-0">
                 <button
                   type="button" onClick={() => onPick(map)}
@@ -34,7 +35,7 @@ export default function SavedShelf({ saved, open, onOpen, onPick }: { saved: Sav
                   <span className="block px-3 pb-2.5 pt-2">
                     <span className="block truncate text-[13.5px] font-semibold text-ink-100">{map.name}</span>
                     <span className="block truncate text-xs text-ink-400">
-                      {[gameDay(map.date), count(map.nations.filter((nation) => nation.playable).length, "nation")].filter(Boolean).join(", ")}
+                      {[saved.modeMaps.includes(map) ? "Game mode" : gameDay(map.date), count(map.nations.filter((nation) => nation.playable).length, "nation")].filter(Boolean).join(", ")}
                     </span>
                   </span>
                 </button>

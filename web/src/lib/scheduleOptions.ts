@@ -1,4 +1,5 @@
 import type { ScenarioId } from "@/data/scenarioData";
+import { readModMode } from "@/lib/modModes/modMode";
 import { addDays, mondayOf, weekdayIndex } from "@/lib/timeEngine";
 
 /**
@@ -33,8 +34,17 @@ export const SCHEDULE_MODES: ScheduleModeOption[] = [
 
 export const SCHEDULE_MODE_VALUES = new Set(SCHEDULE_MODES.map((mode) => mode.value));
 
+/** One of the modes above, or named like one that came with a mod. Whether
+ * there is such a mod: findModMode (modModes.ts). */
+export const isModeName = (value: string) => SCHEDULE_MODE_VALUES.has(value) || readModMode(value) !== null;
+
+/** How to show a mode. One that came with a mod gets its map from
+ * modeAmong (pickModes.ts). */
 export function modeOption(value: string | null | undefined): ScheduleModeOption | null {
-  return SCHEDULE_MODES.find((mode) => mode.value === value) ?? null;
+  const found = SCHEDULE_MODES.find((mode) => mode.value === value);
+  if (found || !value) return found ?? null;
+  const mod = readModMode(value);
+  return mod && { value, ...mod, scenarioId: null };
 }
 
 /** Same collapse as the bot's _schedule_category(). */

@@ -100,6 +100,8 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
   });
   const { made, stale, game, save, work, busy, message, name, nations, justSaved, saved, editing, untouched } = maker;
 
+  const savedOne = (id: string | undefined) => [...(saved?.maps ?? []), ...(saved?.modeMaps ?? [])].find((map) => map.id === id) ?? null;
+
   const select = useCallback((tag: string | null, move = false) => {
     setSelected(tag);
     if (!tag) return;
@@ -140,7 +142,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
   };
   /** Back to looking at the saved map. */
   const stop = () => {
-    const back = saved?.maps.find((map) => map.id === editing?.id) ?? null;
+    const back = savedOne(editing?.id);
     maker.close();
     goTo("save");
     show(back);
@@ -308,7 +310,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
         >
           {viewing ? (
             <SavedMapPanel
-              key={viewing.id} map={viewing} playable={saved?.playable ?? false} selected={selected} onSelect={select}
+              key={viewing.id} map={viewing} playable={saved?.playable ?? false} ofMode={saved?.modeMaps.some((map) => map.id === viewing.id) ?? false} selected={selected} onSelect={select}
               onBack={() => show(null)}
               onChange={busy ? null : () => void change(viewing)}
               loses={loses}
@@ -361,7 +363,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
                     {step === "finish" && made && (
                       <FinishStep
                         maker={maker} made={made} unchecked={unchecked} onCheck={() => goTo("check")} onMods={() => goTo("mods")}
-                        onShowSaved={() => show(saved?.maps.find((map) => map.id === justSaved?.id) ?? null)}
+                        onShowSaved={() => show(savedOne(justSaved?.id))}
                       />
                     )}
                   </div>

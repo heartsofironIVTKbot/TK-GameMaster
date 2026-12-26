@@ -57,6 +57,8 @@ import { forGame } from "@/lib/customMaps/savedMap";
 import { mapsFor } from "@/lib/customMaps/savedMapRequests";
 import { getSavedMaps } from "@/lib/customMaps/savedMapStore";
 import { gameNations } from "@/lib/gameNations";
+import { readModMode } from "@/lib/modModes/modMode";
+import { findModMode, gameMapOfMode } from "@/lib/modModes/modModes";
 import { getPool } from "@/lib/db";
 import type { RowDataPacket } from "mysql2";
 
@@ -72,9 +74,17 @@ async function gameMapOf(threadId: string): Promise<{ mode: string | null; custo
 
 /** The map a game is set up on, in full: the game keeps this copy, whatever
  * happens to the saved one. `settings`: the game being edited. */
-async function customMapFor(host: HostProfile, id: string | null, settings?: SlotSettings): Promise<{ ok: true; map: object | null } | { ok: false; error: string }> {
-  if (!id) return { ok: true, map: null };
-  if (settings?.custom_map?.id === id) return { ok: true, map: { ...settings.custom_map, not_playable: settings.not_playable } };
+async function customMapFor(host: HostProfile, mode: string, id: string | null, settings?: SlotSettings): Promise<{ ok: true; map: object | null } | { ok: false; error: string }> {
+  const now = settings?.custom_map;
+  // Nations a preset left out are in that list too, but playable on the map itself.
+  const same = now && { ...now, not_playable: settings.not_playable.filter((nation) => !now.nations.includes(nation)) };
+  if (!id) {
+    if (!readModMode(mode)) return { ok: true, map: null };
+    if (same?.mode === mode) return { ok: true, map: same };
+    const found = await findModMode(mode);
+    return found ? { ok: true, map: gameMapOfMode(found) } : { ok: false, error: "That game mode is gone: pick another one." };
+  }
+  if (same?.id === id) return { ok: true, map: same };
   if (!canPlayCustomMaps(host.guild_id)) return { ok: false, error: "Custom maps aren't available on this server yet." };
   const store = getSavedMaps();
   const servers = (await hostServersOf(host.discord_id)).map((server) => server.id);
@@ -235,7 +245,7 @@ export async function POST(request: Request) {
       const refusal = await branchRefusal(host, validation.value.mode, null);
       if (refusal) return jsonError(refusal, 403);
       const { custom_map_id: mapId, ...payload } = validation.value;
-      const customMap = await customMapFor(host, mapId);
+      const customMap = await customMapFor(host, payload.mode, mapId);
       if (!customMap.ok) return jsonError(customMap.error, 409);
       // Pre-assigned so the bot's save is idempotent and the page can link it.
       const slotId = crypto.randomBytes(16).toString("hex");
@@ -309,7 +319,7 @@ export async function POST(request: Request) {
       const payload: Record<string, unknown> = { ...validation.value, new_host_id: newHostId ?? null };
       if ("custom_map_id" in validation.value) {
         const { custom_map_id: mapId } = validation.value;
-        const customMap = await customMapFor(host, typeof mapId === "string" ? mapId : null, details.settings);
+        const customMap = await customMapFor(host, editedMode, typeof mapId === "string" ? mapId : null, details.settings);
         if (!customMap.ok) return jsonError(customMap.error, 409);
         delete payload.custom_map_id;
         payload.custom_map = customMap.map;

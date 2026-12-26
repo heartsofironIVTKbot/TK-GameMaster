@@ -4,9 +4,9 @@ import { CalendarDays, ChevronDown, Clock, Gamepad2, Globe, Info, Lock, Mic, Tri
 import { useMemo, useState } from "react";
 import ModeIcon from "../ModeIcon";
 import {
-  SCHEDULE_MODES,
   modeOption,
   type ScheduleCategory,
+  type ScheduleModeOption,
 } from "@/lib/scheduleOptions";
 import type { CalendarDayLock, HostOption } from "@/lib/scheduleTypes";
 import { branchOfMode, type HostBranch } from "@/lib/hostBranches";
@@ -57,6 +57,7 @@ export default function GameTab({
   timeZone,
   today,
   locks,
+  modes,
   onModeChange,
   onMapChange,
   onApplyPreset,
@@ -73,6 +74,8 @@ export default function GameTab({
   timeZone: string;
   today: string;
   locks: CalendarDayLock[];
+  /** GameMaster's modes and those that came with a mod. */
+  modes: ScheduleModeOption[];
   onModeChange: (mode: string) => void;
   /** Null: games here are always on their mode's map. */
   onMapChange: ((map: PickedMap | null) => void) | null;
@@ -118,7 +121,7 @@ export default function GameTab({
       {editing && <HostCard form={form} update={update} editing={editing} hosts={hosts} />}
       {!timeOnly && form.mode && !branches.includes(branchOfMode(form.mode)) && (
         <p className="gm-cut bg-rose-950/70 px-3 py-2 text-xs text-rose-100 [--cut:8px]">
-          {form.mode} is a {branchOfMode(form.mode) === "RP" ? "Roleplay" : "Historical"} game: you need an{" "}
+          {modeOption(form.mode)?.label ?? form.mode} is a {branchOfMode(form.mode) === "RP" ? "Roleplay" : "Historical"} game: you need an{" "}
           {branchOfMode(form.mode)} host rank to host it.
           {branches.length > 0 &&
             ` Pick a ${branches.map((branch) => (branch === "RP" ? "Roleplay" : "Historical")).join(" or ")} mode.`}
@@ -133,7 +136,7 @@ export default function GameTab({
         </SectionCard>
       ) : (
         <>
-          <ModePicker value={form.mode} onChange={onModeChange} branches={branches} hidden={disabledModes} />
+          <ModePicker modes={modes.filter((mode) => !disabledModes.includes(mode.value))} value={form.mode} onChange={onModeChange} branches={branches} />
           {onMapChange && form.mode && <MapPicker value={form.customMap} onChange={onMapChange} />}
           <PresetPicker
             mode={form.mode}
@@ -312,16 +315,16 @@ export default function GameTab({
 }
 
 function ModePicker({
+  modes,
   value,
   onChange,
   branches,
-  hidden,
 }: {
+  /** The ones this server plays (server settings → Game modes). */
+  modes: readonly ScheduleModeOption[];
   value: string;
   onChange: (mode: string) => void;
   branches: readonly HostBranch[];
-  /** Modes the server turned off (server settings → Game modes). */
-  hidden: readonly string[];
 }) {
   return (
     <SectionCard icon={Gamepad2} title="Game mode" subtitle="What are you hosting?">
@@ -329,7 +332,8 @@ function ModePicker({
         {(["Roleplay", "Historical"] as ScheduleCategory[]).map((category) => {
           const branch: HostBranch = category === "Roleplay" ? "RP" : "HIST";
           const allowed = branches.includes(branch);
-          if (!SCHEDULE_MODES.some((mode) => mode.category === category && !hidden.includes(mode.value))) return null;
+          const here = modes.filter((mode) => mode.category === category);
+          if (here.length === 0) return null;
           return (
             <div key={category}>
               <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-ink-500">
@@ -338,7 +342,7 @@ function ModePicker({
                 {!allowed && <span className="font-normal text-ink-500">, needs a {branch} host rank</span>}
               </p>
               <div className="grid grid-cols-2 gap-1">
-                {SCHEDULE_MODES.filter((mode) => mode.category === category && !hidden.includes(mode.value)).map((mode) => {
+                {here.map((mode) => {
                   const active = value === mode.value;
                   return (
                     <button
@@ -347,7 +351,7 @@ function ModePicker({
                       disabled={!allowed}
                       onClick={() => onChange(mode.value)}
                       aria-pressed={active}
-                      title={allowed ? undefined : `Only ${branch} hosts host ${category} games`}
+                      title={allowed ? mode.label : `Only ${branch} hosts host ${category} games`}
                       className={`gm-cut flex h-9 items-center gap-2 px-2.5 text-left text-[13px] font-semibold [--cut:7px] disabled:cursor-not-allowed disabled:opacity-35 ${
                         active ? "bg-brand-400 text-brand-950" : "bg-ink-950 text-ink-300 hover:text-ink-100"
                       }`}

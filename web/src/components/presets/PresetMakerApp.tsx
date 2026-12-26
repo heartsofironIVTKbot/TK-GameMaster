@@ -11,11 +11,14 @@ import ModeIcon from "@/components/schedule/ModeIcon";
 import { HostAvatar, Spinner } from "@/components/schedule/ui";
 import { useTutorialFacts } from "@/components/tutorial/TutorialProvider";
 import { canonicalName, nationMatchKeys } from "@/data/nationCategories";
+import { isCustomScenario } from "@/data/scenarioData";
 import { getCountryData, useScenarioNations } from "@/data/scenarioNations";
 import { colorName, paintNations } from "@/lib/nationColors";
 import { PRESET_LIMITS, notPlayableNations, type GamePreset } from "@/lib/presetTypes";
 import { validateLayout, validatePresetInput, validateResourceList } from "@/lib/presetValidation";
-import { SCHEDULE_MODE_VALUES, modeOption } from "@/lib/scheduleOptions";
+import { allModes, modeAmong } from "@/lib/modModes/pickModes";
+import { modeOption } from "@/lib/scheduleOptions";
+import { readModMode } from "@/lib/modModes/modMode";
 import type { HostProfile } from "@/lib/scheduleTypes";
 import type { NationFeatureProps, RosterNation } from "@/lib/types";
 import BasicsTab from "./BasicsTab";
@@ -72,7 +75,8 @@ export default function PresetMakerApp({
   const exitHref = backTo ? backToGame(backTo) : "/presets";
   const exitLabel = backTo ? "Back to the game" : "Back to presets";
   const { defaults, error: defaultsError } = usePresetDefaults();
-  const startMode = initialMode && SCHEDULE_MODE_VALUES.has(initialMode) ? initialMode : "Roleplay";
+  const modes = useMemo(() => allModes(host.mod_modes), [host.mod_modes]);
+  const startMode = modes.some((entry) => entry.value === initialMode) ? initialMode! : "Roleplay";
   const [state, setState] = useState<MakerState>(() => emptyMaker(startMode));
   const [snapshot, setSnapshot] = useState<string>(() => JSON.stringify(makerToInput(emptyMaker(startMode))));
   const [load, setLoad] = useState<{ state: "loading" | "ready" | "error"; message?: string }>(() => ({
@@ -155,7 +159,10 @@ export default function PresetMakerApp({
     const list: MakerIssue[] = [];
     if (!state.name.trim()) list.push({ tab: "basics", message: "Give the preset a name." });
     if (defaults && !modeDefaults) {
-      list.push({ tab: "basics", message: "The bot hasn't published this mode's nations yet. Restart the bot, then reload." });
+      list.push({
+        tab: "basics",
+        message: readModMode(state.mode) ? "This game mode has no map right now." : "The bot hasn't published this mode's nations yet. Restart the bot, then reload.",
+      });
     }
     const nationSet = allNations.length > 0 ? new Set(allNations) : null;
     const layout = validateLayout(state.layout, nationSet);
@@ -172,8 +179,10 @@ export default function PresetMakerApp({
   }, [state, input, defaults, modeDefaults, allNations]);
   const issueTabs = new Set(issues.map((issue) => issue.tab));
 
-  const mode = modeOption(state.mode);
+  const mode = modeAmong(state.mode, host.mod_modes);
   const scenarioId = mode?.scenarioId ?? null;
+  /** On a mod's own map every nation has one name. */
+  const oneName = scenarioId !== null && isCustomScenario(scenarioId);
   const nationData = useScenarioNations(scenarioId);
 
   // Map nations ↔ the bot's names (the map sometimes says "Spanish Republic"
@@ -196,6 +205,7 @@ export default function PresetMakerApp({
         link(nation.tag, same);
         continue;
       }
+      if (oneName) continue;
       for (const key of nationMatchKeys(nation.tag, nation.slot_key ?? "", nation.name)) {
         const bot = byKey.get(key);
         if (!bot) continue;
@@ -204,7 +214,7 @@ export default function PresetMakerApp({
       }
     }
     return { botByTag, tagsByBot };
-  }, [mapNations, allNations]);
+  }, [mapNations, allNations, oneName]);
 
   // Flags from the mode's own game files (Kaiserreich's flags for Kaiserreich…).
   const flags = useMemo(() => {
@@ -277,7 +287,7 @@ export default function PresetMakerApp({
       if (!nation.slot_key) return;
       const slot = botByTag.get(nation.tag);
       if (!slot) {
-        setToast(`${nation.slot_key} isn't on the bot's ${modeOption(state.mode)?.label ?? state.mode} list.`);
+        setToast(oneName ? `${nation.slot_key} isn't playable on this map.` : `${nation.slot_key} isn't on the bot's ${modeOption(state.mode)?.label ?? state.mode} list.`);
         return;
       }
       if (tab === "locks") {
@@ -328,7 +338,7 @@ export default function PresetMakerApp({
         };
       });
     },
-    [botByTag, state.mode, state.layout, tab, hidden, brush],
+    [botByTag, state.mode, state.layout, tab, hidden, brush, oneName],
   );
 
   const handleModeChange = (next: string) => {
@@ -615,6 +625,7 @@ export default function PresetMakerApp({
 
           {tab === "basics" && (
             <BasicsTab
+              modes={modes}
               state={state}
               update={update}
               onModeChange={handleModeChange}

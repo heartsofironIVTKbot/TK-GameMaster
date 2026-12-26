@@ -8,6 +8,7 @@ import { isStaffHere } from "@/lib/customMaps/staff";
 import { idsInUse } from "@/lib/mapEditions/liveEditions";
 import { LibraryRequestError } from "@/lib/modLibrary/libraryRequests";
 import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
+import { refreshModModes } from "@/lib/modModes/modModes";
 
 /**
  * POST   /api/custom-maps/<id>  — save a changed copy, which takes its place.
@@ -29,6 +30,7 @@ export async function POST(request: Request, { params }: Context) {
       guildId: user.guildId, category: "maps", action: "map_changed", actorId: user.id, actorName: user.name,
       summary: `${user.name} changed the map ${saved.name}`, details: { map_id: saved.id, before: id },
     });
+    if (saved.edition) await refreshModModes();
     after(() => tidyMaps(store, idsInUse).catch((error: unknown) => console.error("[custom-maps] tidying failed:", error)));
     return Response.json({ id: saved.id, older });
   });

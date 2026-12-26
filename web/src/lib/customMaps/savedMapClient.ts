@@ -8,6 +8,8 @@ import { mapAddress, shownAddress, type ListedMap, type SavedNation } from "./sa
 
 export interface SavedMaps {
   maps: ListedMap[];
+  /** Those of mods' game modes, for GameMaster's owner only. */
+  modeMaps: ListedMap[];
   /** Games on this server can be played on them. */
   playable: boolean;
 }

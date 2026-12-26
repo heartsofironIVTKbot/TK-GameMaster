@@ -23,6 +23,13 @@ export const MAP_MODS = {
 
 export type MapWithTrees = keyof typeof MAP_MODS;
 
+/** Maps that came without a game mode. Their mods bring one themselves, as
+ * every other main mod does (modModes). */
+const WITHOUT_MODE: ReadonlySet<string> = new Set<MapWithTrees>(["old_world_blues", "equestria", "lord_of_the_rings"]);
+
+/** Mods of the game modes that come with GameMaster. */
+export const MODS_WITH_MODE: ReadonlySet<string> = new Set(Object.entries(MAP_MODS).flatMap(([map, mods]) => (WITHOUT_MODE.has(map) ? [] : mods)));
+
 /** The start a map shows, where that isn't the mod's first choice. */
 export const MAP_STARTS: Partial<Record<MapWithTrees, string>> = {
   // The panels that came with the site show this one.

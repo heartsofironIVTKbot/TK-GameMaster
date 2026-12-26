@@ -9,6 +9,7 @@ import {
   MODE_CATALOG,
   MODE_CHANNEL_FIELDS,
   TICKET_CHANNEL_FIELDS,
+  baseModeOf,
   hasCasino,
   type Branch,
   type LinkEntry,
@@ -18,7 +19,7 @@ import {
 import { Spinner, Toggle } from "@/components/schedule/ui";
 import { useFixAction } from "./DashboardPanel";
 import { ChannelMultiPicker, ChannelPicker, RoleMultiPicker, RolePicker } from "./pickers";
-import { BRANCH_ICON, Callout, Card, Field, inputClass, issuesAt, type StepContext } from "./shared";
+import { BRANCH_ICON, Callout, Card, Field, inputClass, issuesAt, modModesOf, type StepContext } from "./shared";
 import { RuleNumber } from "./stepsStart";
 
 const enabledBranches = (ctx: StepContext) => BRANCHES.filter((branch) => ctx.draft.branches[branch].enabled);
@@ -502,6 +503,30 @@ function ModeCard({ ctx, modeKey }: { ctx: StepContext; modeKey: string }) {
   );
 }
 
+/** Modes that came with a mod: on, with the channels of another mode. */
+function ModModes({ ctx, branch }: { ctx: StepContext; branch: Branch }) {
+  const modes = modModesOf(ctx, branch);
+  const base = baseModeOf(ctx.draft, branch);
+  if (modes.length === 0) return null;
+  return (
+    <div className="space-y-3 gm-cut [--cut:12px] border border-ink-800 bg-ink-950/40 p-3">
+      <p className="text-[11px] text-ink-400">
+        {base
+          ? `Game modes that came with a mod. They use the channels, ping role and rules of ${base.label}.`
+          : `Game modes that came with a mod. They can be played once a mode above is on and has an announcement channel.`}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {modes.map(({ label }) => (
+          <Toggle
+            key={label} label={label} disabled={!base} checked={base !== null && !ctx.draft.mod_modes_off.includes(label)}
+            onChange={(checked) => ctx.update((s) => void (s.mod_modes_off = [...s.mod_modes_off.filter((other) => other !== label), ...(checked ? [] : [label])]))}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ModesStep({ ctx }: { ctx: StepContext }) {
   const branches = enabledBranches(ctx);
   return (
@@ -522,6 +547,7 @@ export function ModesStep({ ctx }: { ctx: StepContext }) {
           {modesOf(branch).map((mode) => (
             <ModeCard key={mode.key} ctx={ctx} modeKey={mode.key} />
           ))}
+          <ModModes ctx={ctx} branch={branch} />
         </div>
       ))}
       <p className="text-[11px] text-ink-500">

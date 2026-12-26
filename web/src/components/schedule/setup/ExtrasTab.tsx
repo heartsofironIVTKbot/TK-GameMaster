@@ -1,9 +1,10 @@
 "use client";
 
-import { BellRing, CircleOff, ClipboardCheck, Construction, Crosshair, Dices, Skull, Sparkles, Waves, type LucideIcon } from "lucide-react";
+import { BellRing, CircleOff, ClipboardCheck, Construction, Crosshair, Dices, Info, Skull, Sparkles, Waves, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import ResourceListEditor from "@/components/presets/ResourceListEditor";
 import { kindsOn, KNOWN_MODS } from "@/lib/modKinds";
+import { readModMode } from "@/lib/modModes/modMode";
 import { PRESET_LIMITS, type ModeDefaults } from "@/lib/presetTypes";
 import { ADD_ONS, HOME_ONLY_ADD_ONS, LOGGING_MODES, addOnLocked, addOnOption } from "@/lib/scheduleOptions";
 import type { HostOption } from "@/lib/scheduleTypes";
@@ -72,6 +73,12 @@ export default function ExtrasTab({
 
   return (
     <div className="space-y-3">
+      {(form.customMap || readModMode(form.mode)) && (
+        <p className="gm-cut flex gap-2.5 bg-sky-950/60 px-3 py-2.5 text-[12.5px] text-ink-300 shadow-[inset_3px_0_0_var(--color-sky-300)] [--cut:10px]">
+          <Info aria-hidden className="mt-px h-4 w-4 shrink-0 text-sky-300" strokeWidth={1.75} />
+          {homeServer ? "The Casino, drafts and Wanted games" : "Drafts and Wanted games"} don&apos;t work on this map yet.
+        </p>
+      )}
       <SectionCard icon={Sparkles} title="Special game mode" subtitle="Shown in purple on the calendar.">
         <div className="grid gap-1">
           {ADD_ONS.filter((addOn) => homeServer || !addOn.value || !HOME_ONLY_ADD_ONS.has(addOn.value)).map((addOn) => {

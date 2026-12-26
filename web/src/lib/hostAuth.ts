@@ -4,6 +4,7 @@ import { hostRanksOf, memberRoleIds } from "@/lib/playerProfile";
 import { getSession } from "@/lib/session";
 import { currentGuildId, hostServersOf, isHomeGuild } from "@/lib/currentGuild";
 import { settingsOf } from "@/lib/serverSettings";
+import { forPages, readModModes } from "@/lib/modModes/modModes";
 import { disabledModes, type ServerSettings } from "@/lib/serverSettingsTypes";
 import {
   DEMO_HOST,
@@ -23,7 +24,7 @@ import type { HostProfile, HostStatusResponse } from "@/lib/scheduleTypes";
 export async function getHostStatus(): Promise<HostStatusResponse> {
   if (isSchedulerDemo()) {
     const guildId = await currentGuildId();
-    const settings = await settingsOf(guildId);
+    const [settings, modes] = await Promise.all([settingsOf(guildId), readModModes()]);
     return {
       status: "ok",
       host: {
@@ -31,7 +32,8 @@ export async function getHostStatus(): Promise<HostStatusResponse> {
         guild_id: guildId,
         home_server: isHomeGuild(guildId),
         servers: await hostServersOf(DEMO_HOST.discord_id),
-        disabled_modes: disabledModes(settings),
+        disabled_modes: disabledModes(settings, modes),
+        mod_modes: forPages(modes),
         booking_days: bookingDays(settings, DEMO_HOST.is_staff, null),
       },
     };
@@ -48,7 +50,7 @@ export async function getHostStatus(): Promise<HostStatusResponse> {
     // Same rule as the bot's _can_rate_hosts(): staff rate both branches, a
     // Senior Host rates the branch they're Senior in (with Senior switched
     // off, a Full Host does: Full hosts then have Senior host powers).
-    const settings = await settingsOf(guildId);
+    const [settings, modes] = await Promise.all([settingsOf(guildId), readModModes()]);
     const ranks = entry.is_staff ? null : await hostRanksOf(await memberRoleIds(session.discord_id));
     const ratingRank = (branch: HostBranch) => {
       const config = settings?.branches[branch];
@@ -76,7 +78,8 @@ export async function getHostStatus(): Promise<HostStatusResponse> {
       can_rate_hosts: rateBranches.length > 0,
       rate_branches: rateBranches,
       branches,
-      disabled_modes: disabledModes(settings),
+      disabled_modes: disabledModes(settings, modes),
+      mod_modes: forPages(modes),
       booking_days: bookingDays(settings, entry.is_staff, ranks),
       guild_id: guildId,
       home_server: isHomeGuild(guildId),

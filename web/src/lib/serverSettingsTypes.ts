@@ -187,6 +187,9 @@ export interface ServerSettings {
   modes: Record<string, ModeSettings>;
   /** Per branch: every mode of the branch uses the same channels and ping role. */
   mode_sharing: Record<Branch, boolean>;
+  /** Labels of the modes that came with a mod and that this server doesn't
+   * play. The others are on, and use the channels of baseModeOf. */
+  mod_modes_off: string[];
   rules: Record<RuleKey, number>;
   features: {
     valor_merit: boolean;
@@ -407,6 +410,7 @@ export function defaultSettings(name = ""): ServerSettings {
     voice: perBranch(() => ({ after_category: null, before_category: null })),
     modes: Object.fromEntries(MODE_CATALOG.map((mode) => [mode.key, emptyMode(mode.key)])),
     mode_sharing: perBranch(() => false),
+    mod_modes_off: [],
     rules: { ...RULE_DEFAULTS },
     features: {
       valor_merit: true,
@@ -527,6 +531,8 @@ export function normalizeSettings(raw: unknown, name = ""): ServerSettings {
   }
   const sharing = obj(source.mode_sharing);
   for (const branch of BRANCHES) s.mode_sharing[branch] = Boolean(sharing[branch]);
+  const off = Array.isArray(source.mod_modes_off) ? source.mod_modes_off : [];
+  s.mod_modes_off = [...new Set(off.map((label) => String(label ?? "").trim().slice(0, 40)).filter(Boolean))].slice(0, 200);
   const rules = obj(source.rules);
   for (const field of RULE_FIELDS) {
     const rawValue = Number(rules[field.key] ?? RULE_DEFAULTS[field.key]);
@@ -759,10 +765,23 @@ export function settingsIssues(s: ServerSettings, snap: GuildSnapshot | null, bo
   return issues;
 }
 
+/** The mode whose channels and ping role a branch's modes from mods use: its
+ * first one that is on and has a channel to announce in (mirrors the bot's
+ * _mod_mode_base). */
+export const baseModeOf = (s: ServerSettings, branch: Branch) =>
+  MODE_CATALOG.find((mode) => mode.branch === branch && s.modes[mode.key]?.enabled && s.modes[mode.key].announcement_channel) ?? null;
+
 /** Modes that are off (their own switch or their branch's) — hidden on the calendar. */
-export function disabledModes(s: ServerSettings | null): string[] {
+export function disabledModes(s: ServerSettings | null, fromMods: readonly { value: string; label: string; category: string }[]): string[] {
   if (!s) return [];
-  return MODE_CATALOG.filter((mode) => !s.branches[mode.branch].enabled || !s.modes[mode.key]?.enabled).map((mode) => mode.key);
+  const isOff = ({ label, category }: { label: string; category: string }) => {
+    const branch: Branch = category === "Historical" ? "HIST" : "RP";
+    return !s.branches[branch].enabled || s.mod_modes_off.includes(label) || !baseModeOf(s, branch);
+  };
+  return [
+    ...MODE_CATALOG.filter((mode) => !s.branches[mode.branch].enabled || !s.modes[mode.key]?.enabled).map((mode) => mode.key),
+    ...fromMods.filter(isOff).map((mode) => mode.value),
+  ];
 }
 
 /** Steps that still have blocking problems. */
@@ -811,6 +830,8 @@ export interface ServerDetail {
   history: HistoryEntry[];
   /** The viewer's Discord id (the bot ignores its own "you" in staff lists). */
   viewer_id: string;
+  /** The game modes that came with a mod: on, unless in settings.mod_modes_off. */
+  mod_modes: { label: string; category: "Roleplay" | "Historical" }[];
 }
 
 export interface SaveSettingsBody {

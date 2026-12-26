@@ -29,9 +29,11 @@ import {
 import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { TankIcon } from "@/components/schedule/ModeIcon";
 import type {
+  Branch,
   CreateItemBody,
   GuildSnapshot,
   ServerAccess,
+  ServerDetail,
   ServerSettings,
   SettingsIssue,
   SnapshotChannel,
@@ -50,12 +52,16 @@ export interface StepContext {
   isHome: boolean;
   access: ServerAccess;
   setupDone: boolean;
+  modModes: ServerDetail["mod_modes"];
   /** A role / channel the bot just created: reload the snapshot so pickers show it. */
   refreshSnapshot: () => Promise<void>;
   goTo: (step: StepId) => void;
 }
 
 export { inviteUrl } from "@/lib/serverSettingsTypes";
+
+export const modModesOf = ({ modModes }: Pick<StepContext, "modModes">, branch: Branch) =>
+  modModes.filter(({ category }) => category === (branch === "HIST" ? "Historical" : "Roleplay"));
 
 export const inputClass = "gm-input w-full text-sm";
 
@@ -300,6 +306,7 @@ export function describeValue(value: unknown, snapshot: GuildSnapshot | null): s
 export function describePath(path: string): string {
   return path
     .replace(/^modes\./, "")
+    .replace(/^mod_modes_off$/, "Modes from mods that are off")
     .replace(/^branches\./, "")
     .replace(/\.ranks\./, " · ")
     .replace(/_/g, " ")

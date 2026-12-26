@@ -2,9 +2,9 @@
 
 import { Check, CircleAlert, Flag, History, TriangleAlert } from "lucide-react";
 import { useState } from "react";
-import { BRANCHES, MODE_CATALOG, RANKS, STEPS, type HistoryEntry, type StepId } from "@/lib/serverSettingsTypes";
+import { baseModeOf, BRANCHES, MODE_CATALOG, RANKS, STEPS, type HistoryEntry, type StepId } from "@/lib/serverSettingsTypes";
 import { Spinner } from "@/components/schedule/ui";
-import { Callout, Card, Rich, STEP_ICON, describePath, describeValue, roleById, type StepContext } from "./shared";
+import { Callout, Card, Rich, STEP_ICON, describePath, describeValue, modModesOf, roleById, type StepContext } from "./shared";
 
 function StepIssues({ ctx, step }: { ctx: StepContext; step: StepId }) {
   const issues = ctx.issues.filter((issue) => issue.step === step);
@@ -49,7 +49,10 @@ export function ReviewStep({
   const warnings = ctx.issues.filter((issue) => issue.level === "warning");
   const roleName = (id: string | null) => (id ? (roleById(snapshot, id)?.name ?? "deleted role") : "—");
   const branches = BRANCHES.filter((branch) => draft.branches[branch].enabled);
-  const modes = MODE_CATALOG.filter((mode) => draft.branches[mode.branch].enabled && draft.modes[mode.key]?.enabled);
+  const modes = [
+    ...MODE_CATALOG.filter((mode) => draft.branches[mode.branch].enabled && draft.modes[mode.key]?.enabled),
+    ...branches.flatMap((branch) => (baseModeOf(draft, branch) ? modModesOf(ctx, branch).filter(({ label }) => !draft.mod_modes_off.includes(label)) : [])),
+  ];
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">

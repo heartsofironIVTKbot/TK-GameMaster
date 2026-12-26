@@ -3,6 +3,7 @@ import { coHostsOf } from "@/lib/sealedMap";
 import crypto from "node:crypto";
 import type { RowDataPacket } from "mysql2";
 import { HOME_GUILD_ID, isHomeGuild } from "@/lib/currentGuild";
+import { readGameMap } from "@/lib/customMaps/gameMap";
 import { getPool } from "@/lib/db";
 import { buildLobbyDraft, type LobbyDraft } from "@/lib/draft";
 import { ironLegionRequired, ironLegionVerifyUrl, parseRequireIronLegion } from "@/lib/ironlegion";
@@ -296,9 +297,9 @@ async function buildSnapshot(threadId: string): Promise<LobbySnapshot> {
   const gameData = parseGameData(gameRow?.game_data);
   const draft = gameRow && gameData.is_draft ? await snapshotDraft(gameData, gameRow.mode, guildId) : null;
   const ironlegion = gameRow ? await snapshotIronLegion(gameData.require_ironlegion, guildId) : null;
-  // A custom map has its colours in its own drawing. Without them the map is just its usual self.
+  // A host's own map has its colours in its own drawing. Without them the map is just its usual self.
   const looks =
-    typeof gameData.preset_id === "string" && !gameData.custom_map
+    typeof gameData.preset_id === "string" && (!gameData.custom_map || readGameMap(gameData.custom_map)?.mode)
       ? await presetLooks(gameData.preset_id, guildId)
       : null;
   const layout = parsePresetData({ layout: gameData.nation_layout ?? null }).layout;

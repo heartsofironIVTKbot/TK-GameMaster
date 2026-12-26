@@ -2,16 +2,18 @@ import { after, connection } from "next/server";
 import { recordAudit } from "@/lib/auditLog";
 import { getSavedMaps } from "@/lib/customMaps/savedMapStore";
 import { statesOf } from "@/lib/mapEditions/editions";
-import { editionsChanged, leases } from "@/lib/mapEditions/liveEditions";
-import { acceptVersion, decideOn, isBlocked, LibraryRequestError, readWorkshopId, tidyLibrary } from "@/lib/modLibrary/libraryRequests";
+import { leases } from "@/lib/mapEditions/liveEditions";
+import { upToDate } from "@/lib/modLibrary/decisions";
+import { acceptVersion, isBlocked, LibraryRequestError, readWorkshopId, tidyLibrary } from "@/lib/modLibrary/libraryRequests";
 import type { SteamAnswer } from "@/lib/modLibrary/libraryReview";
 import { libraryRoute } from "@/lib/modLibrary/libraryRoute";
-import type { LibraryStore } from "@/lib/modLibrary/libraryStore";
 import { writeLibraryTable } from "@/lib/modLibrary/libraryTable";
 import { groupVersions, LIBRARY_VERSION, listed, packSize, requestsIn, sizeOf, type LibraryVersion, type OwnersView } from "@/lib/modLibrary/libraryTypes";
 import { readDecisions, settleReviews } from "@/lib/modLibrary/reviewTable";
 import { undo } from "@/lib/modLibrary/libraryReview";
 import { fetchSteamMods } from "@/lib/modLibrary/steamUpdates";
+import { modeStatesOf } from "@/lib/modModes/modeMaps";
+import { branchesOfMods, refreshModModes } from "@/lib/modModes/modModes";
 import { TtlCache } from "@/lib/ttlCache";
 
 /**
@@ -24,18 +26,6 @@ import { TtlCache } from "@/lib/ttlCache";
 const steamMods = new TtlCache<Awaited<ReturnType<typeof fetchSteamMods>>>(10 * 60 * 1000, 20);
 const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 const about = ({ fingerprint, workshopId }: LibraryVersion) => ({ fingerprint, workshop_id: workshopId });
-
-/** The versions, with everything the owner decided in Discord done. */
-async function upToDate(store: LibraryStore): Promise<LibraryVersion[]> {
-  const versions = await store.versions();
-  const decisions = await readDecisions(versions);
-  if (decisions.length === 0) return versions;
-  for (const { id, approve } of decisions) await decideOn(store, id, approve).catch(() => {}); // Another visit was quicker.
-  const decided = await store.versions();
-  await settleReviews(versions, decided);
-  editionsChanged();
-  return decided;
-}
 
 /** Pages from before an update of the library's rules don't compare a mod
  * with Steam's, and would show pictures from the wrong place. */
@@ -56,8 +46,13 @@ export async function GET(request: Request) {
     const owner: OwnersView | undefined = user.isOwner
       ? { requests: requestsIn(versions), undoable: mods.flatMap(({ key }) => (undo(versions, key).length > 0 ? key : [])), blocked: await store.blocked() }
       : undefined;
-    const maps = statesOf((await getSavedMaps()?.all()) ?? [], versions, leases);
-    return Response.json({ mods, maps, mayMake: user.doubt === null && !(await isBlocked(store, user)), as: user.as, ...(owner && { owner }) }, { headers: { "Cache-Control": "no-store" } });
+    const saved = (await getSavedMaps()?.all()) ?? [];
+    const maps = statesOf(saved, versions, leases);
+    // Before the page asks which branch each is in.
+    await refreshModModes(versions);
+    const branches = await branchesOfMods().catch(() => new Map<string, null>());
+    const modes = modeStatesOf(saved, versions, leases, user.guildId).map((mode) => ({ ...mode, branch: branches.get(mode.map.slice("mod-".length)) }));
+    return Response.json({ mods, maps, modes, mayMake: user.doubt === null && !(await isBlocked(store, user)), as: user.as, ...(owner && { owner }) }, { headers: { "Cache-Control": "no-store" } });
   });
 }
 
@@ -96,7 +91,9 @@ export async function POST(request: Request) {
           });
         }
       }
-      await writeLibraryTable(await store.versions());
+      const now = await store.versions();
+      await writeLibraryTable(now);
+      await refreshModModes(now);
     });
     const isLive = waiting === null;
     return Response.json({ version: listed(version), waiting: waiting && { reasons: waiting.reasons, onlyHere: waiting.onlyHere === true }, isLive });

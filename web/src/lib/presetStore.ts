@@ -5,6 +5,10 @@ import officialJson from "@/data/officialPresets.json";
 import { getPool } from "@/lib/db";
 import { demoModerationOptions } from "@/lib/databaseDemo";
 import { readLook, type PresetGroupLook } from "@/lib/nationColors";
+import { nationLists } from "@/lib/customMaps/gameMap";
+import { readModMode } from "@/lib/modModes/modMode";
+import { findModMode, readModModes, type FullModMode } from "@/lib/modModes/modModes";
+import { withNamesNow } from "@/lib/modModes/newNames";
 import { moderationOptions } from "@/lib/playerIndex";
 import {
   PRESET_LIMITS,
@@ -360,11 +364,17 @@ function fromRow(row: PresetRow): StoredPreset {
   };
 }
 
+/** A preset for a mod's mode, with its nations called as they are now. */
+async function withModeNames<T extends Pick<StoredPreset, "mode" | "data">>(row: T): Promise<T> {
+  const mode = readModMode(row.mode) && (await findModMode(row.mode));
+  return mode ? { ...row, data: withNamesNow(row.data, mode.game, mode.former) } : row;
+}
+
 async function query(sql: string, params: unknown[]): Promise<StoredPreset[]> {
   await ensureTable();
   try {
     const [rows] = await getPool().query<PresetRow[]>(sql, params);
-    return rows.map(fromRow);
+    return await Promise.all(rows.map(fromRow).map(withModeNames));
   } catch (error) {
     rethrow(error);
   }
@@ -736,13 +746,27 @@ function modeDefaultsFrom(
   };
 }
 
+/** The same for a mode that came with a mod: its nations are its map's, its
+ * rules those of the branch's own mode (the bot's _announce_base_mode). */
+function defaultsOfModMode({ game, label, link, category }: FullModMode, options: Awaited<ReturnType<typeof moderationOptions>>): ModeDefaults {
+  const { majors, minors } = nationLists(game);
+  const groups = [{ name: "Majors", nations: majors }, { name: "Minors", nations: minors }].filter(({ nations }) => nations.length > 0);
+  return {
+    groups: groups.map(({ name, nations }) => ({ name, tiers: [{ label: null, nations: [...nations] }] })),
+    majors, minors,
+    mods: [{ name: label, link }],
+    rules: options?.mode_resources?.[category === "Historical" ? "Historical (Vanilla)" : "Roleplay"]?.rules ?? [],
+  };
+}
+
 /** Each mode's whole map (its standard groups), nations, rules and mods (from the bot), on a server. */
 export async function getPresetDefaults(modes: string[], guildId?: string): Promise<PresetDefaults> {
   const guild = guildId ?? (await currentGuildId());
-  const options = await moderationOptions(guild).catch(() => null);
+  const [options, fromMods] = await Promise.all([moderationOptions(guild).catch(() => null), readModModes()]);
   const out: PresetDefaults["modes"] = {};
   for (const mode of modes) {
-    const defaults = modeDefaultsFrom(options, mode);
+    const own = fromMods.find((entry) => entry.value === mode);
+    const defaults = own ? defaultsOfModMode(own, options) : modeDefaultsFrom(options, mode);
     if (defaults) out[mode] = defaults;
   }
   return {
@@ -757,6 +781,8 @@ export async function getPresetDefaults(modes: string[], guildId?: string): Prom
 
 /** The mode's nation names (to check a preset against), or null when unknown. */
 export async function modeNationNames(mode: string, guildId?: string): Promise<string[] | null> {
+  const own = await findModMode(mode);
+  if (own) return own.game.nations;
   const lists = (await moderationOptions(guildId).catch(() => null))?.mode_nations?.[mode];
   return lists ? [...lists.majors, ...lists.minors] : null;
 }
@@ -833,8 +859,8 @@ const lastLooks = new Map<string, PresetLooks | null>();
  * live map waits for it. */
 async function readForLooks(id: string): Promise<Pick<StoredPreset, "guild_id" | "shared" | "data"> | null> {
   if (isSchedulerDemo()) return demoStore.get(id);
-  const [rows] = await getPool().query<PresetRow[]>("SELECT CAST(guild_id AS CHAR) AS guild_id, shared, data FROM game_presets WHERE preset_id = ?", [id]);
-  return rows[0] ? { guild_id: String(rows[0].guild_id), shared: Boolean(rows[0].shared), data: parsePresetData(rows[0].data) } : null;
+  const [[row]] = await getPool().query<PresetRow[]>("SELECT CAST(guild_id AS CHAR) AS guild_id, shared, mode, data FROM game_presets WHERE preset_id = ?", [id]);
+  return row ? withModeNames({ guild_id: String(row.guild_id), shared: Boolean(row.shared), mode: row.mode, data: parsePresetData(row.data) }) : null;
 }
 
 /**

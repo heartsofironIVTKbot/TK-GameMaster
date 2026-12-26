@@ -1,5 +1,7 @@
 // The page's side of the mod library: see what is in it, and send files to it.
 import type { MapState } from "../mapEditions/editionTypes.ts";
+import type { ModeMapState } from "../modModes/modeMaps.ts";
+import type { ModeCategory } from "../modModes/modMode.ts";
 import { LIBRARY_VERSION, type LibraryMod, type ListedVersion, type OwnersView, type SteamFind, type SteamMod } from "./libraryTypes.ts";
 
 const TRIES = 3;
@@ -29,6 +31,10 @@ export interface LibraryView {
   mods: LibraryMod[];
   /** How the built-in maps stand. */
   maps: MapState[];
+  /** The mods that are a game mode of their own, and how their maps stand.
+   * `branch`: whose hosts it is for; null: the owner took it off; not there:
+   * it is new. */
+  modes: (ModeMapState & { branch?: ModeCategory | null })[];
   /** This person's server may update them for everyone. */
   mayMake: boolean;
   /** Only for GameMaster's owner. */
@@ -65,6 +71,7 @@ export type OwnersAction =
   | { action: "approve" | "decline"; id: string }
   | { action: "undo"; key: string }
   | { action: "parent"; key: string; parent: string | null }
+  | { action: "mode"; key: string; branch: ModeCategory | null }
   | { action: "block" | "unblock"; id: string; name: string };
 
 export async function askAsOwner(action: OwnersAction): Promise<void> {

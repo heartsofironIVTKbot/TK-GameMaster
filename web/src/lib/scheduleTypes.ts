@@ -3,6 +3,7 @@ import type { HostBranch } from "@/lib/hostBranches";
 import type { GameMessageProgress } from "@/lib/messageTypes";
 import type { ModerationOutcome } from "@/lib/moderationTypes";
 import type { GameMap } from "@/lib/customMaps/gameMap";
+import type { ModMode } from "@/lib/modModes/modMode";
 import type { PresetGroup, ResourceEntry } from "@/lib/presetTypes";
 import type { RoleScanResult } from "@/lib/roleScanTypes";
 import type { LockLevel, LoggingMode } from "@/lib/scheduleOptions";
@@ -25,6 +26,8 @@ export interface HostProfile {
   branches: HostBranch[];
   /** Game modes the server turned off in its settings (hidden on the calendar). */
   disabled_modes: string[];
+  /** The game modes that came with a mod (docs/mod-modes.md). */
+  mod_modes: ModMode[];
   /**
    * How far ahead they may schedule, per branch, in days (null in a branch = no limit).
    * null = the weekly window: the server doesn't limit by rank (lib/bookingWindow.ts).

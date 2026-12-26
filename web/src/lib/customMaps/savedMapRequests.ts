@@ -6,6 +6,7 @@ import type { LibraryStore } from "../modLibrary/libraryStore.ts";
 import { packsBehind, PART_SIZE, type LibraryPerson } from "../modLibrary/libraryTypes.ts";
 import { MAP_ID } from "./gameMap.ts";
 import type { MapCollection } from "../mapReader/customMap.ts";
+import { isModeMap } from "../mapEditions/editionTypes.ts";
 import { mapAddress, PICTURES_NAME, readContents, readSavedMap, SavedMapError, type ListedMap, type SavedMap } from "./savedMap.ts";
 import type { SavedMapStore, StoredFile } from "./savedMapStore.ts";
 import { readTreeLine, TREES_NAME } from "./savedTrees.ts";
@@ -22,7 +23,7 @@ export const DRAWING_SIZE = 12e6;
 const UNPACKED_SIZE = 80e6;
 /** One file of focus trees, unpacked: a browser starts another after 8 MB. */
 const TREES_SIZE = 24e6;
-/** A removed map stays this long for the games that are played on it. */
+/** A removed or replaced map stays this long for the games that are played on it. */
 const KEEP_REMOVED = 60 * DAY;
 /** Of each built-in map: the newest, and what an undo goes back to. */
 const KEEP_EDITIONS = 3;
@@ -37,6 +38,8 @@ export interface MapUser {
   guildId: string;
   /** Host Management there. */
   isStaff: boolean;
+  /** GameMaster's owner, whose the maps of mods' game modes are. */
+  isOwner?: boolean;
 }
 
 const refuse = (status: number, message: string): never => {
@@ -107,6 +110,9 @@ export async function acceptMap(store: SavedMapStore, library: Pick<LibraryStore
  * and still on it, or changed or removed by someone in the meantime. */
 export type OlderMap = "replaced" | "stays" | "gone";
 
+/** The map of a mod's game mode, for someone who may change it. */
+const isOwnersMode = (saved: SavedMap, person: MapUser) => person.isOwner === true && saved.edition !== undefined && isModeMap(saved.edition.map);
+
 /** A saved map with other names, colors, water or playable nations. Games are
  * played on the one there is, so this is a copy that takes its place on the
  * list, for the same hosts. It is made here: only what changed is sent, and the
@@ -115,12 +121,13 @@ export async function changeMap(
   store: SavedMapStore, person: MapUser & LibraryPerson, guildIds: readonly string[], id: string, sent: unknown, newId: string, now = Date.now(),
 ): Promise<{ saved: SavedMap; older: OlderMap }> {
   const old = await store.find(id);
-  if (!old || old.edition || !maySee(old, person, guildIds)) return refuse(404, "This map is gone.");
+  const ofMode = old !== null && isOwnersMode(old, person);
+  if (!old || (!ofMode && (old.edition || !maySee(old, person, guildIds)))) return refuse(404, "This map is gone.");
   const [drawing, contents] = await Promise.all([store.text(id, "map"), store.text(id, "nations")]);
   if (!drawing || !contents) return refuse(404, "This map is gone.");
   const { name, nations, water } = (sent ?? {}) as Record<string, unknown>;
   const map = JSON.parse(drawing) as MapCollection;
-  const replaces = !old.removedAt && mayRemove(old, person);
+  const replaces = !old.removedAt && (ofMode || mayRemove(old, person));
   const before = new Map(old.nations.map((nation) => [nation.tag, nation]));
   const gameColors = new Map(map.features.map(({ properties: { tag, color } }) => [tag, before.get(tag)?.gameColor ?? color]));
   const saved = await refused(async (): Promise<SavedMap> => {
@@ -129,7 +136,7 @@ export async function changeMap(
       { id: person.id, name: person.name, guildId: replaces ? old.addedBy.guildId : person.guildId }, now,
     );
     return {
-      ...read, ...(old.trees && { trees: old.trees, icons: old.icons }), partsOf: old.partsOf ?? old.id,
+      ...read, ...(old.trees && { trees: old.trees, icons: old.icons }), ...(old.edition && { edition: old.edition }), partsOf: old.partsOf ?? old.id,
       nations: read.nations.map(({ tag, name: called, playable, major, color }) => {
         const was = before.get(tag);
         const gameName = was?.gameName ?? was?.name;
@@ -144,6 +151,8 @@ export async function changeMap(
   }, saved));
   await checkRoom(store, (stored) => stored.filter((file) => file.id === id && !PICTURES_NAME.test(file.name) && !TREES_NAME.test(file.name)).reduce((sum, file) => sum + file.size, 0));
   await store.save(saved, { map: files.map, nations: files.scenario });
+  // Of a mode's maps the newest counts.
+  if (ofMode) return { saved, older: "replaced" };
   if (!replaces) return { saved, older: old.removedAt ? "gone" : "stays" };
   // The copy is safe by now: at worst both are on the list.
   const older = await store.relabel({ ...old, removedAt: now }).then((): OlderMap => "replaced", (error: unknown): OlderMap => {
@@ -189,6 +198,10 @@ const mayRemove = (saved: SavedMap, person: MapUser) => saved.addedBy.id === per
 /** Hosts of the server it was saved on, and its own maker. */
 const maySee = (saved: SavedMap, person: MapUser, guildIds: readonly string[]) => guildIds.includes(saved.addedBy.guildId) || saved.addedBy.id === person.id;
 
+/** The maps of mods' game modes, for GameMaster's owner to change. */
+export const listedModeMaps = (maps: Iterable<SavedMap>): ListedMap[] =>
+  [...maps].map(({ id, name, date, mods, nations, water, addedAt, addedBy }) => ({ id, name, date, mods, nations, ...(water && { water }), addedAt, addedBy: addedBy.name, removable: false }));
+
 /** Maps a host can use: those saved on any server they host on. */
 export async function mapsFor(store: SavedMapStore, person: MapUser, guildIds: readonly string[]): Promise<ListedMap[]> {
   return (await store.all())
@@ -223,7 +236,8 @@ export async function tidyMaps(store: SavedMapStore, inUse: (maps: readonly Save
     const alike = editions.filter((other) => other.edition!.map === saved.edition!.map && !other.removedAt === !saved.removedAt);
     const place = alike.indexOf(saved);
     if (shown.has(saved.id) || place < (saved.removedAt ? KEEP_UNDONE : KEEP_EDITIONS)) return false;
-    return now - (saved.removedAt ?? alike[place - 1].addedAt) > OPEN_PAGES;
+    // Games are played on a mode's map, and keep the one they were scheduled with.
+    return now - (saved.removedAt ?? alike[place - 1].addedAt) > (isModeMap(saved.edition!.map) ? KEEP_REMOVED : OPEN_PAGES);
   };
   const old = maps.filter((saved) => (saved.edition ? isOldEdition(saved) : saved.removedAt && now - saved.removedAt > KEEP_REMOVED)).map((saved) => saved.id);
   const left = (await store.stored()).filter((file) => !known.has(file.id) && now - file.putAt > DAY).map((file) => file.id);

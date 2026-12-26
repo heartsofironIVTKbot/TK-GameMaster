@@ -922,6 +922,24 @@ CREATE TABLE IF NOT EXISTS game_presets (
 """
 
 
+# Game modes that came with a mod (docs/mod-modes.md): every main mod
+# GameMaster's owner approved is one, with a map of its own. The website keeps
+# this table and sends each game its map; the bot reads what a mode is called,
+# its mod and whether it can still be picked. DDL identical to modModes.ts.
+_MOD_MODES_DDL = """
+CREATE TABLE IF NOT EXISTS mod_modes (
+    mode VARCHAR(64) NOT NULL PRIMARY KEY,
+    mod_key VARCHAR(12) NOT NULL,
+    label VARCHAR(40) NOT NULL,
+    link VARCHAR(200) NOT NULL,
+    listed TINYINT(1) NOT NULL DEFAULT 1,
+    map MEDIUMTEXT NULL,
+    added_at BIGINT NOT NULL,
+    INDEX idx_mod_modes_key (mod_key)
+)
+"""
+
+
 # VIPs given on every server running this bot (they share the database):
 # one row per grant. status: active | pending (a Highly Trusted VIP from
 # another server waiting for this server's approval) | removed | declined.
@@ -1824,6 +1842,8 @@ def _ensure_users_schema_mysql() -> list[str]:
         cursor.execute(_ATTENDANCE_EVENTS_DDL)
         # Web Presets page (game mode presets).
         cursor.execute(_GAME_PRESETS_DDL)
+        # Game modes that came with a mod.
+        cursor.execute(_MOD_MODES_DDL)
         # VIP grants shared by every server (web Database page).
         cursor.execute(_VIP_GRANTS_DDL)
         # Host → member messages (web Database page, formerly /dm).
@@ -2821,8 +2841,20 @@ WEB_GAME_MAX_RULES = 5
 WEB_SCHEDULE_MAX_RULES = 4
 
 
+# {"Roleplay (Old World Blues)": {"label", "link", "listed"}}, from mod_modes
+# (_load_mod_modes). Also those taken off since: games were played on them.
+_MOD_MODES: dict[str, dict] = {}
+
+
+def _mod_mode(mode) -> dict | None:
+    """What is known about a mode that came with a mod. None: it is one of GameMaster's own."""
+    return _MOD_MODES.get(str(mode or ""))
+
+
 def _announce_base_mode(mode: str) -> str:
     """The MODE_CONFIG key whose rules channel and standard rulesets a game uses."""
+    if _mod_mode(mode):
+        return "Historical" if mode.startswith("Historical") else "Roleplay"
     if "Kaiserreich" in mode:
         return "Kaiserreich (FFA)"
     if "Roleplay" in mode:
@@ -9541,6 +9573,10 @@ KAISERREICH_REGIONS = {
 
 def get_mapped_mode(mode: str) -> str:
     if not mode: return "Roleplay"
+
+    # A mod's own mode is only like its branch, whatever its name has in it.
+    if _mod_mode(mode):
+        return "Historical (Vanilla)" if mode.startswith("Historical") else "Roleplay"
 
     # --- MOD-SPECIFIC MAPPINGS ---
     if "Novum Vexillum" in mode:
@@ -20311,6 +20347,9 @@ def _ai_is_historical(mode: str) -> bool:
 
 def _ai_mode_note(mode: str) -> str:
     text = str(mode or "").lower()
+    mod = _mod_mode(mode)
+    if mod and not _ai_is_historical(text):
+        return f"{mod['label']}: a mod with its own world, nations and focus trees."
     if _ai_is_historical(text):
         return "A historical game: nations broadly follow their real history."
     for keys, note in _AI_MODE_NOTES:
@@ -21913,11 +21952,17 @@ MODE_THREAD_LABELS = {
 }
 
 
+def _mode_label(mode) -> str:
+    """A mode as people know it."""
+    mod = _mod_mode(mode)
+    return mod["label"] if mod else MODE_THREAD_LABELS.get(mode, mode)
+
+
 def _game_log_thread_name(game: dict, key) -> str:
     ts = int(game.get("game_started_at") or game.get("start_timestamp") or time.time())
     date = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).strftime("%d.%m.%Y")
     mode = str(game.get("mode") or "Game")
-    return f"{date} · {MODE_THREAD_LABELS.get(mode, mode)} · #{key}"[:100]
+    return f"{date} · {_mode_label(mode)} · #{key}"[:100]
 
 
 async def _open_game_log_thread(game_key, game: dict):
@@ -21937,7 +21982,7 @@ async def _open_game_log_thread(game_key, game: dict):
     stable = _attendance_stable_id(game, game_key)
     mode = str(game.get("mode") or "Game")
     embed = discord.Embed(
-        title=f"🎮 {MODE_THREAD_LABELS.get(mode, mode)} · {_game_log_thread_name(game, game_key).split(' · ')[0]}",
+        title=f"🎮 {_mode_label(mode)} · {_game_log_thread_name(game, game_key).split(' · ')[0]}",
         color=EmbedColor.INFO,
         description=(
             "Manage this game on the website: its attendance, chat log and AI analysis, and the rewards to give.\n"
@@ -24801,7 +24846,9 @@ def get_mod_context(mode_input):
     # Normalize input
     mode = "Roleplay" # Default
     if mode_input:
-        if "Historical" in mode_input or "TFB" in mode_input or "Oak" in mode_input: mode = "Historical"
+        # What it starts with counts: "Roleplay (Hearts of Oak 3)" is a mod's own mode.
+        if mode_input.startswith("Roleplay"): mode = "Roleplay"
+        elif "Historical" in mode_input or "TFB" in mode_input or "Oak" in mode_input: mode = "Historical"
         elif "Roleplay" in mode_input: mode = "Roleplay"
 
     # Define Contexts
@@ -25502,8 +25549,11 @@ async def publish_web_moderation_options() -> None:
             "minors": sorted(n for n in all_nations if n not in major_set),
         }
     # Every mode's nation names (the Games page's nation lock and late join).
+    # A mod's mode has those of its map: the website knows them (presetStore.ts).
     options["mode_nations"] = {}
     for mode_name in MODE_CONFIG:
+        if _mod_mode(mode_name):
+            continue
         try:
             all_nations, majors = _get_mode_nation_data(mode_name)
         except Exception as e:
@@ -25519,10 +25569,11 @@ async def publish_web_moderation_options() -> None:
     options["mode_resources"] = {}
     for mode_name in MODE_CONFIG:
         try:
-            options["mode_layouts"][mode_name] = [
-                {"name": str(category), "tiers": [{"label": sub, "nations": list(nations)} for sub, nations in subs]}
-                for category, subs in _get_archive_layout(mode_name)
-            ]
+            if not _mod_mode(mode_name):
+                options["mode_layouts"][mode_name] = [
+                    {"name": str(category), "tiers": [{"label": sub, "nations": list(nations)} for sub, nations in subs]}
+                    for category, subs in _get_archive_layout(mode_name)
+                ]
             options["mode_resources"][mode_name] = {
                 "mods": _default_resource_entries(mode_name, "mods"),
                 "rules": _default_resource_entries(mode_name, "rules"),
@@ -30545,6 +30596,8 @@ def _web_parse_nation_layout(raw, mode: str):
             nations = []
             for raw_name in tier.get("nations") or []:
                 match = valid.get(str(raw_name or "").strip().lower())
+                if match is None and isinstance(mode, CustomMapMode):
+                    continue  # An update of the mod took it off the map.
                 if match is None:
                     return None, [], f"❌ '{str(raw_name)[:60]}' isn't a nation in {mode}."
                 if match in seen:
@@ -30561,17 +30614,19 @@ def _web_parse_nation_layout(raw, mode: str):
     return layout, [n for n in all_nations if n not in playable], None
 
 
-def _web_parse_custom_map(raw):
-    """The map a game is played on, when it isn't its mode's own: the website
+def _web_parse_custom_map(raw, mode: str = ""):
+    """The map a game is played on, when the bot doesn't know it: one a host
+    made, or the one that comes with a mod's mode ("mode" says so). The website
     fills this in from the saved map (web/src/lib/customMaps/gameMap.ts).
-    Returns ({id, name, nations, tags, majors} | None, nations on it that
-    can't be played, error)."""
+    Returns ({id, name, nations, tags, majors[, mode]} | None, nations on it
+    that can't be played, error)."""
     if raw in (None, ""):
         return None, [], None
-    if cur_gid() not in CUSTOM_MAPS_GUILD_IDS:
-        return None, [], "❌ Custom maps aren't available on this server yet."
     if not isinstance(raw, dict):
         return None, [], "❌ Invalid custom map."
+    of_mode = {"mode": mode} if raw.get("mode") == mode and _mod_mode(mode) else {}
+    if not of_mode and cur_gid() not in CUSTOM_MAPS_GUILD_IDS:
+        return None, [], "❌ Custom maps aren't available on this server yet."
     map_id = str(raw.get("id") or "").strip().lower()
     name = str(raw.get("name") or "").strip()[:60]
     nations, tags, majors, hidden = (raw.get(key) or [] for key in ("nations", "tags", "majors", "not_playable"))
@@ -30595,7 +30650,7 @@ def _web_parse_custom_map(raw):
     majors = [str(nation or "").strip() for nation in majors]
     if any(nation not in known for nation in majors) or len(set(majors)) != len(majors):
         return None, [], "❌ This custom map's majors aren't all on it."
-    return {"id": map_id, "name": name, "nations": nations, "tags": [str(tag) for tag in tags], "majors": majors}, hidden, None
+    return {"id": map_id, "name": name, "nations": nations, "tags": [str(tag) for tag in tags], "majors": majors, **of_mode}, hidden, None
 
 
 def _web_parse_draft(raw, mode: str, add_on, nation_layout):
@@ -30840,8 +30895,10 @@ async def _build_web_schedule_fields(payload: dict, keep_day: tuple | None = Non
     of the slot being edited: a staff lock added after booking never blocks
     edits that keep the game on that day."""
     mode = str(payload.get("mode") or "").strip()
-    if mode not in _WEB_SCHEDULE_MODE_VALUES:
-        return None, f"❌ Unknown game mode: {mode or '(none)'}."
+    if mode not in _WEB_SCHEDULE_MODE_VALUES and not _mod_mode(mode):
+        await _load_mod_modes()  # Its mod may have been approved a moment ago.
+        if not _mod_mode(mode):
+            return None, f"❌ Unknown game mode: {mode or '(none)'}."
 
     now = int(time.time())
     time_fields, err = _web_time_fields(payload, now)
@@ -30924,9 +30981,11 @@ async def _build_web_schedule_fields(payload: dict, keep_day: tuple | None = Non
         return None, lock_err
 
     # The game's own map (Custom maps page): its nations replace the mode's.
-    custom_map, map_not_playable, err = _web_parse_custom_map(payload.get("custom_map"))
+    custom_map, map_not_playable, err = _web_parse_custom_map(payload.get("custom_map"), mode)
     if err:
         return None, err
+    if _mod_mode(mode) and not custom_map:
+        return None, "❌ This game mode has no map right now: pick another one."
     if custom_map:
         blocked = (
             "the Casino" if add_on in HOME_ONLY_ADDONS
@@ -30939,15 +30998,16 @@ async def _build_web_schedule_fields(payload: dict, keep_day: tuple | None = Non
             return None, f"❌ A custom map can't be used with {blocked} yet."
 
     # Game mode preset (Presets page): its own nation groups, rules and mods.
-    # A custom map brings its own groups.
+    # A host's own map brings its own groups; on a mode's own map a preset's count.
     nation_layout, not_playable, layout_err = _web_parse_nation_layout(
-        None if custom_map else payload.get("nation_layout"), mode
+        None if custom_map and "mode" not in custom_map else payload.get("nation_layout"),
+        _nation_mode({"custom_map": custom_map}, mode),
     )
     if layout_err:
         return None, layout_err
     if custom_map:
-        nation_layout = _custom_map_groups(custom_map)
-        not_playable = map_not_playable
+        nation_layout = nation_layout or _custom_map_groups(custom_map)
+        not_playable = [*map_not_playable, *not_playable]
         known = set(custom_map["nations"])
         nation_locks = [{**group, "nations": [n for n in group["nations"] if n in known]} for group in nation_locks]
         nation_locks = [group for group in nation_locks if group["nations"]]
@@ -34597,7 +34657,7 @@ async def _roster_notify_player(member, game: dict, game_key, actor, *, title: s
     embed = discord.Embed(title=title, description=text, color=color)
     ts = int((game or {}).get("start_timestamp") or 0)
     when = f" · <t:{ts}:F>" if ts > 0 else ""
-    embed.add_field(name="Game", value=f"{MODE_THREAD_LABELS.get(mode, mode)}{when}", inline=False)
+    embed.add_field(name="Game", value=f"{_mode_label(mode)}{when}", inline=False)
     who = getattr(actor, "display_name", None)
     if yourself:
         embed.set_footer(text="Changed by you with the Host Tool")
@@ -34805,7 +34865,7 @@ async def _casino_dm_link(target, game: dict, actor, *, title: str, text: str, u
     )
     ts = int(game.get("start_timestamp") or 0)
     when = f" · <t:{ts}:F>" if ts > 0 else ""
-    embed.add_field(name="Game", value=f"{MODE_THREAD_LABELS.get(mode, mode)}{when}", inline=False)
+    embed.add_field(name="Game", value=f"{_mode_label(mode)}{when}", inline=False)
     who = getattr(actor, "display_name", None)
     if who:
         embed.set_footer(text=f"From {who} with the Host Tool")
@@ -35294,7 +35354,7 @@ async def _process_web_casino_emergency_unreserve(req: dict):
         embed.add_field(name="Their reason", value=reason, inline=False)
         embed.add_field(
             name="Game",
-            value=f"{MODE_THREAD_LABELS.get(mode, mode)}" + (f" · <t:{ts}:F>" if ts > 0 else ""),
+            value=f"{_mode_label(mode)}" + (f" · <t:{ts}:F>" if ts > 0 else ""),
             inline=False,
         )
         embed.set_footer(text="They can't roll again. To bring them back, add them with the Host Tool on the map.")
@@ -37018,6 +37078,8 @@ def _default_guild_settings(name: str = "") -> dict:
         },
         # Per branch: every mode of the branch uses the same channels and ping role.
         "mode_sharing": {b: False for b in SETTINGS_BRANCHES},
+        # Labels of the modes from mods this server doesn't play (_apply_mod_modes).
+        "mod_modes_off": [],
         "rules": dict(SETTINGS_RULE_DEFAULTS),
         "features": {
             "valor_merit": True, "daily_role_check": True, "vip_auto_carry_over": True,
@@ -37164,6 +37226,9 @@ def _normalize_guild_settings(raw, name: str = "") -> dict:
             )
     sharing = section("mode_sharing")
     s["mode_sharing"] = {b: bool(sharing.get(b, False)) for b in SETTINGS_BRANCHES}
+    off = raw.get("mod_modes_off")
+    labels = [str(label or "").strip()[:40] for label in (off if isinstance(off, list) else [])]
+    s["mod_modes_off"] = list(dict.fromkeys(label for label in labels if label))[:200]
     rules = section("rules")
     for key, default in SETTINGS_RULE_DEFAULTS.items():
         low, high = SETTINGS_RULE_LIMITS[key]
@@ -37402,6 +37467,62 @@ def _apply_settings(rt: GuildRuntime, settings: dict) -> None:
     sc["HOSTING_SUCCESS_MIN_AVG"] = float(rules["hosting_success_avg"])
     d["SERVER_FEATURES"].update(s["features"])
     rt.settings = s
+    _apply_mod_modes(rt)
+
+
+def _mod_mode_base(rt: GuildRuntime, branch: str) -> str | None:
+    """The mode whose channels and ping role a branch's modes from mods use: its
+    first one that is on and has a channel to announce in (the website's baseModeOf)."""
+    config = rt.dicts["MODE_CONFIG"]
+    return next((
+        key for key, b in BUILTIN_MODES
+        if b == branch and (config.get(key) or {}).get("enabled") and config[key].get("announcement_channel_id")
+    ), None)
+
+
+def _apply_mod_modes(rt: GuildRuntime) -> None:
+    """Give a server the modes that came with a mod: on, unless it or
+    GameMaster's owner turned them off."""
+    s = rt.settings
+    if not s:
+        return
+    config = rt.dicts["MODE_CONFIG"]
+    for mode, mod in _MOD_MODES.items():
+        branch = "HIST" if mode.startswith("Historical") else "RP"
+        base = _mod_mode_base(rt, branch)
+        first = next(key for key, b in BUILTIN_MODES if b == branch)
+        config[mode] = {
+            **(config.get(base or first) or {}),
+            "branch": branch,
+            "enabled": bool(base) and mod["listed"] and mod["label"] not in s.get("mod_modes_off", []),
+            "mod_links": _md_links([{"name": mod["label"], "link": mod["link"]}]),
+            "rule_links": list((config.get(_announce_base_mode(mode)) or {}).get("rule_links") or []),
+        }
+
+
+def _load_mod_modes_mysql() -> dict[str, dict]:
+    rows = _guild_settings_query_mysql("SELECT mode, label, link, listed FROM mod_modes", fetch="all") or []
+    return {str(row["mode"]): {"label": str(row["label"]), "link": str(row["link"]), "listed": bool(row["listed"])} for row in rows}
+
+
+async def _load_mod_modes() -> bool:
+    """Read the modes that came with a mod, and give changes to every server.
+    Whether anything changed. They stay as they are when it doesn't work."""
+    try:
+        fresh = await _run_mysql_io(_load_mod_modes_mysql, label="mod game modes read")
+    except Exception as e:
+        print(f"[WARN] reading the game modes from mods failed: {e}")
+        return False
+    # Never in the place of one of GameMaster's own.
+    own = {key for key, _ in BUILTIN_MODES} | set(MODE_NAME_ALIASES)
+    fresh = {mode: mod for mode, mod in fresh.items() if mode not in own}
+    if fresh == _MOD_MODES:
+        return False
+    _MOD_MODES.clear()
+    _MOD_MODES.update(fresh)
+    for rt in list(_RUNTIMES.values()):
+        _apply_mod_modes(rt)
+    return True
 
 
 # Add-ons only the Casino servers (CASINO_GUILD_IDS: TommyKay and its test server) have.
@@ -38014,6 +38135,7 @@ async def _bootstrap_server_settings() -> None:
         print(f"⚠️ Loading server settings failed — servers stay off until it works: {e}")
         rows = {}
         settings_read = False
+    await _load_mod_modes()
     home_row = rows.get(str(GUILD_ID))
     seeded = bool(home_row and home_row.get("settings"))
     for guild in list(bot.guilds):
@@ -38178,6 +38300,10 @@ async def guild_settings_loop():
             print(f"⚠️ Applying new settings for {guild.id} failed: {e}")
     # Every server's settings are applied now (catches up a failed startup read).
     _SERVER_SETTINGS_READY = True
+    if await _load_mod_modes():
+        print(f"🎮 Game modes from mods: {', '.join(mod['label'] for mod in _MOD_MODES.values() if mod['listed']) or 'none'}")
+        for guild in _active_guilds():
+            await _publish_guild_web_data(guild)
     if time.time() - _last_snapshot_sweep > GUILD_SNAPSHOT_REFRESH_MIN * 60:
         _last_snapshot_sweep = time.time()
         for guild in list(bot.guilds):

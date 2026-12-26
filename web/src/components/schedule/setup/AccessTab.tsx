@@ -8,6 +8,7 @@ import {
   lockLevelLabel,
   type LockLevel,
 } from "@/lib/scheduleOptions";
+import { readModMode } from "@/lib/modModes/modMode";
 import { formatDurationMinutes, formatInZone, formatRelative } from "@/lib/timeEngine";
 import { Segmented, SectionCard, Slider, Toggle } from "../ui";
 import type { DerivedSetup, SetupForm, UnlockForm } from "./model";
@@ -62,7 +63,7 @@ export default function AccessTab({
         <ScopeCard
           key={scope}
           scope={scope}
-          customMap={form.customMap !== null}
+          customMap={form.customMap !== null || readModMode(form.mode) !== null}
           level={scope === "major" ? form.majorLevel : form.minorLevel}
           unlock={form.unlocks[scope]}
           unlockSec={derived.unlockSec[scope]}
@@ -113,7 +114,7 @@ function ScopeCard({
     <SectionCard
       icon={scope === "major" ? Crown : Flag}
       title={name}
-      subtitle={scope === "minor" ? "Everyone else (usually Everyone)" : customMap ? "The majors of your map (usually Trusted+)" : "Germany, USA, Soviet Union… (usually Trusted+)"}
+      subtitle={scope === "minor" ? "Everyone else (usually Everyone)" : customMap ? "The map's majors (usually Trusted+)" : "Germany, USA, Soviet Union… (usually Trusted+)"}
     >
       <p className="mb-1.5 text-xs font-semibold text-ink-500">Who can reserve at first</p>
       <Segmented

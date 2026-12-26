@@ -1,6 +1,7 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { getPool } from "@/lib/db";
 import { DiscordGuildsError, guildIconUrl, userGuilds, type OAuthGuild } from "@/lib/discordGuilds";
+import { readModModes } from "@/lib/modModes/modModes";
 import { DEMO_HOST, isSchedulerDemo } from "@/lib/scheduleStore";
 import { demoServers, type DemoServer } from "@/lib/serverSettingsDemo";
 import {
@@ -311,6 +312,7 @@ export async function getServerDetail(guildId: string): Promise<ServerDetail | S
     snapshot: loaded.snapshot,
     history: await history(guildId),
     viewer_id: loaded.who.session.discord_id,
+    mod_modes: (await readModModes()).map(({ label, category }) => ({ label, category })),
   };
 }
 

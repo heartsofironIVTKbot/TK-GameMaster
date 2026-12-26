@@ -35,7 +35,8 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import ModeIcon from "@/components/schedule/ModeIcon";
 import { Spinner } from "@/components/schedule/ui";
 import { presetSummary, type GamePreset, type PresetChange, type PresetFact, type PresetUpdateCheck } from "@/lib/presetTypes";
-import { SCHEDULE_MODES, modeOption } from "@/lib/scheduleOptions";
+import { allModes } from "@/lib/modModes/pickModes";
+import { modeOption } from "@/lib/scheduleOptions";
 import type { HostProfile } from "@/lib/scheduleTypes";
 
 /**
@@ -223,7 +224,7 @@ export default function PresetsApp({ host }: { host: HostProfile }) {
           className="-mx-3 mt-3.5 flex gap-1.5 overflow-x-auto px-3 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 [&::-webkit-scrollbar]:hidden"
         >
           <ModeChip on={!modeFilter} onClick={() => setModeFilter("")} label="All modes" />
-          {SCHEDULE_MODES.map((mode) => (
+          {allModes(host.mod_modes).map((mode) => (
             <ModeChip key={mode.value} on={modeFilter === mode.value} onClick={() => setModeFilter(mode.value)} label={mode.label} mode={mode.value} />
           ))}
         </div>

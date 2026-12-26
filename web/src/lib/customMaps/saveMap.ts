@@ -1,6 +1,6 @@
 import type { CustomMap } from "../mapReader/customMap.ts";
 import type { MapReader } from "../mapReader/workerClient.ts";
-import { editionAddress } from "../mapEditions/editionTypes.ts";
+import { editionAddress, isModeMap } from "../mapEditions/editionTypes.ts";
 import { readAnswer, sendPart } from "../modLibrary/libraryClient.ts";
 import { finishMap, packPictures, withGameColors } from "./finishMap.ts";
 import type { MapTrees } from "./makeTrees.ts";
@@ -14,8 +14,8 @@ export interface SavedResult {
 
 /** Send the map on the host's screen to the site: pictures, focus trees, then
  * the map itself. `note` says which moment and mods the trees show. `recipe`:
- * how to make it again. `edition`: it is a built-in map made again, which is
- * nothing without its trees. */
+ * how to make it again. `edition`: it is a built-in map made again or the map of
+ * a mod's game mode, which is nothing without its trees. */
 export async function saveMap(
   reader: MapReader, map: CustomMap, name: string, nations: SavedNation[], note: string,
   progress: (step: string, done?: number, total?: number) => void, { recipe, edition, water }: { recipe?: Recipe | null; water?: string | null; edition?: { map: string; madeFrom: string[] } } = {},
@@ -67,7 +67,8 @@ export async function saveMap(
   const onMap = new Set(nations.map(({ tag }) => tag));
   const shown = Object.entries(placeOf).filter(([tag]) => onMap.has(tag));
   if (trees) finished.scenario.trees = { note, places: Object.fromEntries(shown) };
-  const sent = edition ? { about: { ...about, madeFrom: edition.madeFrom }, scenario: finished.scenario } : { about, ...finished };
+  // A built-in map keeps its drawing.
+  const sent = edition ? { about: { ...about, madeFrom: edition.madeFrom }, ...(isModeMap(edition.map) ? finished : { scenario: finished.scenario }) } : { about, ...finished };
   const text = new Blob([JSON.stringify(sent)]);
   const body = await new Response(text.stream().pipeThrough(new CompressionStream("gzip"))).blob();
   await readAnswer(await (edition ? fetch(editionAddress(edition.map), { method: "PUT", body }) : fetch("/api/custom-maps", { method: "POST", body })));

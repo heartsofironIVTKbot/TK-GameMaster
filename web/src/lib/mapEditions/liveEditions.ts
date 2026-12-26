@@ -3,6 +3,7 @@ import type { SavedMap } from "../customMaps/savedMap.ts";
 import type { MapWithTrees } from "../mapVersions.ts";
 import { getLibraryStore } from "../modLibrary/libraryStore.ts";
 import { sharedCache } from "../ttlCache.ts";
+import { modeMapsInUse } from "../modModes/modeMaps.ts";
 import { Leases, liveIds } from "./editions.ts";
 
 type Ids = Partial<Record<MapWithTrees, string>>;
@@ -29,7 +30,9 @@ export function readLiveIds(): Promise<Ids> {
 /** For tidying up: what players see mustn't go. */
 export async function idsInUse(maps: readonly SavedMap[]): Promise<string[]> {
   const library = getLibraryStore();
-  return library ? Object.values(liveIds(maps, await library.versions())) : [];
+  if (!library) return [];
+  const versions = await library.versions();
+  return [...Object.values(liveIds(maps, versions)), ...modeMapsInUse(maps, versions)];
 }
 
 /** After an update, an undo or a new edition. */

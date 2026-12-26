@@ -206,6 +206,7 @@ export default function ServerSetupApp({ serverId, initialStep, added }: { serve
     isHome: server.is_home,
     access: server.access,
     setupDone,
+    modModes: detail.mod_modes ?? [],
     refreshSnapshot,
     goTo,
   };

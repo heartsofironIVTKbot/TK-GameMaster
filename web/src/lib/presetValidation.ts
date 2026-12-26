@@ -10,7 +10,7 @@ import {
   type PresetLock,
   type ResourceEntry,
 } from "@/lib/presetTypes";
-import { SCHEDULE_MODE_VALUES, isLockLevel } from "@/lib/scheduleOptions";
+import { isLockLevel, isModeName } from "@/lib/scheduleOptions";
 
 /**
  * Checks for presets (the Presets page live, and the /api/presets routes)
@@ -138,7 +138,7 @@ function ownColors(data: Record<string, unknown>, nations: Set<string> | null): 
 export function validatePresetInput(raw: unknown, modeNations: string[] | null): Result<PresetInput> {
   const input = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const mode = typeof input.mode === "string" ? input.mode : "";
-  if (!SCHEDULE_MODE_VALUES.has(mode)) return { ok: false, error: "Pick a game mode." };
+  if (!isModeName(mode)) return { ok: false, error: "Pick a game mode." };
   const name = text(input.name, PRESET_LIMITS.name);
   if (!name) return { ok: false, error: "Give the preset a name." };
   const description = text(input.description, PRESET_LIMITS.description) || null;
