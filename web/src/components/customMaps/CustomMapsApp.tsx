@@ -14,6 +14,7 @@ import { BrandMark, MenuButton, PAGE_ICONS, ViewerAvatar } from "@/components/si
 import { useViewer } from "@/components/site/viewer";
 import { useTutorialFacts } from "@/components/tutorial/TutorialProvider";
 import { newerMods, type ListedMap } from "@/lib/customMaps/savedMap";
+import { groupDoubts } from "@/lib/mapReader/doubts";
 import type { LibraryView } from "@/lib/modLibrary/libraryClient";
 import NationPanel from "./NationPanel";
 import { MessageStrip, WorkBar } from "./parts";
@@ -37,7 +38,7 @@ const STEPS: { id: StepId; label: string; icon: LucideIcon; needsMap: boolean }[
   { id: "check", label: "Check", icon: ListChecks, needsMap: true },
   { id: "finish", label: "Finish", icon: Save, needsMap: true },
 ];
-const NONE: ReadonlySet<number> = new Set();
+const NONE: ReadonlySet<string> = new Set();
 
 /** Shown while files are dragged over the page: it takes them anywhere. */
 function DropOverlay({ busy, editing }: { busy: boolean; editing: boolean }) {
@@ -83,8 +84,8 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
   /** A saved map, opened to look at. */
   const [viewing, setViewing] = useState<ListedMap | null>(null);
   const [shelfOpen, setShelfOpen] = useState(false);
-  /** Ticked off on the checklist, for the map with this number. */
-  const [looked, setLooked] = useState<{ number: number; done: ReadonlySet<number> }>({ number: 0, done: NONE });
+  /** Kinds of things ticked off on the checklist, for the map with this number. */
+  const [looked, setLooked] = useState<{ number: number; done: ReadonlySet<string> }>({ number: 0, done: NONE });
   const [over, setOver] = useState(false);
   /** Phones: the panel lies over the map. */
   const [panelOpen, setPanelOpen] = useState(false);
@@ -154,7 +155,7 @@ export default function CustomMapsApp({ start }: { start: LibraryView }) {
   const stopping = editing !== null && wantsToStop === editing && !untouched && !busy;
   const loses = !made || justSaved ? null : !editing ? "the new map that isn't saved yet" : untouched ? null : `your changes to ${editing.name}`;
   const done = made && looked.number === made.number ? looked.done : NONE;
-  const unchecked = made ? made.map.doubts.length - done.size : 0;
+  const unchecked = made ? groupDoubts(made.map.doubts).filter((group) => group.needsLook && !done.has(group.kind)).length : 0;
   // A saved map needs neither the save nor the mods it was made from.
   const steps = editing ? STEPS.filter(({ id }) => id === "nations" || id === "finish") : STEPS;
   const index = steps.findIndex((entry) => entry.id === step);

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Save, TriangleAlert, Undo2 } from "lucide-react";
+import { ArrowLeft, Info, Save, TriangleAlert, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import ColorPicker from "@/components/ColorPicker";
 import NationFacts from "@/components/NationFacts";
@@ -9,7 +9,9 @@ import { Toggle } from "@/components/schedule/ui";
 import type { ResourceInfo } from "@/data/resources";
 import { LONGEST_NAME, nameProblem } from "@/lib/customMaps/nationNames";
 import type { SavedNation } from "@/lib/customMaps/savedMap";
+import { groupDoubts } from "@/lib/mapReader/doubts";
 import { customScenario, placeholderFlag, placeholderPortrait, type CountryScenarioData, type IdeologyInfo } from "@/data/scenarioData";
+import { Coded, DoubtText, ForModMakers } from "./DoubtText";
 import { Note } from "./parts";
 import { andList, usedColors } from "./words";
 import { usePictures } from "./pictures";
@@ -170,7 +172,7 @@ export default function NationPanel({ maker, made, tag, onBack }: { maker: MapMa
       nationalSpirits: raw.nationalSpirits.map((spirit, index) => ({ ...spirit, iconUrl: picture(nation.spirits[index]?.icon, "") || undefined })),
     };
   }, [raw, nation, tag, pictures]);
-  const doubts = made.map.doubts.filter((doubt) => doubt.tag === tag);
+  const doubts = groupDoubts(made.map.doubts.filter((doubt) => doubt.tag === tag));
   const set = (patch: Parameters<MapMaker["choose"]>[1]) => maker.choose(new Set([tag]), patch);
   const alike = choice?.color ? maker.alikeIn(tag, choice.color) : [];
   return (
@@ -194,13 +196,18 @@ export default function NationPanel({ maker, made, tag, onBack }: { maker: MapMa
           </div>
         </div>
       )}
-      {doubts.length > 0 && (
-        <Note tone="warning" icon={TriangleAlert}>
-          {doubts.map((doubt, index) => (
-            <p key={index}>{doubt.message}</p>
+      {doubts.map((group) => (
+        <Note key={group.kind} tone={group.needsLook ? "warning" : "info"} icon={group.needsLook ? TriangleAlert : Info}>
+          <p className="font-semibold text-ink-100">{group.title}</p>
+          {group.doubts.flatMap(({ lines }) => lines ?? []).map((line) => (
+            <p key={line}>
+              <Coded text={line} />
+            </p>
           ))}
+          <DoubtText group={group} />
+          <ForModMakers details={group.details} />
         </Note>
-      )}
+      ))}
     </NationSheet>
   );
 }

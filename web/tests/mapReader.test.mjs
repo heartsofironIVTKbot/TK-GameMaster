@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isGame, openPickedFile, readDropped, sortPickedFiles } from "../src/lib/mapReader/browserFolder.ts";
 import { buildCustomMap, openMapSource } from "../src/lib/mapReader/customMap.ts";
+import { groupDoubts, needsLook } from "../src/lib/mapReader/doubts.ts";
 import { GameFiles, isUsefulFile, readModInfo } from "../src/lib/mapReader/gameFiles.ts";
 import { readPicture } from "../src/lib/mapReader/pictures.ts";
 import { readSave, SaveFormatError } from "../src/lib/mapReader/saveData.ts";
@@ -15,7 +16,7 @@ import { baseGame, definitionCsv, memoryFolder, provinceOf, provincesBmp, saveTe
 
 const read = (options) => readSave(toBytes(saveText(options)));
 const openStack = async (mods = [], changes = {}) => openMapSource(await GameFiles.open(baseGame(changes), mods));
-const messages = (map, tag) => map.doubts.filter((doubt) => doubt.tag === tag).map((doubt) => doubt.message);
+const kinds = (map, tag) => map.doubts.filter((doubt) => doubt.tag === tag).map((doubt) => doubt.kind);
 const featureOf = (map, tag) => map.map.features.find((feature) => feature.properties.tag === tag);
 /** Land minus holes must be this many squares of the drawing. Outlines are
  * smoothed by up to half a pixel, so on average a quarter along the way. */
@@ -214,10 +215,10 @@ test("a save becomes a map: land, names, leaders, flags, numbers", async () => {
   ]);
   assert.equal(CCC.name, "Free State", "color codes are taken out");
   assert.equal(CCC.portrait, null);
-  assert.match(messages(map, "CCC").join(), /portrait is missing/);
+  assert.ok(kinds(map, "CCC").includes("lost-portrait"));
   assert.equal(DDD.leaderName, "");
-  assert.match(messages(map, "DDD").join(), /No leader is set/);
-  assert.match(messages(map, "DDD").join(), /No flag/);
+  assert.ok(kinds(map, "DDD").includes("no-leader"));
+  assert.match(map.doubts.find(({ kind, tag }) => kind === "no-flag" && tag === "DDD").details[0], /no flag in `gfx\/flags` called .*`DDD`/);
   assert.deepEqual(featureOf(map, "VOID").properties, { tag: "VOID", name: "Void", slot_key: null, color: "#4b5563" });
 });
 
@@ -296,7 +297,7 @@ test("without a save the mod's own opening is played", async () => {
   assert.equal(early.nations.AAA.warSupport, 25, "an else inside its if");
   assert.equal(early.nations.AAA.resources.steel, 13, "10 in the ground, infrastructure adds 15% per level");
   assert.equal(early.nations.CCC.overlord, "AAA");
-  assert.match(messages(early, null).join(), /Made without a save/);
+  assert.ok(kinds(early, null).includes("no-save"));
   assertSquares(featureOf(early, "BBB"), 4);
   const late = await buildCustomMap(source, null, "1939.8.14");
   assert.equal(late.nations.AAA.stability, 100, "90 + 10 + 5 + 9 stops at 100");
@@ -367,14 +368,49 @@ test("a mod's own rules count", async () => {
 test("a host is told what does not add up", async () => {
   const mod = memoryFolder("1", { "descriptor.mod": 'name = "Extra"' });
   const map = await buildCustomMap(await openStack([mod]), read({ mods: ["Missing One"], owners: { 99: "AAA" } }));
-  const all = messages(map, null).join("\n");
-  assert.match(all, /played with these mods too: Missing One/);
-  assert.match(all, /not played with: Extra/);
-  assert.match(all, /disagree about 1 states/);
+  const [missing, extra, changed] = groupDoubts(map.doubts);
+  assert.deepEqual([missing.kind, missing.doubts[0].lines], ["missing-mods", ["Missing One"]]);
+  assert.deepEqual([extra.kind, extra.doubts[0].lines], ["extra-mods", ["Extra"]]);
+  assert.match(changed.about, /disagree about one state /);
+  assert.match(changed.details.join(), /in the save, but not in `history\/states`: `99`/);
   await assert.rejects(
     async () => openMapSource(await GameFiles.open(memoryFolder("Documents", { "common/a.txt": "" }), [])),
     /game folder is the one called/,
   );
+});
+
+test("a spirit without a name is traced to the mod and the file", async () => {
+  const idea = (id) => `ideas = { country = {\n# ${id} = { }\n\t${id} = { picture = proud } } }`;
+  const parent = memoryFolder("1", {
+    "descriptor.mod": 'name = "Parent"',
+    "common/ideas/parent.txt": idea("AAA_old_pride"),
+    "localisation/english/AAA_l_english.yml": '\ufeffl_english:\n AAA_old_pride:0 "Old Pride"\n',
+  });
+  const child = memoryFolder("2", {
+    "descriptor.mod": 'name = "Child" dependencies = { "Parent" }',
+    "common/ideas/child.txt": `${idea("AAA_new_pride")} ${idea("Glory")} ${idea("AAA_masses").replace("picture", 'name = "Army of the Masses" picture')}`,
+    "localisation/english/AAA_l_english.yml": '\ufeffl_english:\n AAA_other:0 "Other"\n',
+  });
+  const save = read({ mods: ["Parent", "Child"] });
+  save.countries.get("AAA").ideas.push("AAA_old_pride", "AAA_new_pride", "Glory", "AAA_masses");
+  const map = await buildCustomMap(await openStack([parent, child]), save);
+  const { lines, details } = map.doubts.find(({ kind }) => kind === "spirit-name");
+  assert.deepEqual(lines, ['Here: "Old pride". In the game: `AAA_old_pride`', 'Here: "New pride". In the game: `AAA_new_pride`'], "the game shows Glory as Glory too");
+  assert.equal(map.nations.AAA.spirits.at(-1).name, "Army of the Masses", "a name written out in the idea itself");
+  assert.deepEqual(details, [
+    "`AAA_old_pride`: made in `common/ideas/parent.txt` (Parent). Parent has a name for it in `localisation/english/AAA_l_english.yml`, but Child replaces that file and leaves this line out.",
+    "`AAA_new_pride`: made in `common/ideas/child.txt` (Child). No English text file has a line for `AAA_new_pride`.",
+  ]);
+  assert.equal(map.doubts.filter(({ kind }) => kind === "spirit-name").some(needsLook), false, "nothing a host can do about it");
+});
+
+test("the same thing on many nations is said once", () => {
+  const war = (tag) => ({ kind: "war", tag, details: ["same", tag] });
+  const groups = groupDoubts([war("AAA"), { kind: "spirit-name", tag: "AAA", lines: ["a", "b"] }, war("BBB"), { kind: "no-name", tag: "CCC" }, { kind: "spirit-name", tag: "BBB", lines: ["c"] }]);
+  assert.deepEqual(groups.map(({ kind, title }) => [kind, title]), [
+    ["no-name", "A nation has no name"], ["spirit-name", "3 national spirits have no name in the game"], ["war", "2 nations are at war"],
+  ]);
+  assert.deepEqual(groups[2].details, ["same", "AAA", "BBB"]);
 });
 
 test("the finished map fits the live site", async () => {

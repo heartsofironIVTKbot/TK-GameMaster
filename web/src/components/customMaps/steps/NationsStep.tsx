@@ -2,6 +2,7 @@
 
 import { Search, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
+import { needsLook } from "@/lib/mapReader/doubts";
 import { MajorButton, ShelfFlag, Switch } from "../parts";
 import type { MadeMap, MapMaker } from "../useMapMaker";
 
@@ -12,7 +13,7 @@ export default function NationsStep({ maker, made, onSelect }: { maker: MapMaker
   const { nations, choose } = maker;
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const doubtful = useMemo(() => new Set(made.map.doubts.map((doubt) => doubt.tag)), [made]);
+  const doubtful = useMemo(() => new Set(made.map.doubts.filter(needsLook).map((doubt) => doubt.tag)), [made]);
   const playable = nations.filter((nation) => nation.playable).length;
   const majors = nations.filter((nation) => nation.major).length;
   const needle = query.trim().toLowerCase();

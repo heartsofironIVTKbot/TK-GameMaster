@@ -36,6 +36,16 @@ interface Entry {
   layer: number;
 }
 
+/** An English text file that a later mod's file took the place of. */
+export interface ReplacedText {
+  /** As its own mod spells it. */
+  path: string;
+  /** The layers it is from and was replaced by. */
+  from: number;
+  by: number;
+  read: () => Promise<Uint8Array>;
+}
+
 const IMAGE_ENDINGS = [".dds", ".tga", ".png", ".jpg", ".jpeg", ".bmp", ".webp"];
 
 const USEFUL = [
@@ -151,6 +161,8 @@ export function sortMods<T extends { info: ModInfo }>(mods: readonly T[]): T[] {
 
 export class GameFiles {
   readonly mods: ModInfo[];
+  /** Names can get lost this way: the game never looks into these. */
+  readonly replacedTexts: ReplacedText[] = [];
   private readonly entries = new Map<string, Entry>();
   /** Folder → the lowercase paths directly inside it. */
   private readonly folders = new Map<string, string[]>();
@@ -188,12 +200,23 @@ export class GameFiles {
 
     for (const [index, { folder, info }] of sorted.entries()) {
       const replaced = new Set(info.replacePaths);
+      const replace = (path: string) => {
+        const old = files.entries.get(path);
+        if (old && /^localisation\/.*l_english.*\.yml$/.test(path)) {
+          files.replacedTexts.push({ path: old.path, from: old.layer, by: index + 1, read: () => old.folder.read(old.path) });
+        }
+      };
       if (replaced.size > 0) {
         for (const path of files.entries.keys()) {
-          if (replaced.has(path.slice(0, Math.max(0, path.lastIndexOf("/"))))) files.entries.delete(path);
+          if (!replaced.has(path.slice(0, Math.max(0, path.lastIndexOf("/"))))) continue;
+          replace(path);
+          files.entries.delete(path);
         }
       }
-      for (const path of folder.files) files.entries.set(cleanPath(path), { folder, path, layer: index + 1 });
+      for (const path of folder.files) {
+        replace(cleanPath(path));
+        files.entries.set(cleanPath(path), { folder, path, layer: index + 1 });
+      }
     }
 
     for (const path of files.entries.keys()) {
@@ -298,5 +321,10 @@ export class GameFiles {
   /** 0 for the base game and its DLC, then 1, 2, … per mod in load order. */
   layerOf(path: string): number {
     return this.entries.get(cleanPath(path))?.layer ?? 0;
+  }
+
+  /** What a layer is called. */
+  modOf(layer: number): string {
+    return this.mods[layer - 1]?.name ?? "the game itself";
   }
 }

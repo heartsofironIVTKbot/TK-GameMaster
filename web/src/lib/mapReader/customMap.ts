@@ -4,9 +4,11 @@ import { TOO_ALIKE } from "../nationColors.ts";
 import { colorDistance, fromHex, hsvToRgb, shade, toHex, type Rgb } from "./colors.ts";
 import { asText } from "./block.ts";
 import { loadDefinitions, plainName, type Definitions, type Ideology } from "./definitions.ts";
+import { codes, type Doubt } from "./doubts.ts";
 import type { GameFiles } from "./gameFiles.ts";
-import { NationBuilder, type Doubt, type Nation } from "./nations.ts";
+import { NationBuilder, type Nation } from "./nations.ts";
 import type { SaveCountry, SaveData } from "./saveData.ts";
+import { spiritDoubts } from "./spiritSources.ts";
 import { loadStartDates, readStartOfGame, type StartDate } from "./startOfGame.ts";
 import { loadStates, type StateDefinition } from "./states.ts";
 import {
@@ -125,13 +127,7 @@ export async function buildCustomMap(source: MapSource, save: SaveData | null, d
   const states = await loadStates(files, save?.date ?? start);
   const data = save ?? (await readStartOfGame(files, defs, states, start)).save;
   if (save) doubts.push(...compareWithMods(save, files, states));
-  else {
-    doubts.push({
-      tag: null,
-      field: "resources",
-      message: "Made without a save: resources, manpower and stability are close estimates. A save from day one makes them exact.",
-    });
-  }
+  else doubts.push({ kind: "no-save", tag: null });
   doubts.push(...checkStates(states));
 
   const landmarks = landmarksByCountry(data, states);
@@ -139,21 +135,19 @@ export async function buildCustomMap(source: MapSource, save: SaveData | null, d
   const nations: Record<string, Nation> = {};
   const tags = [...data.countries.keys()].sort();
   for (const tag of tags) nations[tag] = builder.build(data.countries.get(tag)!);
-  doubts.push(...builder.doubts);
+  doubts.push(...builder.doubts, ...(await spiritDoubts(files, builder.nameless, builder.leftOut, tags.length)));
   makeNamesUnique(Object.values(nations), doubts);
 
   // Group numbers: 1 is empty land, nations follow in alphabetical order.
   const groupOfTag = new Map(tags.map((tag, index) => [tag, index + 2]));
   const groupOf = new Uint16Array(65536);
   for (const id of states.keys()) groupOf[id] = 1;
-  let occupied = 0;
+  const occupied: number[] = [];
   for (const state of data.states) {
     groupOf[state.id] = state.owner ? (groupOfTag.get(state.owner) ?? 1) : 1;
-    if (state.occupier) occupied++;
+    if (state.occupier) occupied.push(state.id);
   }
-  if (occupied > 0) {
-    doubts.push({ tag: null, field: "states", message: `${occupied} states are occupied by an enemy. The map shows who owns them, not who holds them.` });
-  }
+  if (occupied.length > 0) doubts.push({ kind: "occupied", tag: null, amount: occupied.length, details: [`States: ${codes(occupied)}.`] });
 
   const homes = statesFromCapital(nations, data, states);
   const areas = outlineGroups(shape, groupOf);
@@ -163,7 +157,8 @@ export async function buildCustomMap(source: MapSource, save: SaveData | null, d
   for (const tag of tags) {
     const area = areas.get(groupOfTag.get(tag)!);
     if (!area) {
-      doubts.push({ tag, field: "states", message: "Owns land in the save, but none of it is on this map. The mods may not match." });
+      const own = data.states.filter((state) => state.owner === tag).map((state) => state.id);
+      doubts.push({ kind: "no-land", tag, details: [`\`${tag}\` owns ${codes(own)}, and no land in \`history/states\` goes with that.`] });
       continue;
     }
     const nation = nations[tag];
@@ -172,7 +167,7 @@ export async function buildCustomMap(source: MapSource, save: SaveData | null, d
     if (region) drawn.properties.region = region;
     features.push(drawn);
     if (looksEmpty(nation, data.countries.get(tag)!)) {
-      doubts.push({ tag, field: "states", message: `"${nation.name}" looks like empty land rather than a country people can play.` });
+      doubts.push({ kind: "empty-land", tag });
     }
   }
   const empty = areas.get(1);
@@ -213,16 +208,19 @@ function compareWithMods(save: SaveData, files: GameFiles, states: ReadonlyMap<n
   const missing = save.mods.filter((name) => !given.has(name.trim().toLowerCase()));
   const played = new Set(save.mods.map((name) => name.trim().toLowerCase()));
   const extra = files.mods.filter((mod) => !played.has(mod.name.trim().toLowerCase())).map((mod) => mod.name);
-  if (missing.length > 0) doubts.push({ tag: null, field: "mods", message: `The save was played with these mods too: ${missing.join(", ")}.` });
-  if (extra.length > 0) doubts.push({ tag: null, field: "mods", message: `The save was not played with: ${extra.join(", ")}.` });
+  const compared = "Mods are compared by the `name` in `descriptor.mod` and the ones listed in the save.";
+  if (missing.length > 0) doubts.push({ kind: "missing-mods", tag: null, lines: missing, details: [compared] });
+  if (extra.length > 0) doubts.push({ kind: "extra-mods", tag: null, lines: extra, details: [compared] });
   const inSave = new Set(save.states.map((state) => state.id));
-  const unknown = save.states.filter((state) => !states.has(state.id)).length;
-  const absent = [...states.keys()].filter((id) => !inSave.has(id)).length;
-  if (unknown + absent > 0) {
+  const unknown = save.states.filter((state) => !states.has(state.id)).map((state) => state.id);
+  const absent = [...states.keys()].filter((id) => !inSave.has(id));
+  if (unknown.length + absent.length > 0) {
     doubts.push({
-      tag: null,
-      field: "mods",
-      message: `The save and the mod files disagree about ${unknown + absent} states. The mod was probably updated after the save was made.`,
+      kind: "mod-changed", tag: null, amount: unknown.length + absent.length,
+      details: [
+        ...(unknown.length > 0 ? [`States in the save, but not in \`history/states\`: ${codes(unknown)}.`] : []),
+        ...(absent.length > 0 ? [`States in \`history/states\`, but not in the save: ${codes(absent)}.`] : []),
+      ],
     });
   }
   return doubts;
@@ -240,9 +238,7 @@ function checkStates(states: ReadonlyMap<number, StateDefinition>): Doubt[] {
     }
   }
   if (clashes.size === 0) return [];
-  return [
-    { tag: null, field: "states", message: `The mod lists the same land in several states (${[...clashes].slice(0, 8).join(", ")}…). Their borders may be off.` },
-  ];
+  return [{ kind: "same-land", tag: null, amount: clashes.size, details: [`States in \`history/states\` that share provinces: ${codes([...clashes])}.`] }];
 }
 
 function landmarksByCountry(save: SaveData, states: ReadonlyMap<number, StateDefinition>): Map<string, string[]> {
@@ -271,11 +267,7 @@ function makeNamesUnique(nations: Nation[], doubts: Doubt[]): void {
     if (group.length < 2) continue;
     const name = group[0].name;
     for (const nation of group) nation.name = `${name} (${nation.tag})`;
-    doubts.push({
-      tag: group[0].tag,
-      field: "name",
-      message: `${group.length} nations are called "${name}", so their codes were added: ${group.map((nation) => nation.tag).join(", ")}.`,
-    });
+    for (const { tag } of group) doubts.push({ kind: "same-name", tag, details: [`${codes(group.map((nation) => nation.tag))} are all called "${name}".`] });
   }
 }
 
@@ -301,7 +293,8 @@ function chooseColors(
       const color = tag === null ? undefined : defs.colors.byTag.get(tag);
       if (color) return color;
     }
-    doubts.push({ tag: country.tag, field: "color", message: "The mod files give no color for this nation, so one was picked." });
+    // Asked once more for every puppet that wears its overlord's color.
+    if (!doubts.some(({ kind, tag }) => kind === "no-colour" && tag === country.tag)) doubts.push({ kind: "no-colour", tag: country.tag, details: [`\`${country.tag}\`: no colour in \`common/countries\`.`] });
     // The code's letters pick the color, so it stays the same every time.
     const seed = [...country.tag].reduce((sum, letter) => sum * 31 + letter.charCodeAt(0), 7);
     return hsvToRgb(((seed * 0.381966) % 1 + 1) % 1, 0.5, 0.65);

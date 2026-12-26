@@ -1,9 +1,11 @@
 // Combines a save with the mod files into the nation cards the live map shows.
 import { asText, Block } from "./block.ts";
 import type { Definitions } from "./definitions.ts";
+import { codes, type Doubt, type DoubtKind } from "./doubts.ts";
 import { effectValues, visibleEffects, type Effect } from "./effects.ts";
 import type { SaveCountry, SaveData, SaveParty } from "./saveData.ts";
 import { finishText } from "./scriptedText.ts";
+import type { LeftOutSpirit, NamelessSpirit } from "./spiritSources.ts";
 
 export interface SpiritTrait {
   id: string;
@@ -40,19 +42,14 @@ export interface Nation {
   overlord: string | null;
 }
 
-/** Something a host should look at before publishing. */
-export interface Doubt {
-  /** The nation it is about, or null for the whole map. */
-  tag: string | null;
-  field: "name" | "leader" | "portrait" | "flag" | "color" | "ideology" | "stability" | "spirits" | "resources" | "states" | "mods";
-  message: string;
-}
-
 const PLACEHOLDER = /placeholder/i;
 type NameEnding = "" | "_ADJ" | "_DEF";
 
 export class NationBuilder {
   readonly doubts: Doubt[] = [];
+  /** For spiritSources.ts, which looks up where they come from. */
+  readonly nameless: NamelessSpirit[] = [];
+  readonly leftOut: LeftOutSpirit[];
   private readonly save: SaveData;
   private readonly defs: Definitions;
   /** Spirits nearly every nation has; not worth listing. */
@@ -74,20 +71,19 @@ export class NationBuilder {
     for (const [id, count] of holders) {
       if (save.countries.size >= 15 && count > save.countries.size * 0.6) this.everywhere.add(id);
     }
-    const hidden = [...this.everywhere].filter(
-      (id) => defs.spiritCategories.has(defs.ideas.get(id)?.category ?? "") || defs.dynamicModifiers.get(id)?.text("icon"),
-    );
-    if (hidden.length > 0) {
-      const titles = hidden.map((id) => defs.loc.get(id) || id).join(", ");
-      this.doubts.push({ tag: null, field: "spirits", message: `Left out because nearly every nation has it: ${titles}.` });
-    }
+    this.leftOut = [...this.everywhere]
+      .filter((id) => defs.spiritCategories.has(defs.ideas.get(id)?.category ?? "") || defs.dynamicModifiers.get(id)?.text("icon"))
+      .map((id) => ({ id, name: defs.loc.get(id) || id, nations: holders.get(id)! }));
   }
 
   build(country: SaveCountry): Nation {
     const { tag } = country;
     const ruling = country.parties.find((party) => party.key === country.rulingParty);
     const flag = this.flag(country);
-    if (!flag) this.doubt(tag, "flag", "No flag found in the mod files.");
+    if (!flag) {
+      const names = new Set([country.cosmeticTag, tag, country.originalTag].filter((name) => name !== null));
+      this.doubt(tag, "no-flag", [], `\`${tag}\`: no flag in \`gfx/flags\` called ${codes([...names].flatMap((name) => [...(country.rulingParty ? [`${name}_${country.rulingParty}`] : []), name]))}.`);
+    }
     const spirits = this.spirits(country);
     const { stability, warSupport } = this.morale(country, ruling);
     const industry = { civilianFactories: 0, militaryFactories: 0, navalDockyards: 0 };
@@ -122,8 +118,8 @@ export class NationBuilder {
     };
   }
 
-  private doubt(tag: string, field: Doubt["field"], message: string): void {
-    this.doubts.push({ tag, field, message });
+  private doubt(tag: string, kind: DoubtKind, lines: string[], ...details: string[]): void {
+    this.doubts.push({ kind, tag, lines, details });
   }
 
   /** Names are looked up from the most specific key to the plainest one. */
@@ -189,31 +185,32 @@ export class NationBuilder {
   private name(country: SaveCountry): string {
     const found = this.lookUpName(country, "");
     if (!found) {
-      this.doubt(country.tag, "name", "No name found in the mod files, so its three-letter code is shown.");
+      this.doubt(country.tag, "no-name", [], `\`${country.tag}\`: no English text file has a line for ${codes([...new Set(this.nameKeys(country, ""))])}.`);
       return country.tag;
     }
     const { text, sure } = this.finish(found, country);
-    if (!sure) this.doubt(country.tag, "name", "The mod builds this name during the game; check it.");
+    if (!sure) this.doubt(country.tag, "built-name", [], `\`${country.tag}\`: the name is \`${found}\`, and GameMaster can't work out all of it.`);
     return text || country.tag;
   }
 
   private leader(country: SaveCountry, ruling: SaveParty | undefined): { leaderName: string; portrait: string | null } {
     const leader = ruling?.leader;
     if (!leader) {
-      this.doubt(country.tag, "leader", "No leader is set for the ruling party, so the game picks one at random.");
+      this.doubt(country.tag, "no-leader", [], `\`${country.tag}\`: no country leader for \`${country.rulingParty ?? "the ruling party"}\`.`);
       return { leaderName: "", portrait: null };
     }
     const { text, sure } = this.finish(this.defs.loc.get(leader.name) ?? leader.name, country);
     if (!sure || /^[A-Z]{3}_\w+$/.test(text)) {
-      this.doubt(country.tag, "leader", "The leader's name could not be read properly.");
+      this.doubt(
+        country.tag, "leader-name", [text ? `Players see "${text}"` : 'Players see "Picked at random by the game"'],
+        `\`${country.tag}\`: the name is \`${this.defs.loc.get(leader.name) ?? leader.name}\`${this.defs.loc.has(leader.name) ? "" : ", which no English text file has a line for"}.`,
+      );
     }
     const portrait = this.picture(leader.portrait, country.originalTag);
     if (!portrait) {
-      this.doubt(
-        country.tag,
-        "portrait",
-        leader.portrait ? "The leader's portrait is missing from the mod files." : "The game has no portrait for this leader.",
-      );
+      const who = text ? [text] : [];
+      if (leader.portrait) this.doubt(country.tag, "lost-portrait", who, `\`${country.tag}\`: the portrait is \`${leader.portrait}\`, and no picture goes with that.`);
+      else this.doubt(country.tag, "no-portrait", who, `\`${country.tag}\`: the leader has no portrait set.`);
     }
     return { leaderName: text, portrait };
   }
@@ -245,7 +242,7 @@ export class NationBuilder {
   private ideology(country: SaveCountry, ruling: SaveParty | undefined): Nation["ideology"] {
     const key = country.rulingParty ?? "";
     const known = this.defs.ideologies.get(key);
-    if (!known) this.doubt(country.tag, "ideology", `The mod files do not describe the ideology "${key}".`);
+    if (!known) this.doubt(country.tag, "ideology", [`Players see "${key}"`], `\`${key}\` isn't in \`common/ideologies\` of any of these mods.`);
     return {
       key,
       name: known?.name ?? key,
@@ -257,15 +254,17 @@ export class NationBuilder {
   private spirits(country: SaveCountry): NationSpirit[] {
     const { defs } = this;
     const spirits: NationSpirit[] = [];
-    const unsure: string[] = [];
-    const nameless: string[] = [];
+    const unsure: { shown: string; detail: string }[] = [];
     const add = (id: string, block: Block, values: [string, number][]) => {
       const nameKey = block.text("name");
-      const written = defs.loc.get(nameKey) ?? defs.loc.get(id);
-      if (written === undefined) nameless.push(id);
+      // Some mods write the name itself there (`name = "Army of the Masses"`)
+      // instead of a code, and the game shows that as it is.
+      const written = defs.loc.get(nameKey) ?? (nameKey && !nameKey.includes("_") ? nameKey : defs.loc.get(id));
       const title = this.finish(written ?? this.nameFromId(id), country);
+      // A code that reads like a name ("China") is the same here and there.
+      if (written === undefined && title.text !== (nameKey || id)) this.nameless.push({ tag: country.tag, id, code: nameKey || id, shown: title.text });
       const about = this.finish(defs.loc.get(nameKey ? `${nameKey}_desc` : "") ?? defs.loc.get(`${id}_desc`) ?? "", country);
-      if (!title.sure || !title.text) unsure.push(id);
+      if (!title.sure || !title.text) unsure.push({ shown: `Players see "${title.text || id}"`, detail: `\`${id}\`: the name is \`${written ?? id}\`, and GameMaster can't work out all of it.` });
       spirits.push({
         id,
         name: title.text || id,
@@ -287,10 +286,7 @@ export class NationBuilder {
       }
     }
     if (unsure.length > 0) {
-      this.doubt(country.tag, "spirits", `${unsure.length} spirit name(s) are chosen by the mod during the game: ${unsure.join(", ")}.`);
-    }
-    if (nameless.length > 0) {
-      this.doubt(country.tag, "spirits", `The mod gives no name for: ${nameless.join(", ")}. A readable one was made up.`);
+      this.doubt(country.tag, "spirit-choice", unsure.map(({ shown }) => shown), ...unsure.map(({ detail }) => detail));
     }
     return spirits;
   }
@@ -388,7 +384,7 @@ export class NationBuilder {
     if (country.attacking || country.defending) {
       stability += Math.min(0, warPenalty);
       warSupport += country.defending ? rules.defensiveWarSupport : rules.offensiveWarSupport;
-      this.doubt(country.tag, "stability", "At war: losses and bombing also move stability and war support, so these may be a few points off.");
+      this.doubt(country.tag, "war", []);
     }
     // The game cuts off decimals; the small nudge keeps 0.7 × 100 from
     // becoming 69.

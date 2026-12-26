@@ -564,7 +564,7 @@ const CUSTOM_MAPS: Tour = {
       target: "maps.step.check",
       placement: "left",
       title: "Check",
-      body: "The few things GameMaster wasn't sure about. Compare them with the game and tick them off.",
+      body: "Where the map may be different from your game, what that means and what to do about it. Under **Good to know** is what you can leave as it is.",
     },
     {
       target: "maps.step.finish",
