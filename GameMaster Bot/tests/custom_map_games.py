@@ -1,6 +1,6 @@
 """Games on their own map (docs/custom-maps-plan.md, stage 2): the nations of
 the game's custom map replace its mode's, everywhere the bot looks at nations.
-Games without one are untouched, and only the test server can schedule them.
+Games without one are untouched, and only some servers can schedule them.
 
 Run from the repo root with the bot's packages installed:
   python "GameMaster Bot/tests/custom_map_games.py"
@@ -9,6 +9,7 @@ import asyncio
 import copy
 import importlib.util
 import os
+import re
 import time
 
 BOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -71,7 +72,7 @@ check("its minor doesn't", not gm._is_on_major_cooldown({"1": {**history["1"], "
 check("a normal game's major still does", gm._is_on_major_cooldown({"1": {**played, "reservations": {"Germany": 7}}}, 7, own))
 
 # --- Scheduling ---
-TEST, HOME = gm.CUSTOM_MAPS_GUILD_ID, 341585283881631744
+TEST, HOME, OTHER = 1434977277115891725, 341585283881631744, 999999999999999999
 server = {"id": TEST}
 gm.cur_gid = lambda: server["id"]
 
@@ -98,8 +99,15 @@ fields, err = schedule(custom_map={**MAP, "not_playable": ["Tannu Tuva"]}, natio
 check("nations nobody may play are kept, apart from the map", err is None and fields["custom_map"] == MAP
       and fields["layout_disabled_nations"] == ["Tannu Tuva"] and fields["nation_locks"] == [], err or fields)
 server["id"] = HOME
+fields, err = schedule()
+check("TommyKay's server has them too", err is None and fields["custom_map"] == MAP, err)
+server["id"] = OTHER
 _, err = schedule()
-check("only on the test server for now", err and "aren't available on this server" in err, err)
+check("other servers don't yet", err and "aren't available on this server" in err, err)
+with open(os.path.join(os.path.dirname(BOT), "web/src/lib/customMaps/gameMap.ts"), encoding="utf-8") as file:
+    site = file.read()
+listed = re.search(r"OPEN_ON[^=]*= new Set\(\[(.*?)\]\)", site).group(1)
+check("the website opens the same servers", {int(n) for n in re.findall(r"\d+", listed)} == gm.CUSTOM_MAPS_GUILD_IDS, listed)
 fields, err = schedule(custom_map=None)
 check("other servers schedule as always", err is None and fields["custom_map"] is None and fields["nation_layout"] is None, err)
 server["id"] = TEST

@@ -30566,7 +30566,7 @@ def _web_parse_custom_map(raw):
     can't be played, error)."""
     if raw in (None, ""):
         return None, [], None
-    if cur_gid() != CUSTOM_MAPS_GUILD_ID:
+    if cur_gid() not in CUSTOM_MAPS_GUILD_IDS:
         return None, [], "❌ Custom maps aren't available on this server yet."
     if not isinstance(raw, dict):
         return None, [], "❌ Invalid custom map."
@@ -33405,9 +33405,11 @@ async def audit_trail_retention_loop():
 # mods' dates and tells staff which copies are old. Steam's answer is free and
 # needs no key; only the mods' public Workshop numbers are sent.
 #
-# Custom maps are on trial: only this server hears about them (TommyKay's
-# test server). Once they're open to all, make it GUILD_ID.
-CUSTOM_MAPS_GUILD_ID = 1434977277115891725
+# Only TommyKay's test server hears about them.
+MOD_NEWS_GUILD_ID = 1434977277115891725
+# Servers whose games can be played on custom maps: TommyKay's and its test
+# server. Keep identical to the website's (web/src/lib/customMaps/gameMap.ts).
+CUSTOM_MAPS_GUILD_IDS = {341585283881631744, 1434977277115891725}
 MODS_URL = f"{WEB_SITE_URL}/mods"
 STEAM_DETAILS_URL = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"
 STEAM_DETAILS_AT_ONCE = 100
@@ -33520,9 +33522,9 @@ async def _check_mod_updates() -> int:
     if not library:
         return 0
     updates = _mods_to_announce(library, await _steam_mod_dates([wid for wid, _name, _have in library]), told)
-    if not updates or not _guild_active(CUSTOM_MAPS_GUILD_ID):
+    if not updates or not _guild_active(MOD_NEWS_GUILD_ID):
         return 0
-    with guild_scope(CUSTOM_MAPS_GUILD_ID):
+    with guild_scope(MOD_NEWS_GUILD_ID):
         channel = _staff_notice_channel()
         if channel is None:
             return 0

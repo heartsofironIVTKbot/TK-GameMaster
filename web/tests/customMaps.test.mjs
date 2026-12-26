@@ -441,7 +441,7 @@ test("the map a game carries", () =>
     const lists = nationLists(game);
     assert.deepEqual([...lists.majors, ...lists.minors].sort(), [...game.nations].sort());
     assert.deepEqual(drawnMap(game).majorTags.map((major) => game.nations[game.tags.indexOf(major)]).sort(), [...game.majors].sort());
-    assert.ok(canPlayCustomMaps("1434977277115891725") && !canPlayCustomMaps("341585283881631744"));
+    assert.ok(canPlayCustomMaps("1434977277115891725") && canPlayCustomMaps("341585283881631744") && !canPlayCustomMaps("999999999999999999"));
   }));
 
 test("the memory cache stays inside its size and shares reads", async () => {

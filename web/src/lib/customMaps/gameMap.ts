@@ -27,9 +27,9 @@ export interface PickedMap extends DrawnMap {
 }
 
 export const MAP_ID = /^[0-9a-f]{32}$/;
-/** Custom maps are only played on GameMaster's test server for now. The bot
- * checks this too (CUSTOM_MAPS_GUILD_ID). */
-const OPEN_ON: ReadonlySet<string> = new Set(["1434977277115891725"]);
+/** Servers whose games can be played on custom maps: TommyKay's and
+ * GameMaster's test server. The bot checks this too (CUSTOM_MAPS_GUILD_IDS). */
+const OPEN_ON: ReadonlySet<string> = new Set(["341585283881631744", "1434977277115891725"]);
 
 export const canPlayCustomMaps = (guildId: string) => OPEN_ON.has(guildId);
 

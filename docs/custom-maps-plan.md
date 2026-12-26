@@ -2,7 +2,7 @@
 
 *Plan, 23 Dec 2026. Stage 1 (the reader) is built and tried out by Niko. Stage 2
 (the mod library, saved maps, games on them) is live since 23 Dec.
-Games can only use custom maps on the test server until Niko says otherwise.*
+Games can use custom maps on TommyKay's server (since 26 Dec) and the test server.*
 
 **Goal:** a host gives GameMaster their mod, checks a preview, and gets a live
 map with the right owners, colors, leaders, factories and flags. Nobody has to
@@ -85,7 +85,7 @@ The pages are `/custom-maps` and `/mods`. How they look: `docs/branding.md`.
 
 **Daily Steam check:** the bot compares the library with Steam once a day and
 tells Host Management which mods have a newer version, once per update. Test
-server only for now (`CUSTOM_MAPS_GUILD_ID`).
+server only (`MOD_NEWS_GUILD_ID`).
 
 ### Games on a custom map
 
@@ -148,8 +148,8 @@ calendar's "Game controls" button opened the wrong game.
    `scripts/export_map_nations.py`). Tried live the same day on the test server:
    a whole game on the map from step 2, ended normally, with a made-up chat log.
    Found there and fixed: the roleplay page showed the standard flags.
-4. After that, Niko decides when TommyKay's server gets it: both `OPEN_ON`
-   (`gameMap.ts`) and `CUSTOM_MAPS_GUILD_ID` (bot).
+4. ~~Open it on TommyKay's server.~~ Done 26 Dec. Other servers later: both
+   `OPEN_ON` (`gameMap.ts`) and `CUSTOM_MAPS_GUILD_IDS` (bot).
 
 **Online storage is connected (23 Dec):** a private Backblaze bucket with a key
 that reaches nothing else. The five mods above are in it, every file compared
@@ -234,7 +234,7 @@ the live site.
 Any host can do it, on the page `/mods` or in the Mods step of Custom maps:
 
 1. The bot asks Steam once a day what changed and posts it with an **Update
-   mods** button. Test server only for now (`CUSTOM_MAPS_GUILD_ID`).
+   mods** button. Test server only (`MOD_NEWS_GUILD_ID`).
 2. The host drops their whole Steam mods folder (`394360`). Only the mods that
    have an update are opened. **Check everything** opens all of them.
 3. GameMaster compares the copy with the one it has and shows which nations
