@@ -1,0 +1,587 @@
+/* The Great Game betting page (/greatgame/bets). Colours, fonts and buttons
+   come from front.css (.ggf); everything here is scoped under .ggb. */
+
+.ggb-page {
+  min-height: 100vh;
+  padding: 18px 0 80px;
+}
+.ggb-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 max(16px, 3vw);
+}
+.ggb-nav .ggf-nav-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  white-space: nowrap;
+}
+.ggb-head,
+.ggb-section,
+.ggb-error,
+.ggb-loading {
+  width: min(100% - 32px, 1140px);
+  margin-inline: auto;
+}
+.ggb-head {
+  margin-top: 34px;
+  text-align: center;
+}
+.ggb-head .ggf-brush {
+  margin: 0;
+  font-size: clamp(46px, 9vw, 104px);
+  font-weight: 400;
+}
+.ggb-head p {
+  max-width: 52ch;
+  margin: 14px auto 0;
+  font-size: 18px;
+  line-height: 1.5;
+  color: var(--ggf-fg);
+}
+.ggb-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 22px;
+  padding: 12px 20px;
+  border: 1px solid var(--ggf-line);
+  border-radius: 14px;
+  background: rgba(10, 4, 24, 0.7);
+  text-align: left;
+  font-size: 16px;
+}
+.ggb-clock.is-open {
+  border-color: rgba(34, 229, 255, 0.5);
+}
+.ggb-clock > svg {
+  flex: none;
+  color: var(--ggf-cyan);
+}
+.ggb-clock b {
+  font-variant-numeric: tabular-nums;
+}
+.ggb-clock small {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--ggf-fg-2);
+}
+.ggb-loading {
+  margin-top: 60px;
+  text-align: center;
+  color: var(--ggf-fg-2);
+}
+.ggb-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 26px;
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 90, 122, 0.6);
+  border-radius: 12px;
+  background: rgba(90, 10, 30, 0.5);
+}
+
+.ggb-section {
+  margin-top: 46px;
+}
+.ggb-section h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 16px;
+  font: 900 30px/1.05 var(--ggf-display);
+  letter-spacing: 0.01em;
+}
+.ggb-section h2 i {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--ggf-pink);
+  font: 800 17px/1 var(--ggf-digit);
+  color: #fff;
+}
+.ggb-note {
+  margin: 0 0 14px;
+  font-size: 15.5px;
+  line-height: 1.5;
+  color: var(--ggf-fg-2);
+}
+.ggb-amounts + .ggb-note {
+  margin: 12px 0 0;
+}
+
+/* Choices are real radio buttons, hidden inside the card they switch. */
+.ggb label {
+  position: relative;
+  cursor: pointer;
+}
+.ggb label > input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.ggb label:has(input:focus-visible) {
+  outline: 2px solid var(--ggf-cyan);
+  outline-offset: 3px;
+}
+.ggb label.is-off {
+  cursor: not-allowed;
+  opacity: 0.38;
+}
+
+/* Teams: seven across, each in its own colour. */
+.ggb-teams {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px;
+}
+.ggb-team,
+.ggb-slip {
+  --team-ink: color-mix(in srgb, var(--team) 60%, #fff);
+}
+@supports (color: oklch(from red l c h)) {
+  .ggb-team,
+  .ggb-slip {
+    --team-ink: oklch(from var(--team) max(l, 0.72) c h);
+  }
+}
+.ggb-team {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 10px 12px;
+  border: 2px solid color-mix(in srgb, var(--team-ink) 34%, transparent);
+  border-radius: 14px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--team) 24%, transparent), transparent 70%), var(--ggf-panel);
+  text-align: center;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+.ggb-team.is-choice:not(.is-off):hover {
+  border-color: var(--team-ink);
+}
+.ggb-team:has(input:checked),
+.ggb-team.is-winner {
+  border-color: var(--team-ink);
+  box-shadow: 0 0 0 2px var(--team-ink), 0 0 26px color-mix(in srgb, var(--team-ink) 45%, transparent);
+  transform: translateY(-3px);
+}
+.ggb-team-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.ggb-team-name b {
+  font: 900 20px/1.05 var(--ggf-display);
+  color: var(--team-ink);
+}
+.ggb-team-name small {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ggf-fg-2);
+  overflow-wrap: anywhere;
+}
+.ggb-team-bets {
+  position: relative;
+  width: 100%;
+  padding-top: 9px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.ggb-team-bets::before,
+.ggb-team-bets i {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 4px;
+  border-radius: 2px;
+}
+.ggb-team-bets::before {
+  right: 0;
+  background: rgba(255, 255, 255, 0.12);
+}
+.ggb-team-bets i {
+  background: var(--team-ink);
+  transition: width 0.4s;
+}
+
+.ggb-kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.ggb-kind {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px;
+  border: 2px solid var(--ggf-line);
+  border-radius: 14px;
+  background: var(--ggf-panel);
+}
+.ggb-kind b {
+  font: 900 24px/1.05 var(--ggf-display);
+}
+.ggb-kind span {
+  font-size: 16px;
+  color: var(--ggf-fg-2);
+}
+.ggb-kind em {
+  margin-top: 4px;
+  font-size: 15px;
+  font-style: normal;
+  font-weight: 700;
+  color: var(--ggf-cyan);
+}
+.ggb-kind:not(.is-off):hover {
+  border-color: rgba(255, 255, 255, 0.4);
+}
+.ggb-kind:has(input:checked) {
+  border-color: var(--ggf-pink);
+  box-shadow: 0 0 22px rgba(255, 43, 214, 0.4);
+}
+
+.ggb-amounts {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 8px;
+}
+.ggb-amount {
+  --edge: var(--ggf-cyan);
+  display: grid;
+  place-items: center;
+  height: 60px;
+  border: 2px solid color-mix(in srgb, var(--edge) 40%, transparent);
+  border-radius: 12px;
+  background: var(--ggf-panel);
+  font: 800 22px/1 var(--ggf-digit);
+}
+.ggb-amount.is-risky {
+  --edge: #ffab40;
+  color: #ffd9a8;
+}
+.ggb-amount:not(.is-off):hover {
+  border-color: var(--edge);
+}
+.ggb-amount:has(input:checked) {
+  border-color: var(--edge);
+  background: var(--edge);
+  color: #12061f;
+}
+
+/* The two endings. */
+.ggb-outcomes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.ggb-outcomes article {
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid;
+}
+.ggb-outcomes .is-win {
+  border-color: rgba(76, 226, 160, 0.55);
+  background: rgba(14, 70, 48, 0.42);
+}
+.ggb-outcomes .is-lose {
+  border-color: rgba(255, 90, 122, 0.5);
+  background: rgba(84, 12, 34, 0.42);
+}
+.ggb-outcomes h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ggf-fg-2);
+}
+.ggb-outcomes p {
+  margin: 8px 0 0;
+  font-size: 16px;
+}
+.ggb-outcomes .ggb-big {
+  font: 900 30px/1.1 var(--ggf-display);
+}
+.is-win .ggb-big {
+  color: #7df0bd;
+}
+.is-lose .ggb-big {
+  color: #ff9db0;
+}
+.ggb-outcomes ul {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ggb-outcomes li {
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(255, 171, 64, 0.16);
+  font-size: 15.5px;
+  line-height: 1.45;
+}
+.ggb-outcomes li svg {
+  flex: none;
+  margin-top: 2px;
+  color: #ffab40;
+}
+.ggb-outcomes li.is-fine {
+  background: rgba(255, 255, 255, 0.06);
+}
+.ggb-outcomes li.is-fine svg {
+  color: #7df0bd;
+}
+
+.ggb-agree {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 171, 64, 0.6);
+  border-radius: 12px;
+  font-size: 16px;
+  line-height: 1.45;
+}
+.ggb-agree input {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  accent-color: #ffab40;
+}
+.ggb-go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 20px;
+}
+.ggb .ggf-btn {
+  min-height: 54px;
+  font-size: 20px;
+  text-transform: none;
+  letter-spacing: 0.01em;
+}
+.ggb .ggf-btn:disabled {
+  cursor: not-allowed;
+  filter: grayscale(0.8);
+  opacity: 0.5;
+  box-shadow: none;
+  transform: none;
+}
+.ggb-quiet {
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  font: 600 16px/1.2 var(--ggf-body);
+  color: var(--ggf-fg-2);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.ggb-quiet:hover {
+  color: #fff;
+}
+.ggb-section + .ggb-quiet {
+  display: block;
+  width: min(100% - 32px, 1140px);
+  margin: 12px auto 0;
+  text-align: left;
+}
+.ggb-blocked {
+  margin: 0;
+  padding: 22px;
+  border: 1px solid var(--ggf-line);
+  border-radius: 14px;
+  background: var(--ggf-panel);
+  font-size: 17px;
+  line-height: 1.5;
+}
+.ggb-blocked p {
+  margin: 0 0 16px;
+}
+
+/* The slip: a printed ticket in the team's colour, torn off at the stub. */
+.ggb-slip {
+  --cut: 15px;
+  display: grid;
+  grid-template-columns: 1fr minmax(210px, 28%);
+  color: #14081f;
+  filter: drop-shadow(0 10px 26px color-mix(in srgb, var(--team-ink) 32%, transparent));
+}
+.ggb-slip-main,
+.ggb-slip-stub {
+  background: color-mix(in oklab, var(--team-ink) 34%, #fdf8ef);
+}
+.ggb-slip-main {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 26px 28px;
+  border-left: 12px solid var(--team);
+  border-radius: 14px 0 0 14px;
+  mask: radial-gradient(circle var(--cut) at 100% 0, transparent 98%, #000) top / 100% 51% no-repeat, radial-gradient(circle var(--cut) at 100% 100%, transparent 98%, #000) bottom / 100% 51% no-repeat;
+}
+.ggb-slip-main b {
+  display: block;
+  font: 900 clamp(28px, 4.4vw, 46px)/1 var(--ggf-display);
+}
+.ggb-slip-main span {
+  display: block;
+  margin-top: 8px;
+  font-size: 20px;
+  font-weight: 600;
+}
+.ggb-slip-stub {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 18px;
+  border-left: 3px dashed rgba(20, 8, 31, 0.4);
+  border-radius: 0 14px 14px 0;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
+  mask: radial-gradient(circle var(--cut) at 0 0, transparent 98%, #000) top / 100% 51% no-repeat, radial-gradient(circle var(--cut) at 0 100%, transparent 98%, #000) bottom / 100% 51% no-repeat;
+}
+.ggb-slip-stub b {
+  font: 800 48px/1.05 var(--ggf-digit);
+}
+.ggb-slip.is-lost,
+.ggb-slip.is-void {
+  filter: grayscale(0.75) brightness(0.8);
+}
+.ggb-slip + .ggb-outcomes,
+.ggb-slip + .ggb-note {
+  margin-top: 16px;
+}
+
+.ggb-rules ul {
+  display: grid;
+  gap: 10px;
+  max-width: 78ch;
+  margin: 0;
+  padding: 0 0 0 20px;
+  list-style: disc;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ggf-fg-2);
+}
+.ggb-rules li::marker {
+  color: var(--ggf-pink);
+}
+.ggb-organizer {
+  padding: 22px;
+  border: 1px solid rgba(34, 229, 255, 0.45);
+  border-radius: 14px;
+  background: rgba(8, 24, 40, 0.6);
+}
+.ggb-organizer p {
+  margin: 0 0 6px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.ggb-organizer select {
+  min-height: 54px;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 12px;
+  background: #12071f;
+  font: 600 17px/1 var(--ggf-body);
+  color: #fff;
+}
+
+@media (max-width: 1000px) {
+  .ggb-teams {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .ggb-nav .ggf-nav-home {
+    letter-spacing: 0.06em;
+  }
+  .ggb-section {
+    margin-top: 38px;
+  }
+  .ggb-teams,
+  .ggb-kinds,
+  .ggb-outcomes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ggb-team {
+    flex-direction: row;
+    gap: 14px;
+    padding: 12px 14px;
+    text-align: left;
+  }
+  .ggb-team:has(input:checked),
+  .ggb-team.is-winner {
+    transform: none;
+  }
+  .ggb-team-bets {
+    width: 64px;
+    flex: none;
+    text-align: right;
+  }
+  .ggb-kind {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    padding: 14px 16px;
+  }
+  .ggb-kind em {
+    grid-row: 1 / 3;
+    grid-column: 2;
+    align-self: center;
+    margin: 0;
+  }
+  .ggb-amounts {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .ggb-go .ggf-btn {
+    width: 100%;
+    justify-content: center;
+    min-height: 58px;
+    padding: 8px 16px;
+    line-height: 1.15;
+  }
+  .ggb-organizer select {
+    width: 100%;
+  }
+  .ggb-slip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ggb-slip-main {
+    gap: 16px;
+    padding: 20px 18px;
+    border-radius: 14px 14px 0 0;
+    mask: radial-gradient(circle var(--cut) at 0 100%, transparent 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle var(--cut) at 100% 100%, transparent 98%, #000) right / 51% 100% no-repeat;
+  }
+  .ggb-slip-stub {
+    border-left: 0;
+    border-top: 3px dashed rgba(20, 8, 31, 0.4);
+    border-radius: 0 0 14px 14px;
+    mask: radial-gradient(circle var(--cut) at 0 0, transparent 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle var(--cut) at 100% 0, transparent 98%, #000) right / 51% 100% no-repeat;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ggb-team,
+  .ggb-team-bets i {
+    transition: none;
+  }
+}

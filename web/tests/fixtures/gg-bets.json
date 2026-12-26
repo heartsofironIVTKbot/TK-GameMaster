@@ -1,0 +1,20 @@
+{
+  "about": "What a settled Great Game bet changes. Read by web/tests/greatGameBets.test.mjs and GameMaster Bot/tests/great_game_bets.py, so the website and the bot can't disagree. The bet is always on team t1.",
+  "cases": [
+    { "name": "5 commends, won: 10 back", "have": { "rp": 6 }, "kind": "rp", "amount": 5, "winner": "t1", "status": "won", "change": 5, "warned": 0 },
+    { "name": "5 Merit, won: 20 back", "have": { "merit": 12 }, "kind": "merit", "amount": 5, "winner": "t1", "status": "won", "change": 15, "warned": 0 },
+    { "name": "10 Merit, won: 40 back", "have": { "merit": 10 }, "kind": "merit", "amount": 10, "winner": "t1", "status": "won", "change": 30, "warned": 0 },
+    { "name": "10 Historical commends, won with 2 warnings", "have": { "hist": 10, "hist_warns": 2 }, "kind": "hist", "amount": 10, "winner": "t1", "status": "won", "change": 10, "warned": 0 },
+    { "name": "2 commends, lost", "have": { "rp": 6 }, "kind": "rp", "amount": 2, "winner": "t2", "status": "lost", "change": -2, "warned": 0 },
+    { "name": "exactly 5, lost: no warning", "have": { "rp": 6 }, "kind": "rp", "amount": 5, "winner": "t2", "status": "lost", "change": -5, "warned": 0 },
+    { "name": "6, lost: one warning", "have": { "rp": 6 }, "kind": "rp", "amount": 6, "winner": "t2", "status": "lost", "change": -6, "warned": 1 },
+    { "name": "6 Merit, lost: one warning", "have": { "merit": 8 }, "kind": "merit", "amount": 6, "winner": "t2", "status": "lost", "change": -6, "warned": 1 },
+    { "name": "second warning", "have": { "hist": 9, "hist_warns": 1 }, "kind": "hist", "amount": 9, "winner": "t2", "status": "lost", "change": -9, "warned": 1 },
+    { "name": "never a third warning", "have": { "rp": 9, "rp_warns": 2 }, "kind": "rp", "amount": 9, "winner": "t2", "status": "lost", "change": -9, "warned": 0 },
+    { "name": "the other mode's warnings don't count", "have": { "hist": 7, "rp_warns": 2 }, "kind": "hist", "amount": 7, "winner": "t2", "status": "lost", "change": -7, "warned": 1 },
+    { "name": "points taken away since, lost: never below 0", "have": { "rp": 3 }, "kind": "rp", "amount": 8, "winner": "t2", "status": "lost", "change": -3, "warned": 1 },
+    { "name": "points taken away since, won: only what is left counts", "have": { "merit": 2 }, "kind": "merit", "amount": 8, "winner": "t1", "status": "won", "change": 6, "warned": 0 },
+    { "name": "game-banned since: called off", "have": { "rp": 9, "banned": true }, "kind": "rp", "amount": 9, "winner": "t1", "status": "void", "change": 0, "warned": 0 },
+    { "name": "no winner: called off", "have": { "rp": 9 }, "kind": "rp", "amount": 9, "winner": "none", "status": "void", "change": 0, "warned": 0 }
+  ]
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, BookOpen, ChevronDown, Film, ShieldCheck } from "lucide-react";
+import { ArrowRight, BookOpen, ChevronDown, Film, ShieldCheck, Ticket } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PHASE_LABEL, PHASES } from "@/lib/greatGame/model";
@@ -112,6 +112,11 @@ export default function GGFront() {
             <a href="#ruleset" className="is-rules">
               <BookOpen size={15} aria-hidden /> Ruleset
             </a>
+            {event?.phase === "locked" && (
+              <Link href="/greatgame/bets" className="is-rules">
+                <Ticket size={15} aria-hidden /> Bets
+              </Link>
+            )}
           </div>
         </nav>
 
@@ -156,8 +161,12 @@ export default function GGFront() {
             </span>
           </h1>
           <div className="ggf-cta">
-            {/* The way in on top; the anthem and the replay (or how it works) side by side below it. */}
-            {room ? (
+            {/* The way in on top (once the teams are locked: the bets); the anthem and the replay (or how it works) side by side below it. */}
+            {event?.phase === "locked" ? (
+              <Link className="ggf-btn is-primary" href="/greatgame/bets">
+                <Ticket size={20} aria-hidden /> Bet on a team
+              </Link>
+            ) : room ? (
               <a className="ggf-btn is-primary" href={room}>
                 Enter the draft room <ArrowRight size={18} aria-hidden />
               </a>
@@ -175,7 +184,17 @@ export default function GGFront() {
               )}
             </div>
           </div>
-          {room && <p className="ggf-cta-note">The draft room is for players, casters and organizers. Everyone else: catch it live on stream.</p>}
+          {room && event?.phase === "locked" ? (
+            <p className="ggf-cta-note">
+              Players, casters and organizers:{" "}
+              <a className="ggf-link" href={room}>
+                enter the draft room
+              </a>
+              .
+            </p>
+          ) : room ? (
+            <p className="ggf-cta-note">The draft room is for players, casters and organizers. Everyone else: catch it live on stream.</p>
+          ) : null}
         </div>
         <AnthemLyrics anthem={anthem} />
         <a className="ggf-scroll" href="#dates" aria-label="Scroll down">
