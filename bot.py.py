@@ -25030,6 +25030,30 @@ def _trusted_protected(stats: dict, member, label: str) -> bool:
     return stats.get("valor_trusted") == label and member.get_role(ROLE_IDS["VALOR"]) is not None
 
 
+async def _sync_trusted_after_commends(member, stats: dict, ctx: dict) -> list[str]:
+    """Promote at 5+ commends (Verified, no game ban in any mode); demote
+    below 5 (unless VIP / Valor for RP). Returns plain-text notes."""
+    label = ctx["label"]
+    commends = int(stats.get(ctx["key_commend"], 0) or 0)
+    if member is None:
+        return []
+    trusted = member.guild.get_role(ctx["role_trusted"])
+    verified = member.guild.get_role(ctx["role_verified"])
+    if trusted is None:
+        return []
+    note = None
+    if commends >= 5 and trusted not in member.roles and _is_game_banned_any(stats):
+        note = f"Has 5+ {label} commends, but game-banned players can't get Trusted."
+    elif commends >= 5 and trusted not in member.roles:
+        if verified is not None and verified in member.roles:
+            note = await _moderation_role(member, ctx["role_trusted"], True, f"Reached 5+ {label} commends and is Verified")
+        else:
+            note = f"Has 5+ {label} commends but no Verified role — Trusted not granted yet."
+    elif commends < 5 and trusted in member.roles and not _trusted_protected(stats, member, label):
+        note = await _moderation_role(member, ctx["role_trusted"], False, f"{label} commends dropped below 5")
+    return [note] if note else []
+
+
 async def apply_moderation_action(
     *,
     guild,
@@ -25107,29 +25131,7 @@ async def apply_moderation_action(
             events.append({"action": "unban", "reason": f"Automatic: {label} warnings dropped below 3"})
 
     async def trusted_after_commends():
-        """Promote at 5+ commends (Verified, no game ban in any mode); demote
-        below 5 (unless VIP / Valor for RP)."""
-        commends = int(stats.get(kc, 0) or 0)
-        if member is None:
-            return
-        trusted = member.guild.get_role(ctx["role_trusted"])
-        verified = member.guild.get_role(ctx["role_verified"])
-        if trusted is None:
-            return
-        if commends >= 5 and trusted not in member.roles and _is_game_banned_any(stats):
-            notes.append(f"Has 5+ {label} commends, but game-banned players can't get Trusted.")
-        elif commends >= 5 and trusted not in member.roles:
-            if verified is not None and verified in member.roles:
-                note = await _moderation_role(member, ctx["role_trusted"], True, f"Reached 5+ {label} commends and is Verified")
-                notes.append(note or "")
-            else:
-                notes.append(f"Has 5+ {label} commends but no Verified role — Trusted not granted yet.")
-        elif commends < 5 and trusted in member.roles:
-            if _trusted_protected(stats, member, label):
-                return
-            note = await _moderation_role(member, ctx["role_trusted"], False, f"{label} commends dropped below 5")
-            if note:
-                notes.append(note)
+        notes.extend(await _sync_trusted_after_commends(member, stats, ctx))
 
     key = (op, kind)
     archive_delta = None  # (action, amount | None, active | None)
@@ -33787,6 +33789,333 @@ async def mod_update_review_loop():
         print(f"⚠️ mod update reviews failed: {type(e).__name__}: {e}")
 
 
+# ==========================================================================
+# GREAT GAME BETS (website /greatgame/bets, docs/great-game-bets.md)
+# --------------------------------------------------------------------------
+# Players bet up to 10 commends or Merit on a team; the website only writes
+# the bets and the winner an organizer names. Everything that touches points
+# happens here, once the organizer's two minutes to take it back are over:
+#   won   the stake doubles (commends) or becomes four times as much (Merit)
+#   lost  the stake is gone; a bet over 5 also costs one warning, never a third
+#   void  no winner, or game-banned since: nothing changes
+# First everyone's points: a bet is marked settled in the same transaction
+# that changes the points, so a restart can never pay a bet twice. Then, one
+# by one, roles, the player's record and one DM. Rules shared with
+# web/src/lib/greatGame/bets.ts; both are tested on web/tests/fixtures/gg-bets.json.
+# Tables: keep the DDL identical to web/src/lib/greatGame/betStore.ts.
+# ==========================================================================
+_GG_BETS_DDL = """CREATE TABLE IF NOT EXISTS gg_bets (
+    slug VARCHAR(40) NOT NULL,
+    user_id VARCHAR(32) NOT NULL,
+    user_name VARCHAR(64) NOT NULL,
+    team_id VARCHAR(16) NOT NULL,
+    team_name VARCHAR(80) NOT NULL,
+    kind VARCHAR(8) NOT NULL,
+    amount INT NOT NULL,
+    placed_at BIGINT NOT NULL,
+    status VARCHAR(8) NOT NULL DEFAULT 'open',
+    change_points INT NULL,
+    warned TINYINT NOT NULL DEFAULT 0,
+    settled_at BIGINT NULL,
+    told_at BIGINT NULL,
+    PRIMARY KEY (slug, user_id)
+)"""
+_GG_BET_ROUNDS_DDL = """CREATE TABLE IF NOT EXISTS gg_bet_rounds (
+    slug VARCHAR(40) NOT NULL PRIMARY KEY,
+    guild_id VARCHAR(32) NOT NULL,
+    closes_at BIGINT NOT NULL,
+    winner_team VARCHAR(16) NULL,
+    winner_name VARCHAR(80) NULL,
+    decided_by VARCHAR(32) NULL,
+    decided_at BIGINT NULL,
+    payout_at BIGINT NULL,
+    paid_at BIGINT NULL
+)"""
+GG_BET_UNDO_SEC = 120
+GG_BET_WARN_OVER = 5
+GG_BET_WARN_LIMIT = 2
+GG_BET_NO_WINNER = "none"
+# kind → (stats key, users column, warning stats key, warning column, mode, what a winner gets back per point bet)
+GG_BET_KINDS = {
+    "rp": ("commends", "rp_commends", "warns", "rp_warns", "Roleplay", 2),
+    "hist": ("hist_commends", "hist_commends", "hist_warns", "hist_warns", "Historical", 2),
+    "merit": ("merit_points", "merit_points", "warns", "rp_warns", "Roleplay", 4),
+}
+_gg_bet_tables_ready = False
+
+
+def _gg_bet_outcome(stats: dict, bet: dict, winner: str) -> tuple[str, int, int]:
+    """→ (status, change in points, warnings given). Points taken away since the
+    bet count: nobody goes below 0 or wins on points they no longer have."""
+    key, _, warn_key, _, _, payout = GG_BET_KINDS[bet["kind"]]
+    if winner == GG_BET_NO_WINNER or _is_game_banned_any(stats):
+        return "void", 0, 0
+    amount = int(bet["amount"])
+    stake = max(0, min(amount, int(stats.get(key, 0) or 0)))
+    if bet["team_id"] == winner:
+        return "won", stake * (payout - 1), 0
+    warned = amount > GG_BET_WARN_OVER and int(stats.get(warn_key, 0) or 0) < GG_BET_WARN_LIMIT
+    return "lost", -stake, int(warned)
+
+
+def _due_gg_bet_rounds_mysql() -> list[dict]:
+    """Events whose winner is named and not fully paid out, past the time to take it back."""
+    global _gg_bet_tables_ready
+    if not _gg_bet_tables_ready:
+        _guild_settings_query_mysql(_GG_BETS_DDL, commit=True)
+        _guild_settings_query_mysql(_GG_BET_ROUNDS_DDL, commit=True)
+        _gg_bet_tables_ready = True
+    return _guild_settings_query_mysql(
+        "SELECT * FROM gg_bet_rounds WHERE winner_team IS NOT NULL AND paid_at IS NULL AND decided_at <= %s",
+        (int(time.time()) - GG_BET_UNDO_SEC,), fetch="all",
+    ) or []
+
+
+def _start_gg_bet_payout_mysql(slug: str) -> dict | None:
+    """From here the website can't take the winner back. → the round as it stands
+    now, or None when it was taken back (or named again) a moment ago."""
+    now = int(time.time())
+    _guild_settings_query_mysql(
+        "UPDATE gg_bet_rounds SET payout_at = %s WHERE slug = %s AND payout_at IS NULL "
+        "AND winner_team IS NOT NULL AND decided_at <= %s",
+        (now, slug, now - GG_BET_UNDO_SEC), commit=True,
+    )
+    row = _guild_settings_query_mysql("SELECT * FROM gg_bet_rounds WHERE slug = %s", (slug,), fetch="one")
+    return row if row and row.get("payout_at") and row.get("winner_team") else None
+
+
+def _unfinished_gg_bets_mysql(slug: str) -> list[dict]:
+    return _guild_settings_query_mysql(
+        "SELECT * FROM gg_bets WHERE slug = %s AND (status = 'open' OR told_at IS NULL) ORDER BY placed_at, user_id",
+        (slug,), fetch="all",
+    ) or []
+
+
+def _settle_gg_bet_mysql(bet: dict, stats: dict, status: str, change: int, warned: int) -> bool:
+    """The points and the bet's result in one transaction; False when the bet was settled before."""
+    key, column, warn_key, warn_column, _, _ = GG_BET_KINDS[bet["kind"]]
+    conn = None
+    cur = None
+    try:
+        conn = _db_get_connection()
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE gg_bets SET status = %s, change_points = %s, warned = %s, settled_at = %s "
+            "WHERE slug = %s AND user_id = %s AND status = 'open'",
+            (status, change, warned, int(time.time()), bet["slug"], str(bet["user_id"])),
+        )
+        if cur.rowcount != 1:
+            conn.rollback()
+            return False
+        if change or warned:
+            table, where, params = _users_where_one(bet["user_id"])
+            cur.execute(
+                f"UPDATE {table} SET {column} = %s, {warn_column} = %s WHERE {where}",
+                (int(stats.get(key, 0) or 0), int(stats.get(warn_key, 0) or 0), *params),
+            )
+        conn.commit()
+        return True
+    except Exception:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        raise
+    finally:
+        if cur is not None:
+            try:
+                cur.close()
+            except Exception:
+                pass
+        _close_pool_connection_safe(conn)
+
+
+def _mark_gg_bet_told_mysql(slug: str, uid: str) -> None:
+    _guild_settings_query_mysql(
+        "UPDATE gg_bets SET told_at = %s WHERE slug = %s AND user_id = %s", (int(time.time()), slug, uid), commit=True)
+
+
+async def _settle_gg_bet(bet: dict, winner: str) -> None:
+    """One bet's points (cache and database)."""
+    uid = str(bet["user_id"])
+    key, _, warn_key, _, _, _ = GG_BET_KINDS[bet["kind"]]
+    stats = await _load_stats_for_write(uid)
+    status, change, warned = _gg_bet_outcome(stats, bet, winner)
+    # The cached record first: anything else saving this player meanwhile then writes the new numbers too.
+    stats[key] = int(stats.get(key, 0) or 0) + change
+    stats[warn_key] = int(stats.get(warn_key, 0) or 0) + warned
+    saved = False
+    try:
+        saved = await _run_mysql_io(_settle_gg_bet_mysql, bet, stats, status, change, warned, label="great game bet")
+    finally:
+        if not saved:
+            stats[key] -= change
+            stats[warn_key] -= warned
+    if saved:
+        bet.update(status=status, change_points=change, warned=warned)
+
+
+def _gg_bet_points(kind: str, amount: int) -> str:
+    """"5 Roleplay commends", "1 Historical commend", "3 Merit"."""
+    if kind == "merit":
+        return f"{amount} Merit"
+    return f"{amount} {GG_BET_KINDS[kind][4]} commend{'' if amount == 1 else 's'}"
+
+
+def _gg_bet_embed(bet: dict, round_: dict, stats: dict, notes: list[str]) -> discord.Embed:
+    """What the player gets as a DM."""
+    kind, amount, change = bet["kind"], int(bet["amount"]), int(bet.get("change_points") or 0)
+    key, _, warn_key, _, mode, payout = GG_BET_KINDS[kind]
+    team, winner = f"**{bet['team_name']}**", f"**{round_.get('winner_name')}**"
+    stake = f"**{_gg_bet_points(kind, amount)}**"
+    if bet["status"] == "won":
+        bet_now = change // (payout - 1)
+        embed = discord.Embed(
+            title="🏆 You won your Great Game bet!",
+            description=f"{winner} won the Great Game, and you had {stake} on them. "
+                        f"You get **{_gg_bet_points(kind, bet_now * payout)}** back.",
+            color=EmbedColor.SUCCESS,
+        )
+    elif bet["status"] == "lost":
+        embed = discord.Embed(
+            title="Your Great Game bet lost",
+            description=f"{winner} won the Great Game. You had {stake} on {team}, so that bet is gone.",
+            color=EmbedColor.DANGER,
+        )
+    else:
+        why = ("The Great Game ended without a winner." if round_.get("winner_team") == GG_BET_NO_WINNER
+               else "You were game-banned after placing it.")
+        embed = discord.Embed(
+            title="Your Great Game bet was called off",
+            description=f"{why} Your {stake} on {team} neither won nor lost anything.",
+            color=EmbedColor.INFO,
+        )
+    if change:
+        after = int(stats.get(key, 0) or 0)
+        name = "Your Merit" if kind == "merit" else f"Your {mode} commends"
+        embed.add_field(name=name, value=f"{after - change} → **{after}**", inline=False)
+    if bet.get("warned"):
+        embed.add_field(
+            name="1 warning",
+            value=f"A lost bet of more than {GG_BET_WARN_OVER} costs one warning. "
+                  f"You now have **{int(stats.get(warn_key, 0) or 0)}** {mode} warning(s).",
+            inline=False,
+        )
+    if notes:
+        embed.add_field(name="Status change", value=_trim_field("\n".join(f"• {note}" for note in notes)), inline=False)
+    return embed
+
+
+async def _tell_gg_bet(guild, bet: dict, round_: dict) -> None:
+    """Roles, the player's record and the DM of a settled bet."""
+    uid, kind = str(bet["user_id"]), bet["kind"]
+    change, warned = int(bet.get("change_points") or 0), int(bet.get("warned") or 0)
+    mode = GG_BET_KINDS[kind][4]
+    member = await _get_member_safe(guild, uid)
+    stats = await _load_stats_for_write(uid)
+    notes: list[str] = []
+    if change and member is not None:
+        if kind == "merit":
+            notes = await _sync_valor_role(member, stats)
+        else:
+            ctx = get_mod_context(mode)
+            # Winning can only earn Trusted and losing only cost it.
+            if (change > 0) == (int(stats.get(ctx["key_commend"], 0) or 0) >= 5):
+                notes = await _sync_trusted_after_commends(member, stats, ctx)
+    # Marked first: after a restart nobody gets the same DM (and record) twice.
+    await _run_mysql_io(_mark_gg_bet_told_mysql, bet["slug"], uid, label="great game bet told")
+    reason = f"Great Game bet: {_gg_bet_points(kind, int(bet['amount']))} on {bet['team_name']}. Winner: {round_.get('winner_name')}."
+    if change:
+        action = "merit" if kind == "merit" else "commend"
+        record_moderation_event(
+            uid, action if change > 0 else f"{action}_removed", mode=None if kind == "merit" else mode,
+            amount=abs(change), reason=reason, automatic=True, details={"notes": notes} if notes else None,
+        )
+    if warned:
+        record_moderation_event(uid, "warn", mode=mode, amount=warned, reason=reason, automatic=True)
+    target = member or await _resolve_dm_target(int(uid))
+    if target is not None:
+        await _dm_user_safe(target, embed=_gg_bet_embed(bet, round_, stats, notes), label="great game bet")
+
+
+def _finish_gg_bet_payout_mysql(slug: str) -> list[dict]:
+    """The round is done. → the bets by result, for the host log."""
+    _guild_settings_query_mysql(
+        "UPDATE gg_bet_rounds SET paid_at = %s WHERE slug = %s", (int(time.time()), slug), commit=True)
+    return _guild_settings_query_mysql(
+        "SELECT kind, status, COUNT(*) AS bets, SUM(ABS(COALESCE(change_points, 0))) AS points, SUM(warned) AS warned "
+        "FROM gg_bets WHERE slug = %s GROUP BY kind, status", (slug,), fetch="all",
+    ) or []
+
+
+def _gg_bet_summary_embed(round_: dict, rows: list[dict]) -> discord.Embed:
+    def line(status: str) -> str:
+        picked = [row for row in rows if row["status"] == status]
+        bets = sum(int(row["bets"]) for row in picked)
+        points = [_gg_bet_points(row["kind"], int(row["points"] or 0)) for row in picked if int(row["points"] or 0)]
+        return f"{bets} bet{'' if bets == 1 else 's'}" + (f": {', '.join(points)}" if points else "")
+
+    embed = discord.Embed(title="Great Game bets paid out", color=EmbedColor.BRAND)
+    embed.add_field(name="Winner", value=str(round_.get("winner_name")), inline=True)
+    if str(round_.get("decided_by") or "").isdigit():
+        embed.add_field(name="Named by", value=f"<@{round_['decided_by']}>", inline=True)
+    if round_.get("winner_team") != GG_BET_NO_WINNER:
+        embed.add_field(name="Won", value=line("won"), inline=False)
+        embed.add_field(name="Lost", value=line("lost"), inline=False)
+        embed.add_field(name="Warnings given", value=str(sum(int(row["warned"] or 0) for row in rows)), inline=True)
+    if any(row["status"] == "void" for row in rows):
+        embed.add_field(name="Called off", value=line("void"), inline=True)
+    return embed
+
+
+async def _pay_out_gg_bets(slug: str) -> None:
+    """One event's bets, for the current server. What fails stays for the next round of the loop."""
+    guild = bot.get_guild(cur_gid())
+    if guild is None or not _guild_active():
+        return
+    round_ = await _run_mysql_io(_start_gg_bet_payout_mysql, slug, label="great game payout start")
+    if not round_:
+        return
+    failed = 0
+    # Everyone's points first (fast), then roles and DMs (slow).
+    for bet in await _run_mysql_io(_unfinished_gg_bets_mysql, slug, label="great game bets read"):
+        if bet["status"] != "open":
+            continue
+        try:
+            await _settle_gg_bet(bet, str(round_["winner_team"]))
+        except Exception as e:
+            failed += 1
+            print(f"⚠️ great game bet of {bet['user_id']} not settled yet: {type(e).__name__}: {e}")
+    await _refresh_player_stats_cache()
+    for bet in await _run_mysql_io(_unfinished_gg_bets_mysql, slug, label="great game bets read"):
+        if bet["status"] == "open":
+            continue
+        try:
+            await _tell_gg_bet(guild, bet, round_)
+        except Exception as e:
+            failed += 1
+            print(f"⚠️ great game bet of {bet['user_id']}: roles or DM failed: {type(e).__name__}: {e}")
+        await asyncio.sleep(0.5)
+    if failed:
+        return
+    rows = await _run_mysql_io(_finish_gg_bet_payout_mysql, slug, label="great game payout end")
+    await send_host_log_embed(_gg_bet_summary_embed(round_, rows))
+
+
+@tasks.loop(seconds=30)
+async def great_game_bets_loop():
+    await bot.wait_until_ready()
+    if not _SERVER_SETTINGS_READY:
+        return  # right after a restart no server knows its roles yet
+    try:
+        for round_ in await _run_mysql_io(_due_gg_bet_rounds_mysql, label="great game bets check"):
+            with guild_scope(round_["guild_id"]):
+                await _pay_out_gg_bets(str(round_["slug"]))
+    except Exception as e:
+        print(f"⚠️ great game bets failed: {type(e).__name__}: {e}")
+
+
 # Web requests that write their own audit rows (roster handlers, game
 # lifecycle, and everything that goes through record_moderation_event).
 _AUDIT_SELF_RECORDED = frozenset({
@@ -38662,6 +38991,9 @@ async def on_ready():
             loops_started += 1
         if not mod_update_review_loop.is_running():
             mod_update_review_loop.start()
+            loops_started += 1
+        if not great_game_bets_loop.is_running():
+            great_game_bets_loop.start()
             loops_started += 1
         if not web_schedule_request_loop.is_running():
             web_schedule_request_loop.start()
