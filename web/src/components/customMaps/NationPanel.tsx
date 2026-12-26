@@ -1,14 +1,15 @@
 "use client";
 
-import { ArrowLeft, TriangleAlert, Undo2 } from "lucide-react";
+import { ArrowLeft, Save, TriangleAlert, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import ColorPicker from "@/components/ColorPicker";
 import NationFacts from "@/components/NationFacts";
+import FocusTreeButton from "@/components/focus/FocusTreeButton";
 import { Toggle } from "@/components/schedule/ui";
 import type { ResourceInfo } from "@/data/resources";
 import { LONGEST_NAME, nameProblem } from "@/lib/customMaps/nationNames";
 import type { SavedNation } from "@/lib/customMaps/savedMap";
-import { placeholderFlag, placeholderPortrait, type CountryScenarioData, type IdeologyInfo } from "@/data/scenarioData";
+import { customScenario, placeholderFlag, placeholderPortrait, type CountryScenarioData, type IdeologyInfo } from "@/data/scenarioData";
 import { Note } from "./parts";
 import { andList, usedColors } from "./words";
 import { usePictures } from "./pictures";
@@ -126,6 +127,31 @@ function NameField({ nation, nations, disabled, onRename }: { nation: SavedNatio
   );
 }
 
+/** Focus trees are made with the saved map. Until then this says so, where
+ * they will be. */
+function FocusTreeOf({ maker, tag, nation, flagUrl }: { maker: MapMaker; tag: string; nation: string; flagUrl: string }) {
+  const { editing, justSaved, lacking } = maker;
+  // The map as it was saved last, when that is what's on screen.
+  const saved = editing ?? (justSaved && typeof justSaved.trees === "number" ? justSaved : null);
+  const majorTags = (editing ?? maker).nations.filter((entry) => entry.major).map((entry) => entry.tag);
+  if (saved) return <FocusTreeButton key={saved.id} scenarioId={customScenario({ id: saved.id, name: saved.name, majorTags })} tag={tag} nation={nation} flagUrl={flagUrl} />;
+  return (
+    <section>
+      <h3 className="mb-2 text-xs font-semibold text-ink-500">Focus tree</h3>
+      {lacking.trees.length > 0 ? (
+        <Note tone="warning" icon={TriangleAlert}>
+          <p>This map will have no focus trees: the library doesn&apos;t have those of {andList(lacking.trees)} yet. Add {lacking.trees.length === 1 ? "it" : "them"} again under Mods.</p>
+        </Note>
+      ) : (
+        <p className="gm-cut flex items-start gap-2.5 bg-ink-900 p-3 text-xs text-ink-300 [--cut:8px]">
+          <Save aria-hidden className="mt-px h-4 w-4 shrink-0 text-brand-400" strokeWidth={1.75} />
+          Focus trees are made when you save the map. After that, you and the players can open them here.
+        </p>
+      )}
+    </section>
+  );
+}
+
 /** A nation of the map being made, with what the host decides about it. */
 export default function NationPanel({ maker, made, tag, onBack }: { maker: MapMaker; made: MadeMap; tag: string; onBack: () => void }) {
   const nation = made.map.nations[tag];
@@ -148,7 +174,9 @@ export default function NationPanel({ maker, made, tag, onBack }: { maker: MapMa
   const set = (patch: Parameters<MapMaker["choose"]>[1]) => maker.choose(new Set([tag]), patch);
   const alike = choice?.color ? maker.alikeIn(tag, choice.color) : [];
   return (
-    <NationSheet name={choice?.name ?? nation.name} flagUrl={scenario.flagUrl} scenario={scenario} ideologies={made.scenario.ideologies} resources={made.scenario.resources} onBack={onBack}>
+    <NationSheet name={choice?.name ?? nation.name} flagUrl={scenario.flagUrl} scenario={scenario} ideologies={made.scenario.ideologies} resources={made.scenario.resources} onBack={onBack}
+      belowSpirits={<FocusTreeOf maker={maker} tag={tag} nation={choice?.name ?? nation.name} flagUrl={scenario.flagUrl} />}
+    >
       {choice && (
         <div className="gm-cut space-y-3 bg-ink-900 p-3.5 [--cut:10px]">
           <NameField nation={choice} nations={maker.nations} disabled={maker.work !== null} onRename={(name) => set({ name })} />
