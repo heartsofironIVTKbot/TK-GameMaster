@@ -1,7 +1,7 @@
 """The daily Steam check of the mod library (2026-12-23).
 
-Each update is announced once, only to the custom maps trial server, and a
-message that could not be sent is tried again. Discord, Steam and the
+Each update is announced once, only to Host Management of TommyKay's server,
+and a message that could not be sent is tried again. Discord, Steam and the
 database are faked.
 
 Run from the repo root with the bot's packages installed:
@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import importlib.util
 import os
+import time
 
 BOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(BOT)
@@ -61,7 +62,7 @@ def scope(gid):
     yield
 
 
-real_dates = gm._steam_mod_dates
+real_dates, real_read = gm._steam_mod_dates, gm._read_mod_library_mysql
 gm._run_mysql_io, gm._steam_mod_dates, gm.guild_scope = run_mysql, dates, scope
 gm._guild_active = lambda gid=None: True
 gm._staff_notice_channel = lambda: channel
@@ -79,7 +80,9 @@ text = sent[0]["embed"].description
 check("the message names it with both dates", "The Road to 56" in text and f"<t:{12 * 86400}:D>" in text and f"<t:{10 * 86400}:D>" in text, text)
 check("up to date and hidden mods are not in it", "Millennium" not in text and "Hidden" not in text, text)
 check("it links to the page", sent[0]["view"].children[0].url.endswith("/mods"))
-check("only the trial server is told", set(scopes) == {1434977277115891725}, scopes)
+check("and to the mod on Steam", "](https://steamcommunity.com/sharedfiles/filedetails/?id=820260968)" in text, text)
+check("it says who may update", "Host Management, every host and mod developers" in sent[0]["embed"].fields[0].value)
+check("only TommyKay's server is told", set(scopes) == {341585283881631744}, scopes)
 check("the same update is not announced twice", run() == 0 and len(sent) == 1)
 steam["820260968"] = 13 * DAY
 check("the next update is", run() == 1 and len(sent) == 2)
@@ -98,6 +101,31 @@ asked.clear()
 check("an empty library asks Steam nothing", run() == 0 and asked == [])
 many = gm._mod_updates_embed([(str(i), f"Mod {i} *x*", DAY, 2 * DAY) for i in range(40)])
 check("a long list is cut", "and 25 more" in many.description and len(many.description) < 4096)
+check("all of a list's names are links", many.description.count("](https://") == 15)
+
+
+class Database:
+    """What was told before the move to TommyKay's server doesn't count."""
+    asked = []
+
+    def cursor(self):
+        return self
+
+    def execute(self, sql, params=()):
+        self.asked.append((" ".join(sql.split()), params))
+
+    def fetchall(self):
+        return []
+
+    commit = close = lambda self: None
+
+
+real_connection, gm._db_get_connection = gm._db_get_connection, Database
+real_read()
+gm._db_get_connection = real_connection
+notices = [(sql, params) for sql, params in Database.asked if "FROM mod_update_notices" in sql]
+check("older notices are left out", notices == [("SELECT workshop_id, steam_date FROM mod_update_notices WHERE notified_at >= %s", (gm.MOD_NEWS_SINCE,))], notices)
+check("that moment has passed, so nothing new is told twice", gm.MOD_NEWS_SINCE < time.time())
 check("the daily loop is there", gm.mod_library_update_loop.hours == 24)
 
 if os.environ.get("ASK_STEAM"):

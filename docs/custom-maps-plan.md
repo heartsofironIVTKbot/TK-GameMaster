@@ -84,8 +84,8 @@ setup → Tickets). Every mod and map notes who added it, and the audit log too.
 The pages are `/custom-maps` and `/mods`. How they look: `docs/branding.md`.
 
 **Daily Steam check:** the bot compares the library with Steam once a day and
-tells Host Management which mods have a newer version, once per update. Test
-server only (`MOD_NEWS_GUILD_ID`).
+tells Host Management which mods have a newer version, once per update. Only in
+the Staff notices channel of TommyKay's server (`MOD_NEWS_GUILD_ID`), since 27 Dec.
 
 ### Games on a custom map
 
@@ -234,7 +234,7 @@ the live site.
 Any host can do it, on the page `/mods` or in the Mods step of Custom maps:
 
 1. The bot asks Steam once a day what changed and posts it with an **Update
-   mods** button. Test server only (`MOD_NEWS_GUILD_ID`).
+   mods** button in the Staff notices channel of TommyKay's server.
 2. The host drops their whole Steam mods folder (`394360`). Only the mods that
    have an update are opened. **Check everything** opens all of them.
 3. GameMaster compares the copy with the one it has and shows which nations
