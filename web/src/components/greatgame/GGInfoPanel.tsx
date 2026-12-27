@@ -4,7 +4,7 @@ import { BookOpen, ExternalLink, Puzzle, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { PHASES, type GGState, type TimeoutRule } from "@/lib/greatGame/model";
 import { clock } from "./ggUi";
-import { GG_PREDRAFT_RULES, GG_RULESET_DOC } from "./ggRuleset";
+import { GG_RULESET_DOC } from "./ggRuleset";
 
 /**
  * The Rules and Mods panels from the top bar: side panels like the Log.
@@ -100,18 +100,8 @@ export function GGRules({ state, onClose }: { state: GGState; onClose: () => voi
       </p>
       <h3 className="gg-disp mt-5 text-lg font-extrabold uppercase">Ruleset</h3>
       <p className="mt-1 text-[13px] leading-snug" style={{ color: "var(--gg-fg-2)" }}>
-        To discuss with Tommy and the team captains before the draft:
+        The rules of the match itself, on one page: war dates, banned actions and the rules for single nations.
       </p>
-      <ul className="mt-2 grid gap-2">
-        {GG_PREDRAFT_RULES.map((rule) => (
-          <li key={rule.n} className="gg-rule">
-            <b className="gg-digit">{rule.n}</b>
-            <p className="text-[13px] leading-snug" style={{ color: "var(--gg-fg-2)" }}>
-              {rule.text}
-            </p>
-          </li>
-        ))}
-      </ul>
       <div className="mt-3 flex flex-wrap gap-2">
         <a className="gg-btn" href="/greatgame#ruleset" target="_blank" rel="noreferrer">
           <BookOpen size={15} aria-hidden /> Full ruleset

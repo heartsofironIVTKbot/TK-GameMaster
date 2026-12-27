@@ -1730,127 +1730,402 @@
   }
 }
 
-/* The ruleset (#ruleset), laid out like the official document. */
-.ggf-rb {
+/* The ruleset (#ruleset): parts that fold, with a search over all of them. */
+.ggf-rs {
   display: grid;
-  gap: 16px;
+  gap: 10px;
 }
-.ggf-rb-top {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+.ggf-rs-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
 }
-.ggf-rb-card {
-  min-width: 0;
-  padding: 18px 20px;
-  border-radius: 14px;
-  border: 1px solid var(--ggf-line);
-  background: var(--ggf-panel);
+.ggf-rs-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  max-width: 420px;
+  height: 46px;
+  padding: 0 8px 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+  color: var(--ggf-fg-3);
+  cursor: text;
 }
-.ggf-rb-card h3 {
-  margin: 0 0 12px;
-  font: 900 24px/1 var(--ggf-display);
-  text-transform: uppercase;
+.ggf-rs-search:hover {
+  border-color: rgba(34, 229, 255, 0.5);
+}
+.ggf-rs-search:focus-within {
+  border-color: var(--ggf-cyan);
+  box-shadow: 0 0 0 1px var(--ggf-cyan);
   color: var(--ggf-cyan);
 }
-.ggf-rb-rules {
-  columns: 2 420px;
-  column-gap: 32px;
+.ggf .ggf-rs-search input:focus-visible {
+  outline: none; /* the box around it lights up */
 }
-.ggf-rb-group {
-  break-inside: avoid-column;
-  margin-bottom: 18px;
+.ggf-rs-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: 500 16px/1 var(--ggf-body);
 }
-.ggf-rb-group h4 {
-  margin: 0 0 6px;
-  font: 900 18px/1.1 var(--ggf-display);
-  text-transform: uppercase;
+.ggf-rs-search input::placeholder {
+  color: var(--ggf-fg-3);
+  opacity: 1;
+}
+.ggf-rs-search button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  color: var(--ggf-fg-2);
+  cursor: pointer;
+}
+.ggf-rs-search button:hover {
+  background: rgba(255, 255, 255, 0.12);
   color: #fff;
 }
-.ggf-rb-list {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding-left: 20px;
-  list-style: disc;
-  font-size: 14.5px;
-  line-height: 1.55;
-  color: var(--ggf-fg-2);
-}
-.ggf-rb-list.is-numbered {
-  padding-left: 30px;
-  list-style: decimal;
-}
-.ggf-rb-list li::marker {
-  color: var(--ggf-pink);
-  font-weight: 800;
-}
-.ggf-rb-sub {
-  list-style: lower-alpha;
-  display: grid;
-  gap: 4px;
-  margin: 6px 0 0;
-  padding-left: 18px;
-}
-.ggf-rb-check {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 1px 7px;
+.ggf-rs-all {
+  margin-left: auto;
+  height: 46px;
+  padding: 0 18px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 999px;
-  background: rgba(255, 179, 71, 0.16);
-  color: #ffb347;
-  font: 800 10.5px/1.6 var(--ggf-digit);
-  letter-spacing: 0.1em;
+  background: rgba(0, 0, 0, 0.45);
+  color: var(--ggf-fg-2);
+  font: 700 15px/1 var(--ggf-body);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ggf-rs-all:hover {
+  border-color: var(--ggf-cyan);
+  color: #fff;
+}
+.ggf-rs-count {
+  margin-left: auto;
+  font-size: 15px;
+  color: var(--ggf-fg-2);
+  white-space: nowrap;
+}
+
+.ggf-rs-part {
+  --rs-part: #150a2c;
+  border: 1px solid var(--ggf-line);
+  border-radius: 14px;
+  background: var(--rs-part);
+  scroll-margin-top: 12px;
+  interpolate-size: allow-keywords;
+  transition: border-color 0.2s;
+}
+.ggf-rs-part:hover {
+  border-color: rgba(255, 43, 214, 0.5);
+}
+.ggf-rs-part[open] {
+  border-color: rgba(255, 43, 214, 0.45);
+}
+.ggf-rs-part::details-content {
+  block-size: 0;
+  overflow: clip;
+  transition:
+    block-size 0.28s ease,
+    content-visibility 0.28s allow-discrete;
+}
+.ggf-rs-part[open]::details-content {
+  block-size: auto;
+}
+/* What a search finds is there at once. */
+.ggf-rs-part.is-search,
+.ggf-rs-part.is-search * {
+  transition: none;
+}
+.ggf-rs-part.is-search::details-content {
+  transition: none;
+}
+.ggf-rs-part > summary {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px;
+  border-radius: 13px;
+  background: var(--rs-part);
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+.ggf-rs-part > summary::-webkit-details-marker {
+  display: none;
+}
+/* An open part keeps its bar in sight, so it can be folded from anywhere in it. */
+.ggf-rs-part[open] > summary {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-bottom: 1px solid var(--ggf-line);
+  border-radius: 13px 13px 0 0;
+}
+.ggf-rs-part.is-search > summary {
+  cursor: default;
+}
+.ggf-rs-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: rgba(34, 229, 255, 0.1);
+  color: var(--ggf-cyan);
+  transition:
+    background-color 0.2s,
+    color 0.2s;
+}
+.ggf-rs-part[open] .ggf-rs-icon {
+  background: var(--ggf-pink);
+  color: #16051f;
+}
+.ggf-rs-name {
+  display: grid;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ggf-rs-name b {
+  font: 900 clamp(22px, 2.6vw, 27px)/1 var(--ggf-display);
   text-transform: uppercase;
-  vertical-align: 1px;
+  letter-spacing: 0.01em;
+  color: #fff;
 }
-.ggf-rb-table-wrap {
-  overflow-x: auto;
-}
-.ggf-rb-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
-  line-height: 1.5;
+.ggf-rs-name small {
+  font-size: 14.5px;
+  line-height: 1.35;
   color: var(--ggf-fg-2);
 }
-.ggf-rb-table th,
-.ggf-rb-table td {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--ggf-line);
-  text-align: left;
-  vertical-align: top;
-}
-.ggf-rb-table thead th {
-  font: 800 11px/1.3 var(--ggf-digit);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+.ggf-rs-range {
+  flex: none;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
   color: var(--ggf-fg-3);
 }
-.ggf-rb-table tbody th {
-  color: #fff;
-  font-weight: 800;
+.ggf-rs-arrow {
+  flex: none;
+  color: var(--ggf-fg-2);
+  transition: transform 0.25s ease;
 }
-.ggf-rb-foot {
+.ggf-rs-part[open] .ggf-rs-arrow {
+  transform: rotate(180deg);
+  color: #fff;
+}
+.ggf-rs-part.is-search .ggf-rs-arrow {
+  visibility: hidden;
+}
+
+.ggf-rs-body {
+  padding: 4px 24px 10px;
+}
+.ggf-rs-group {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 8px 32px;
+  padding: 22px 0;
+}
+.ggf-rs-group + .ggf-rs-group {
+  border-top: 1px solid var(--ggf-line);
+}
+.ggf-rs-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  align-self: start;
   margin: 0;
-  font-size: 14px;
+  font: 900 21px/1.12 var(--ggf-display);
+  text-transform: uppercase;
+  text-wrap: balance;
+  color: var(--ggf-cyan);
+}
+.ggf-rs-rules,
+.ggf-rs-dates {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ggf-rs-rules > li {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 72ch);
+  font-size: 16px;
+  line-height: 1.55;
+  color: #ddd3f5;
+}
+.ggf-rs-n {
+  font: 900 20px/25px var(--ggf-display);
+  font-variant-numeric: tabular-nums;
+  color: var(--ggf-pink);
+}
+.ggf-rs strong {
+  font-weight: 800;
+  color: #fff;
+}
+.ggf-rs mark {
+  border-radius: 3px;
+  background: #ffd23f;
+  color: #1a0b2e;
+}
+.ggf-rs-points {
+  display: grid;
+  gap: 8px;
+  max-width: 76ch;
+  margin: 0;
+  padding: 0 0 0 20px;
+  list-style: disc;
+  font-size: 16px;
+  line-height: 1.55;
+  color: #ddd3f5;
+}
+.ggf-rs-points li::marker {
+  color: var(--ggf-pink);
+}
+.ggf-rs-rules .ggf-rs-points {
+  margin-top: 8px;
+  gap: 6px;
+  font-size: 15px;
   color: var(--ggf-fg-2);
 }
-@media (max-width: 980px) {
-  .ggf-rb-top {
+.ggf-rs-dates {
+  gap: 0;
+}
+.ggf-rs-dates > li {
+  position: relative;
+  padding: 0 0 20px 26px;
+}
+.ggf-rs-dates > li:last-child {
+  padding-bottom: 0;
+}
+.ggf-rs-dates > li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--ggf-pink);
+}
+.ggf-rs-dates > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 22px;
+  bottom: -2px;
+  width: 2px;
+  background: rgba(255, 43, 214, 0.35);
+}
+.ggf-rs-dates > li > b {
+  display: block;
+  margin-bottom: 8px;
+  font: 900 21px/22px var(--ggf-display);
+  text-transform: uppercase;
+  color: #fff;
+}
+.ggf-rs-table {
+  width: 100%;
+  max-width: 760px;
+  border-collapse: collapse;
+  font-size: 15.5px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: #ddd3f5;
+}
+.ggf-rs-table th,
+.ggf-rs-table td {
+  padding: 10px 12px 10px 0;
+  border-bottom: 1px solid var(--ggf-line);
+  text-align: left;
+}
+.ggf-rs-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.ggf-rs-table thead th {
+  padding-top: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ggf-fg-3);
+}
+.ggf-rs-table tbody th {
+  font-weight: 800;
+  color: #fff;
+}
+.ggf-rs-table tbody th > span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ggf-rs-table .is-boost {
+  font-weight: 800;
+  color: #7cf0a0;
+}
+.ggf-rs-table .is-none {
+  color: var(--ggf-fg-3);
+}
+.ggf-rs-none {
+  margin: 0;
+  padding: 22px;
+  border: 1px dashed rgba(255, 255, 255, 0.2);
+  border-radius: 14px;
+  color: var(--ggf-fg-2);
+}
+.ggf-rs-foot {
+  margin: 6px 0 0;
+  font-size: 15px;
+  color: var(--ggf-fg-2);
+}
+@media (max-width: 860px) {
+  .ggf-rs-group {
     grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 18px 0;
+  }
+  .ggf-rs-range {
+    display: none;
   }
 }
 @media (max-width: 640px) {
-  .ggf-rb-card {
-    padding: 16px 14px;
+  .ggf-rs-bar {
+    gap: 8px;
   }
-  .ggf-rb-table th,
-  .ggf-rb-table td {
-    padding: 7px 6px;
-    font-size: 13px;
+  .ggf-rs-all {
+    padding: 0 14px;
   }
-  .ggf-rb-table .is-phone-hidden {
+  .ggf-rs-part > summary {
+    gap: 12px;
+    padding: 12px;
+  }
+  .ggf-rs-body {
+    padding: 2px 14px 6px;
+  }
+  .ggf-rs-table {
+    font-size: 14.5px;
+  }
+  .ggf-rs-table th,
+  .ggf-rs-table td {
+    padding-right: 8px;
+  }
+  .ggf-rs-table .is-start {
     display: none; /* the boost and the total still say it */
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ggf-rs-part,
+  .ggf-rs-part::details-content,
+  .ggf-rs-icon,
+  .ggf-rs-arrow {
+    transition: none;
   }
 }

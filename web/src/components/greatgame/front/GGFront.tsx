@@ -257,7 +257,7 @@ function Dates() {
               ) : parts ? (
                 ["days", "hrs", "min", "sec"].map((unit, i) => (
                   <span key={unit} className="ggf-count-cell">
-                    <b>{String(parts[i]).padStart(2, "0")}</b>
+                    <b suppressHydrationWarning>{String(parts[i]).padStart(2, "0")}</b>
                     <small>{unit}</small>
                   </span>
                 ))
@@ -402,7 +402,7 @@ function Ruleset() {
   return (
     <section id="ruleset" className="ggf-section">
       <SectionHead kicker="Ruleset" title="The Great Game 2026 ruleset">
-        The rules of the match. Host & referees: {GG_RULESET_HOSTS}.
+        The rules of the match, in six parts. Open the one you need. Host and referees: {GG_RULESET_HOSTS}.
       </SectionHead>
       <GGRuleset />
     </section>
