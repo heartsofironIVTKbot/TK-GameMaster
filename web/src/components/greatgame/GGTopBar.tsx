@@ -1,6 +1,7 @@
 "use client";
 
 import { BookOpen, Puzzle, ScrollText, SlidersHorizontal, Volume2, VolumeX } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { draftOrder, strengthOrder } from "@/lib/greatGame/engine";
 import { PHASE_LABEL, PHASES, type GGState, type GGTeam } from "@/lib/greatGame/model";
@@ -282,16 +283,16 @@ export default function GGTopBar({
         </div>
       </div>
 
-      {/* Left: the wordmark. */}
-      <div className="pointer-events-auto absolute left-5 top-[16px] hidden md:block">
-        <div className="gg-brush gg-brush-live" style={{ fontSize: 34, lineHeight: 1 }}>
+      {/* Left: the wordmark, back to the event's main page. */}
+      <Link href="/greatgame" className="gg-home pointer-events-auto absolute left-5 top-[16px] hidden md:block" title="Back to the main page" aria-label="The Great Game 2026: back to the main page">
+        <span className="gg-brush gg-brush-live block" style={{ fontSize: 34, lineHeight: 1 }}>
           The Great Game
-        </div>
-        <div className="mt-[5px] flex items-center gap-2.5 pl-1">
+        </span>
+        <span className="mt-[5px] flex items-center gap-2.5 pl-1">
           <span className="gg-year">2026</span>
           <span className="gg-road">Road to 56</span>
-        </div>
-      </div>
+        </span>
+      </Link>
 
       {/* Middle: the notch (its slopes start right at the band's edge). */}
       <div

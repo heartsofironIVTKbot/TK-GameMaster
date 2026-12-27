@@ -62,6 +62,8 @@ export interface HighlightState {
   hover: HoverTarget | null;
   /** Selected nation that is still free: still yellow glow. */
   pendingTag: string | null;
+  /** Several nations in that glow at once (the Great Game: a whole team). Used instead of `pendingTag` when set. */
+  pendingTags?: readonly string[] | null;
   /** Selected nation that is a reserved major power: electric blue. */
   coopTag: string | null;
   /** Several nations in the blue style at once (host lock map: the lock
@@ -548,7 +550,7 @@ export class NationHighlightController {
     );
     this.syncTags("others", state.othersTags ?? []);
     this.syncOthersBreath((state.othersTags ?? []).length > 0);
-    this.syncTags("pending", state.pendingTag ? [state.pendingTag] : []);
+    this.syncTags("pending", state.pendingTags ?? (state.pendingTag ? [state.pendingTag] : []));
     this.syncHover(state.hover, state.paint);
   }
 

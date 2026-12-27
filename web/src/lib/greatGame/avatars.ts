@@ -1,6 +1,7 @@
 import type { RowDataPacket } from "mysql2";
 import { getPool } from "@/lib/db";
 import { isSchedulerDemo } from "@/lib/scheduleStore";
+import { shownAccount } from "./accounts";
 import type { GGConfig } from "./model";
 import type { GGPublicProfile } from "./public";
 
@@ -38,10 +39,14 @@ export async function avatarsFor(slug: string, config: GGConfig): Promise<Record
         `SELECT CAST(user_id AS CHAR) AS user_id, avatar_url FROM web_member_directory
          WHERE avatar_url IS NOT NULL AND user_id IN (${ids.map(() => "CAST(? AS UNSIGNED)").join(", ")})
          ORDER BY updated_at ASC`,
-        ids,
+        ids.map(shownAccount),
       );
       // Newest last, so it overwrites older rows for the same person.
-      for (const row of rows) if (row.avatar_url) urls[row.user_id] = row.avatar_url;
+      const newest = new Map(rows.map((row) => [row.user_id, row.avatar_url]));
+      for (const id of ids) {
+        const url = newest.get(shownAccount(id));
+        if (url) urls[id] = url;
+      }
     } catch {
       // No directory (or no database): initials only.
     }
@@ -86,21 +91,23 @@ export async function profilesFor(ids: string[]): Promise<Record<string, GGPubli
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.profiles;
   const profiles: Record<string, GGPublicProfile> = {};
   if (valid.length) {
+    const accounts = valid.map(shownAccount);
+    const personOf = new Map(valid.map((id, i) => [accounts[i], id]));
     const where = `user_id IN (${valid.map(() => "CAST(? AS UNSIGNED)").join(", ")})`;
     const base = "CAST(user_id AS CHAR) AS user_id, username, avatar_url";
     let rows: ProfileRow[] = [];
     try {
-      [rows] = await getPool().query<ProfileRow[]>(`SELECT ${base}, banner_hash, accent_color FROM web_member_directory WHERE ${where} ORDER BY updated_at ASC`, valid);
+      [rows] = await getPool().query<ProfileRow[]>(`SELECT ${base}, banner_hash, accent_color FROM web_member_directory WHERE ${where} ORDER BY updated_at ASC`, accounts);
     } catch (error) {
       // The bot hasn't added the profile-card columns yet: pictures only.
       if ((error as { code?: string } | null)?.code === "ER_BAD_FIELD_ERROR") {
         [rows] = await getPool()
-          .query<ProfileRow[]>(`SELECT ${base} FROM web_member_directory WHERE ${where} ORDER BY updated_at ASC`, valid)
+          .query<ProfileRow[]>(`SELECT ${base} FROM web_member_directory WHERE ${where} ORDER BY updated_at ASC`, accounts)
           .catch(() => [[] as ProfileRow[]] as const);
       }
     }
     for (const row of rows) {
-      const entry = (profiles[row.user_id] ??= { avatar: null, banner: null, accent: null, username: null });
+      const entry = (profiles[personOf.get(row.user_id) ?? row.user_id] ??= { avatar: null, banner: null, accent: null, username: null });
       if (row.avatar_url) entry.avatar = row.avatar_url;
       if (row.username && !/^\d+$/.test(row.username)) entry.username = row.username;
       if (row.banner_hash) entry.banner = `https://cdn.discordapp.com/banners/${row.user_id}/${row.banner_hash}.${row.banner_hash.startsWith("a_") ? "gif" : "png"}?size=600`;

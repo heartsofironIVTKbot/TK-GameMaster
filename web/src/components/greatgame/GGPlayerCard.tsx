@@ -1,19 +1,24 @@
 "use client";
 
 import { useMemo, useSyncExternalStore } from "react";
+import { shownAccount } from "@/lib/greatGame/accounts";
 import type { GGState } from "@/lib/greatGame/model";
 import PlayerProfilePopover from "../PlayerProfilePopover";
-import { nationName, person, SLOT_ROLE, teamMembers } from "./ggUi";
+import { nationName, person, SLOT_ROLE, teamMembers, type ClickedAt } from "./ggUi";
 import type { Profiles } from "./useGreatGame";
 
 /**
  * A player's Discord card in the room: the same card as on the front page and
- * the live maps, always in one place, right beside the nation drawer (on a
- * phone over the map, above the nation's sheet).
+ * the live maps. It opens right beside what was clicked (a row of the team
+ * drawer, a picture on the map, "Played by"), without covering the nation
+ * drawer; on a phone it lies over the map, above the nation's sheet.
  */
 
-/** The nation drawer's width (CountryDetailsDrawer) and where it starts, under the top bar. */
-const DRAWER_W = 380;
+/** The nation drawer's width (CountryDetailsDrawer), the team drawer's, and the card's with its gap. */
+const NATION_W = 380;
+const TEAMS_W = 340;
+const CARD_W = 332;
+/** Under the top bar. */
 const TOP = 100;
 
 function subscribe(onChange: () => void) {
@@ -21,9 +26,34 @@ function subscribe(onChange: () => void) {
   return () => window.removeEventListener("resize", onChange);
 }
 
-export default function GGPlayerCard({ state, id, profiles, avatars, onClose }: { state: GGState; id: string; profiles: Profiles; avatars: Record<string, string>; onClose: () => void }) {
+export default function GGPlayerCard({
+  state,
+  id,
+  at,
+  phone,
+  profiles,
+  avatars,
+  onClose,
+}: {
+  state: GGState;
+  id: string;
+  /** What was clicked; null: beside the team drawer. */
+  at: ClickedAt | null;
+  phone: boolean;
+  profiles: Profiles;
+  avatars: Record<string, string>;
+  onClose: () => void;
+}) {
   const width = useSyncExternalStore(subscribe, () => window.innerWidth, () => 1280);
-  const anchor = useMemo(() => ({ left: width - DRAWER_W, right: width, top: TOP, bottom: TOP }), [width]);
+  const anchor = useMemo(() => {
+    if (phone) return { left: 0, right: width, top: TOP, bottom: TOP };
+    const clicked = at ?? { left: 0, right: TEAMS_W, top: TOP, bottom: TOP };
+    // The card goes to the right of the box, or left of it when that is off the window: a box
+    // that reaches the window's edge sends it left, clear of the nation drawer.
+    const left = Math.min(clicked.left, width - NATION_W);
+    const covers = clicked.right + CARD_W > width - NATION_W;
+    return { ...clicked, left, right: covers && left > CARD_W ? width : clicked.right };
+  }, [at, phone, width]);
   const who = person(state, id);
   if (!who) return null;
   const profile = profiles[id];
@@ -31,7 +61,7 @@ export default function GGPlayerCard({ state, id, profiles, avatars, onClose }: 
   const nation = team?.assign[id];
   return (
     <PlayerProfilePopover
-      userId={id}
+      userId={shownAccount(id)}
       username={profile?.username ?? null}
       ingameNickname={who.name}
       avatarUrl={profile?.avatar ?? avatars[id] ?? null}

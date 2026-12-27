@@ -6,7 +6,7 @@
 
 import { ChevronDown, PanelRightClose, PanelRightOpen, X } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
-import FocusTreeButton from "@/components/focus/FocusTreeButton";
+import FocusTreeButton, { type OwnTree } from "@/components/focus/FocusTreeButton";
 import NationFacts from "@/components/NationFacts";
 import { majorTagsFor } from "@/data/nationCategories";
 import {
@@ -33,6 +33,8 @@ interface CountryDetailsDrawerProps {
   scenarioId: ScenarioId;
   /** Mods of the game that the map's data doesn't have. */
   otherMods?: string[];
+  /** Another focus tree than the map's (the Great Game). */
+  ownTree?: OwnTree | null;
   onToggleMinimized: () => void;
   /** Close the panel (clears the selection). */
   onClose: () => void;
@@ -65,6 +67,7 @@ export default function CountryDetailsDrawer({
   minimized,
   scenarioId = DEFAULT_SCENARIO,
   otherMods,
+  ownTree,
   onToggleMinimized,
   onClose,
   statusTag,
@@ -136,6 +139,7 @@ export default function CountryDetailsDrawer({
       nation={scenario.name}
       flagUrl={scenario.flagUrl || `/assets/flags/${scenario.tag}.png`}
       otherMods={otherMods}
+      ownTree={ownTree}
       className={className}
     />
   );

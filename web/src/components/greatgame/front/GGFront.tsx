@@ -181,9 +181,6 @@ export default function GGFront() {
                 own people: after the lock they find it on the map's final lobby. */}
             {room && event?.phase === "locked" ? (
               <span className="ggf-glow">
-                <i aria-hidden />
-                <i aria-hidden />
-                <i aria-hidden />
                 <a className="ggf-btn is-primary" href={room}>
                   <MapIcon size={24} aria-hidden /> Open the live map
                 </a>

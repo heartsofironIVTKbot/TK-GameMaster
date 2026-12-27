@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { shownAccount } from "@/lib/greatGame/accounts";
 import type { GGPublic, GGPublicPerson, GGPublicProfile, GGPublicTeam } from "@/lib/greatGame/public";
 import PlayerProfilePopover, { type ProfileBadge } from "../../PlayerProfilePopover";
 import { Flag } from "../ggUi";
@@ -122,7 +123,7 @@ function PersonCard({ person, profile, badge, team }: { person: GGPublicPerson; 
       )}
       {open && person.id && (
         <PlayerProfilePopover
-          userId={person.id}
+          userId={shownAccount(person.id)}
           username={profile?.username ?? null}
           ingameNickname={person.name}
           avatarUrl={avatar}

@@ -1,11 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import CountryDetailsDrawer from "@/components/CountryDetailsDrawer";
 import { pickLock } from "@/lib/greatGame/engine";
 import type { GGState } from "@/lib/greatGame/model";
+import { puppetTeam } from "@/lib/greatGame/puppets";
 import GGNationInfo from "./GGNationInfo";
-import { Flag, nationName, teamById } from "./ggUi";
+import { genericTree } from "./nationRules";
+import { Flag, nationName, teamById, type ClickedAt } from "./ggUi";
 import type { GGViewerInfo } from "./useGreatGame";
 
 /**
@@ -25,6 +27,7 @@ export default function GGNationPanel({
   tag,
   act,
   onPlayer,
+  onNation,
   onClose,
 }: {
   state: GGState;
@@ -32,7 +35,9 @@ export default function GGNationPanel({
   tag: string;
   act: Act;
   /** Open a player's Discord card. */
-  onPlayer: (id: string) => void;
+  onPlayer: (id: string, at: ClickedAt) => void;
+  /** Go to another nation. */
+  onNation: (tag: string) => void;
   onClose: () => void;
 }) {
   const [minimized, setMinimized] = useState(false);
@@ -41,6 +46,8 @@ export default function GGNationPanel({
   const name = nationName(state, tag);
   const owner = state.teams.find((team) => team.major === tag || team.picks.includes(tag)) ?? null;
   const bannedBy = state.teams.find((team) => team.ban === tag) ?? null;
+  const master = state.phase === "assign" || state.phase === "locked" ? puppetTeam(state, tag) : null;
+  const ownTree = useMemo(() => genericTree(tag), [tag]);
   const turn = teamById(state, state.turn.team);
   const canAct = Boolean(turn) && (viewer.organizer || viewer.captainOf === turn?.id) && !state.paused;
   const inPool = state.config.pool.includes(tag);
@@ -55,6 +62,7 @@ export default function GGNationPanel({
   let status: { text: string; color: string; chip: string };
   if (owner) status = { text: `${owner.name}${owner.major === tag ? "'s major" : ""}`, color: `oklch(from ${owner.color} max(l, 0.7) c h)`, chip: "bg-sky-950/80 text-sky-200" };
   else if (bannedBy) status = { text: `Banned by ${bannedBy.name}`, color: "#ff3b3b", chip: "bg-rose-950/80 text-rose-300" };
+  else if (master) status = { text: `Puppet of the ${nationName(state, master.major)}`, color: `oklch(from ${master.color} max(l, 0.7) c h)`, chip: "bg-sky-950/80 text-sky-200" };
   else if (state.config.majors.includes(tag)) status = { text: "Major · handed out on the reel", color: "var(--gg-cyan)", chip: "bg-sky-950/80 text-sky-200" };
   else if (!inPool) status = { text: "Locked · not part of the draft", color: "var(--gg-fg-3)", chip: "bg-ink-800 text-ink-300" };
   else
@@ -86,9 +94,10 @@ export default function GGNationPanel({
             ownerLabel={null}
             minimized={minimized}
             scenarioId="road_to_56_tk"
+            ownTree={ownTree}
             // Teams locked: nothing sits over the sheet's bottom on a phone any more.
             below={state.phase === "locked" ? "nothing" : "button"}
-            intro={<GGNationInfo state={state} tag={tag} onPlayer={onPlayer} />}
+            intro={<GGNationInfo state={state} tag={tag} onPlayer={onPlayer} onNation={onNation} />}
             onToggleMinimized={() => setMinimized((value) => !value)}
             onClose={onClose}
           />
@@ -105,9 +114,6 @@ export default function GGNationPanel({
         </p>
         {showAction && (
           <div className={`gg-dock-glow ${mode === "ban" ? "is-ban" : ""}`}>
-            <span aria-hidden className="gg-dock-halo" />
-            <span aria-hidden className="gg-dock-halo" />
-            <span aria-hidden className="gg-dock-halo" />
             <button
               type="button"
               className={`gg-dock-btn ${mode === "ban" ? "is-ban" : ""}`}

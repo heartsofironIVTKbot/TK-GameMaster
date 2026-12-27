@@ -128,9 +128,6 @@ export default function GGFinale({
   if (!poster) {
     return (
       <div className={`gg-finale-toggle ${nationOpen ? "is-beside" : ""}`}>
-        <span aria-hidden className="gg-dock-halo" />
-        <span aria-hidden className="gg-dock-halo" />
-        <span aria-hidden className="gg-dock-halo" />
         <button type="button" onClick={() => setPoster(true)}>
           <ShieldCheck size={18} aria-hidden /> Show the final lobby
         </button>

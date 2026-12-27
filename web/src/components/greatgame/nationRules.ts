@@ -1,4 +1,5 @@
 import { numberedParts } from "./front/rulesetSearch.ts";
+import trees from "../../data/focusTrees/great_game.json" with { type: "json" };
 import { GG_RULESET } from "./ggRuleset.ts";
 
 /**
@@ -58,6 +59,16 @@ export function nationRules(tag: string): NationRules {
     }
   }
   return { boost: row ? { boost: row.boost, start: row.start, total: row.total } : null, rules };
+}
+
+/**
+ * The nations that play Road to 56's generic focus tree here instead of their
+ * own (Niko, 27 December 2026; scripts/build-focus-trees.mjs OWN_TREES), for
+ * the drawer's focus tree button; null: the nation's usual tree.
+ */
+export function genericTree(tag: string): { file: string; note: string } | null {
+  const file = (trees as Record<string, string>)[tag];
+  return file ? { file: `/maps/focus/great_game/${file}.json`, note: "1 January 1936, the generic tree this nation has in the Great Game" } : null;
 }
 
 /** "29 civs – 23 mils" as "29 civs and 23 mils". */

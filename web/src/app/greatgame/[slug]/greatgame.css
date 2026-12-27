@@ -136,6 +136,19 @@
   to { transform: translateX(-100vw); }
 }
 
+/* The wordmark is the way back to the main page. */
+.gg-home {
+  border-radius: 8px;
+  transition: filter 0.15s;
+}
+.gg-home:hover {
+  filter: brightness(1.18);
+}
+.gg-home:focus-visible {
+  outline: 2px solid var(--gg-cyan);
+  outline-offset: 5px;
+}
+
 /* The subtitle: a neon year tag and the mod's name in 80s chrome, sky over sunset, with a shine passing over it. */
 .gg-year {
   font: 800 11px/1 var(--gg-digit);
@@ -445,7 +458,9 @@
 .gg-fl-name > span {
   white-space: nowrap;
 }
-.gg-fl-name:hover,
+.gg-fl-name:hover {
+  background: rgba(0, 0, 0, 0.3);
+}
 .gg-fl-row:not(:disabled):hover {
   background: color-mix(in srgb, var(--team-ink) 22%, transparent);
 }
@@ -492,6 +507,10 @@
   background: color-mix(in srgb, var(--team-ink) 30%, transparent);
   box-shadow: inset 0 0 0 1.5px var(--team-ink), 0 0 14px color-mix(in srgb, var(--team-ink) 55%, transparent);
 }
+.gg-fl-row[aria-pressed="true"] .gg-fl-who small,
+.gg-fl-row[aria-pressed="true"] .gg-fl-nation {
+  color: #fff;
+}
 .gg-fl-who {
   display: grid;
   min-width: 0;
@@ -515,6 +534,37 @@
   font: 600 12px/1.15 var(--gg-body);
   text-align: right;
   color: var(--gg-fg-2);
+}
+/* A team picked by its name: its card lights up with its nations on the map. */
+.gg-fl-team.is-lit {
+  border-color: #ffe14d;
+  box-shadow: 0 0 0 1px #ffe14d, 0 0 24px rgba(255, 210, 63, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.gg-fl-puppets {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px 7px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--team-ink) 26%, transparent);
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--team-ink) 20%, transparent) 0 4px, transparent 4px 9px);
+}
+.gg-fl-puppets > span {
+  margin-right: auto;
+  font: 600 12px/1 var(--gg-body);
+  color: #fff;
+  text-shadow: 0 1px 3px #000;
+}
+.gg-fl-puppets > button {
+  display: grid;
+  padding: 3px;
+  border: 0;
+  border-radius: 5px;
+  background: rgba(14, 8, 30, 0.7);
+  cursor: pointer;
+}
+.gg-fl-puppets > button:hover,
+.gg-fl-puppets > button[aria-pressed="true"] {
+  background: var(--team-ink);
 }
 .gg-fl-foot {
   padding: 2px 14px 0;
@@ -636,6 +686,78 @@
 .gg-info-boost.is-none > svg {
   color: var(--gg-fg-2);
 }
+/* A puppet's master, a master's puppets, and a nation's other focus tree. */
+.gg-info-master {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--team-ink) 62%, transparent);
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--team-ink) 13%, #120926) 0 7px, #120926 7px 15px);
+  text-align: left;
+  cursor: pointer;
+}
+.gg-info-master:hover {
+  border-color: var(--team-ink);
+}
+.gg-info-master b,
+.gg-info-tree b {
+  display: block;
+  font: 800 16px/1.25 var(--gg-body);
+  color: #fff;
+}
+.gg-info-puppets {
+  padding: 10px 12px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--team-ink) 45%, transparent);
+  background: color-mix(in srgb, var(--team-ink) 7%, transparent);
+}
+.gg-info-puppets h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 8px;
+  font: 700 13.5px/1 var(--gg-body);
+  color: var(--team-ink);
+}
+.gg-info-puppets > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.gg-info-puppets button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  font: 600 12.5px/1.2 var(--gg-body);
+  text-align: left;
+  color: #fff;
+  cursor: pointer;
+}
+.gg-info-puppets button:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.gg-info-tree {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--gg-line-2);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12px;
+  color: var(--gg-fg-2);
+}
+.gg-info-tree > svg {
+  flex: none;
+  color: var(--gg-cyan);
+}
 .gg-info-rules {
   padding: 10px 12px 11px;
   border-radius: 12px;
@@ -718,30 +840,14 @@
   color: var(--gg-fg-3);
   text-align: center;
 }
-.gg-dock-glow {
-  --halo: #ff2bd6;
-  position: relative;
-  isolation: isolate;
+/* The one button to press breathes: it grows a little and shrinks back, its glow stays as it is. */
+.gg-dock-btn,
+.gg-finale-toggle > button {
+  animation: gg-breathe 2.8s ease-in-out infinite;
 }
-.gg-dock-glow.is-ban {
-  --halo: #ff3b3b;
-}
-.gg-dock-halo {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: 18px;
-  background: var(--halo);
-  filter: blur(14px);
-  pointer-events: none;
-  animation: gg-dock-halo 2.6s ease-in-out infinite;
-}
-.gg-dock-halo:nth-of-type(1) { --lo: 1.02; --hi: 1.1; --a-lo: 0.22; --a-hi: 0.45; }
-.gg-dock-halo:nth-of-type(2) { --lo: 1.08; --hi: 1.22; --a-lo: 0.1; --a-hi: 0.28; animation-delay: 0.32s; }
-.gg-dock-halo:nth-of-type(3) { --lo: 1.16; --hi: 1.38; --a-lo: 0.03; --a-hi: 0.15; animation-delay: 0.64s; }
-@keyframes gg-dock-halo {
-  0%, 100% { transform: scale(var(--lo)); opacity: var(--a-lo); }
-  45% { transform: scale(var(--hi)); opacity: var(--a-hi); }
+@keyframes gg-breathe {
+  0%, 100% { scale: 1; }
+  50% { scale: 1.06; }
 }
 .gg-dock-btn {
   height: 70px;
@@ -754,11 +860,12 @@
   white-space: nowrap;
   color: #fff;
   background: linear-gradient(180deg, #ff4fe0, #c21aa8);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 10px 26px rgba(0, 0, 0, 0.5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 22px rgba(255, 43, 214, 0.5), 0 10px 26px rgba(0, 0, 0, 0.5);
   cursor: pointer;
   transition: transform 0.15s, filter 0.15s;
 }
 .gg-dock-btn.is-ban {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 22px rgba(255, 59, 59, 0.5), 0 10px 26px rgba(0, 0, 0, 0.5);
   background: linear-gradient(180deg, #ff5a5a, #d11f2f);
 }
 .gg-dock-btn:hover {
@@ -1184,24 +1291,16 @@
   color: #22e5ff;
 }
 .gg-finale-toggle {
-  --halo: #ff2bd6;
   position: absolute;
   bottom: 28px;
   left: calc(50% + 170px); /* the middle of the map beside the team drawer… */
   z-index: 1010;
-  isolation: isolate;
   transform: translateX(-50%);
   transition: left 0.25s ease;
 }
 .gg-finale-toggle.is-beside {
   left: calc(50% - 20px); /* …and between it and an open nation's drawer */
 }
-.gg-finale-toggle .gg-dock-halo {
-  border-radius: 999px;
-}
-.gg-finale-toggle .gg-dock-halo:nth-of-type(1) { --a-lo: 0.4; --a-hi: 0.95; }
-.gg-finale-toggle .gg-dock-halo:nth-of-type(2) { --a-lo: 0.16; --a-hi: 0.6; --hi: 1.3; }
-.gg-finale-toggle .gg-dock-halo:nth-of-type(3) { --a-lo: 0.04; --a-hi: 0.34; --hi: 1.55; }
 .gg-finale-toggle > button {
   display: inline-flex;
   align-items: center;
@@ -1215,7 +1314,7 @@
   white-space: nowrap;
   color: #fff;
   background: linear-gradient(180deg, #ff5fe4, #a21fd0);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 10px 26px rgba(0, 0, 0, 0.5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 0 24px rgba(255, 43, 214, 0.6), 0 10px 26px rgba(0, 0, 0, 0.5);
   cursor: pointer;
   transition: filter 0.15s;
 }
@@ -1268,6 +1367,68 @@
   font: 800 10.5px/1.3 var(--gg-body);
   color: #fff;
   white-space: nowrap;
+}
+/* A puppet, on its capital: whose it is. Clicks go through to the land. */
+.gg-puppet {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px 3px 4px;
+  border-radius: 6px;
+  border: 1.5px dashed var(--team-ink);
+  background: rgba(11, 6, 24, 0.88);
+  font: 700 10.5px/1 var(--gg-body);
+  color: #fff;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.gg-puppet img {
+  width: 18px;
+  height: 12px;
+  border-radius: 2px;
+  object-fit: cover;
+}
+
+/* How many people have the map open: bottom right, beside whatever drawer is there. */
+.gg-watching {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  z-index: 990;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  margin: 0;
+  padding: 0 14px 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 229, 255, 0.45);
+  background: rgba(14, 8, 30, 0.9);
+  box-shadow: 0 0 16px rgba(34, 229, 255, 0.22);
+  font: 500 13px/1 var(--gg-body);
+  color: var(--gg-fg-2);
+  transition: right 0.25s ease;
+}
+.gg-watching > svg {
+  color: var(--gg-cyan);
+}
+.gg-watching b {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+.gg-watching.is-beside {
+  right: 398px;
+}
+.gg-watching.is-beside-pool {
+  right: 318px;
+}
+.gg[data-phone] .gg-watching {
+  right: 50%;
+  bottom: calc(var(--gg-bar-h) + 86px);
+  translate: 50% 0;
 }
 .gg-pin.is-new {
   animation: gg-pin-in 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
@@ -3470,7 +3631,8 @@
   .gg-stamp.is-new,
   .gg-eye,
   .gg-clock-urgent,
-  .gg-dock-halo,
+  .gg-dock-btn,
+  .gg-finale-toggle > button,
   .gg-finale-card,
   .gg-finale-stamp,
   .gg-pin.is-new,

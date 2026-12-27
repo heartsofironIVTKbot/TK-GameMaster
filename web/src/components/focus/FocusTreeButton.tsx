@@ -7,6 +7,12 @@ import type { ScenarioId } from "@/data/scenarioData";
 import { savedNote, useFocusFile } from "@/lib/focusTrees/source";
 import { FOCUS_BUTTON, LOOK, TYPEWRITER } from "./look";
 
+export interface OwnTree {
+  file: string;
+  /** Which moment and mods it shows. */
+  note: string;
+}
+
 interface FocusTreeButtonProps {
   scenarioId: ScenarioId;
   tag: string;
@@ -14,6 +20,8 @@ interface FocusTreeButtonProps {
   flagUrl: string;
   /** Mods of the game that this map's trees don't have. */
   otherMods?: string[];
+  /** Another tree than the map's, for a game with its own rules (the Great Game). */
+  ownTree?: OwnTree | null;
   className?: string;
 }
 
@@ -46,8 +54,9 @@ function noteFor(scenarioId: ScenarioId, otherMods: string[]): string {
 
 /** Opens the nation's focus tree, looking like the game's own button for it.
  * Nothing on maps and nations without one. */
-export default function FocusTreeButton({ scenarioId, tag, nation, flagUrl, otherMods = [], className = "" }: FocusTreeButtonProps) {
-  const file = useFocusFile(scenarioId, tag);
+export default function FocusTreeButton({ scenarioId, tag, nation, flagUrl, otherMods = [], ownTree = null, className = "" }: FocusTreeButtonProps) {
+  const usual = useFocusFile(scenarioId, tag);
+  const file = ownTree?.file ?? usual;
   // The window's code comes with the first click: most visitors never need it.
   const [Window, setWindow] = useState<ComponentType<WindowProps> | null>(null);
   const [open, setOpen] = useState(false);
@@ -88,7 +97,7 @@ export default function FocusTreeButton({ scenarioId, tag, nation, flagUrl, othe
           </span>
         </span>
       </button>
-      {open && Window && <Window key={file} file={file} nation={nation} note={noteFor(scenarioId, otherMods)} flagUrl={flagUrl} onClose={() => setOpen(false)} />}
+      {open && Window && <Window key={file} file={file} nation={nation} note={ownTree?.note ?? noteFor(scenarioId, otherMods)} flagUrl={flagUrl} onClose={() => setOpen(false)} />}
     </>
   );
 }

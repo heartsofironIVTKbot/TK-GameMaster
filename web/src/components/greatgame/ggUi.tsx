@@ -4,6 +4,7 @@
 import { createContext, useContext, useEffect, useRef } from "react";
 import { turnDeadline } from "@/lib/greatGame/engine";
 import type { GGPerson, GGState, GGTeam } from "@/lib/greatGame/model";
+import { PUPPETS } from "@/lib/greatGame/puppets";
 
 /** Small shared pieces of the Great Game page. */
 
@@ -21,7 +22,22 @@ export function displayName(name: string): string {
 }
 
 export function nationName(state: GGState, tag: string | null | undefined): string {
-  return tag ? displayName(state.config.names[tag] ?? tag) : "";
+  return tag ? displayName(state.config.names[tag] ?? PUPPETS[tag]?.name ?? tag) : "";
+}
+
+/** Where on the screen something was clicked: a player's Discord card opens beside it. */
+export interface ClickedAt {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** The box a card should open beside: the clicked thing's height, and the whole drawer's width when it's in one. */
+export function clickedAt(element: Element): ClickedAt {
+  const { left, right, top, bottom } = element.getBoundingClientRect();
+  const drawer = element.closest("aside")?.getBoundingClientRect();
+  return { left: drawer?.left ?? left, right: drawer?.right ?? right, top, bottom };
 }
 
 /** Seconds left on the turn clock (negative when over), or null when untimed. */

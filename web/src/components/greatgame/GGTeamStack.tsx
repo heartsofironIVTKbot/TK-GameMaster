@@ -5,7 +5,7 @@ import { useState } from "react";
 import { draftOrder, nationsOf, strengthOrder } from "@/lib/greatGame/engine";
 import type { GGState, GGTeam } from "@/lib/greatGame/model";
 import GGFinalLobby, { type ShowNation } from "./GGFinalLobby";
-import { Avatar, EmptySlot, Flag, hexA, nationName, person, SLOT_ROLE, teamMembers } from "./ggUi";
+import { Avatar, clickedAt, EmptySlot, Flag, hexA, nationName, person, SLOT_ROLE, teamMembers, type ClickedAt } from "./ggUi";
 import type { GGViewerInfo } from "./useGreatGame";
 
 /**
@@ -172,7 +172,7 @@ function AssignList({ state, team, onShow }: { state: GGState; team: GGTeam; onS
         const who = person(state, id);
         const current = team.assign[id] ?? "";
         return (
-          <button key={id} type="button" className="gg-stack-person text-[12.5px]" disabled={!current} onClick={() => onShow(current, id)} title={current ? `Show ${nationName(state, current)} on the map` : undefined}>
+          <button key={id} type="button" className="gg-stack-person text-[12.5px]" disabled={!current} onClick={(event) => onShow(current, id, clickedAt(event.currentTarget))} title={current ? `Show ${nationName(state, current)} on the map` : undefined}>
             <Avatar id={who?.id} name={who?.name ?? "?"} color={team.color} size={20} />
             <span className="min-w-0 flex-1 truncate font-semibold">{who?.name ?? id}</span>
             <span className="w-[74px] shrink-0 text-[11px]" style={{ color: "var(--gg-fg-3)" }}>
@@ -339,6 +339,8 @@ export default function GGTeamStack({
   selected,
   onShow,
   onPlayer,
+  lit,
+  onTeam,
   loginHref = null,
 }: {
   state: GGState;
@@ -347,7 +349,10 @@ export default function GGTeamStack({
   selected: string | null;
   onShow: ShowNation;
   /** Open a player's Discord card. */
-  onPlayer: (id: string) => void;
+  onPlayer: (id: string, at: ClickedAt) => void;
+  /** The team whose nations all glow on the map (its id), and lighting one up. */
+  lit: string | null;
+  onTeam: (teamId: string) => void;
   /** Someone looking on who isn't logged in: the way in, for the event's own people. */
   loginHref?: string | null;
 }) {
@@ -374,7 +379,7 @@ export default function GGTeamStack({
             {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />} {copied ? "Copied" : "Copy for Discord"}
           </button>
         </div>
-        <GGFinalLobby state={state} selected={selected} onShow={onShow} />
+        <GGFinalLobby state={state} selected={selected} lit={lit} onShow={onShow} onTeam={onTeam} />
         {loginHref && (
           <p className="gg-fl-foot">
             Playing, casting or organizing? <a href={loginHref}>Log in</a>
@@ -456,7 +461,7 @@ export default function GGTeamStack({
                 {teamMembers(team).map((id, slot) => {
                   const who = person(state, id);
                   return (
-                    <button key={slot} type="button" className="gg-stack-person h-6 text-[12.5px]" disabled={!who || who.filler} onClick={() => who && onPlayer(who.id)} title={who && !who.filler ? `${who.name}'s Discord profile` : undefined}>
+                    <button key={slot} type="button" className="gg-stack-person h-6 text-[12.5px]" disabled={!who || who.filler} onClick={(event) => who && onPlayer(who.id, clickedAt(event.currentTarget))} title={who && !who.filler ? `${who.name}'s Discord profile` : undefined}>
                       {who ? (
                         <>
                           <Avatar id={who.id} name={who.name} color={team.color} size={20} />

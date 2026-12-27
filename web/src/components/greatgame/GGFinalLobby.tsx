@@ -3,29 +3,46 @@
 import { Ban } from "lucide-react";
 import { strengthOrder } from "@/lib/greatGame/engine";
 import type { GGState } from "@/lib/greatGame/model";
-import { Avatar, Flag, nationName, person, SLOT_ROLE, teamMembers } from "./ggUi";
+import { puppetsOf, puppetTeam } from "@/lib/greatGame/puppets";
+import { Avatar, clickedAt, Flag, nationName, person, SLOT_ROLE, teamMembers, type ClickedAt } from "./ggUi";
 
 /**
  * The left drawer once the teams are locked: a lit card per team with its four
- * players and their nations, and the nation it banned. Everything in it opens:
- * a player shows their nation on the map (zoomed in, with its drawer) and
- * their Discord card, a team's name its major, the ban the banned nation.
+ * players and their nations, the nation it banned, and its major's puppets.
+ * Everything in it opens: a player shows their nation on the map (zoomed in,
+ * with its drawer) and their Discord card beside the row, a team's name lights
+ * up all four of its nations, a flag shows that nation.
  */
 
-/** Show a nation: select it and zoom in, with the Discord card of whoever plays it. */
-export type ShowNation = (tag: string, personId: string | null) => void;
+/** Show a nation: select it and zoom in, with the Discord card of whoever plays it, beside what was clicked. */
+export type ShowNation = (tag: string, personId: string | null, at?: ClickedAt | null) => void;
 
-export default function GGFinalLobby({ state, selected, onShow }: { state: GGState; selected: string | null; onShow: ShowNation }) {
+export default function GGFinalLobby({
+  state,
+  selected,
+  lit,
+  onShow,
+  onTeam,
+}: {
+  state: GGState;
+  selected: string | null;
+  /** The team whose nations all glow on the map (its id). */
+  lit: string | null;
+  onShow: ShowNation;
+  /** Light up a whole team. */
+  onTeam: (teamId: string) => void;
+}) {
   return (
     <div className="gg-fl">
       {strengthOrder(state.teams, state.config.majors).map((team) => {
         const major = team.major;
         const ban = team.ban;
-        const leader = major ? (Object.entries(team.assign).find(([, tag]) => tag === major)?.[0] ?? null) : null;
+        const puppets = puppetsOf(major).filter((tag) => puppetTeam(state, tag) === team);
+        const all = lit === team.id;
         return (
-          <section key={team.id} className="gg-fl-team" style={{ ["--team" as string]: team.color }} aria-label={team.name}>
+          <section key={team.id} className={`gg-fl-team ${all ? "is-lit" : ""}`} style={{ ["--team" as string]: team.color }} aria-label={team.name}>
             <header>
-              <button type="button" className="gg-fl-name" disabled={!major} onClick={() => major && onShow(major, leader)} title={major ? `Show ${nationName(state, major)} on the map` : undefined}>
+              <button type="button" className="gg-fl-name" disabled={!major} aria-pressed={all} onClick={() => onTeam(team.id)} title={major ? `Show all of ${team.name} on the map` : undefined}>
                 <Flag tag={major} w={36} h={23} title="" />
                 <span>{team.name}</span>
               </button>
@@ -42,7 +59,7 @@ export default function GGFinalLobby({ state, selected, onShow }: { state: GGSta
                 const tag = id ? (team.assign[id] ?? null) : null;
                 return (
                   <li key={id ?? slot}>
-                    <button type="button" className="gg-fl-row" disabled={!tag} aria-pressed={Boolean(tag) && selected === tag} onClick={() => tag && onShow(tag, id)} title={tag && who ? `${who.name} plays ${nationName(state, tag)}: show it on the map` : undefined}>
+                    <button type="button" className="gg-fl-row" disabled={!tag} aria-pressed={Boolean(tag) && (all || selected === tag)} onClick={(event) => tag && onShow(tag, id, clickedAt(event.currentTarget))} title={tag && who ? `${who.name} plays ${nationName(state, tag)}: show it on the map` : undefined}>
                       <Avatar id={id} name={who?.name ?? "?"} color="var(--team-ink)" size={24} />
                       <span className="gg-fl-who">
                         <b>{who?.name ?? "—"}</b>
@@ -57,6 +74,16 @@ export default function GGFinalLobby({ state, selected, onShow }: { state: GGSta
                 );
               })}
             </ul>
+            {puppets.length > 0 && (
+              <div className="gg-fl-puppets">
+                <span>Puppets</span>
+                {puppets.map((tag) => (
+                  <button key={tag} type="button" aria-pressed={selected === tag} onClick={() => onShow(tag, null)} title={`${nationName(state, tag)}, puppet of ${nationName(state, major)}: show it on the map`} aria-label={`${nationName(state, tag)}: show it on the map`}>
+                    <Flag tag={tag} w={30} h={20} title="" />
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
         );
       })}

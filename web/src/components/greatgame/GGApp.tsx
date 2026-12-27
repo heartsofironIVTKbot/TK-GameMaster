@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { BookOpen, Flag as FlagIcon, PanelLeftClose, PanelLeftOpen, Puzzle, ScrollText, SlidersHorizontal, Users, Volume2, VolumeX } from "lucide-react";
+import { BookOpen, Eye, Flag as FlagIcon, PanelLeftClose, PanelLeftOpen, Puzzle, ScrollText, SlidersHorizontal, Users, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { turnDeadline } from "@/lib/greatGame/engine";
 import GGControlPanel from "./GGControlPanel";
@@ -19,9 +19,10 @@ import type { MapFocus } from "./GGMap";
 import GGPlayerCard from "./GGPlayerCard";
 import GGPoolPanel from "./GGPoolPanel";
 import GGTopBar from "./GGTopBar";
-import { AvatarsContext } from "./ggUi";
+import { AvatarsContext, type ClickedAt } from "./ggUi";
 import { useSoundSwitch } from "./ggSound";
 import { useGreatGame, useTick } from "./useGreatGame";
+import { useWatching } from "./useWatching";
 
 const GGMap = dynamic(() => import("./GGMap"), { ssr: false });
 
@@ -63,6 +64,8 @@ export type GGSource = ReturnType<typeof useGreatGame>;
 export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; replay?: { corner: ReactNode; bottom: number } }) {
   const { state, viewer, error, considering, act, consider, reveal, serverNow, demo, avatars, profiles } = game;
   const [selected, setSelected] = useState<string | null>(null);
+  // A team picked by its name: all of its nations glow (its major is the selected one).
+  const [lit, setLit] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
   // The team drawer: shown by default, except during the drum and the reel,
   // whose stage has its own team box (it can still be opened).
@@ -92,6 +95,7 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
   const select = useCallback(
     (tag: string | null) => {
       setSelected(tag);
+      setLit(null);
       if (tag) setPanel(null);
       // The glow follows the captain's look; a nation they can't take (a major, outside the pool) clears it.
       if (canAct) consider(tag && state?.config.pool.includes(tag) ? tag : "");
@@ -99,30 +103,43 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
     [canAct, consider, state?.config.pool],
   );
 
-  // The Discord card that's open (a person's id), beside the nation drawer.
-  const [card, setCard] = useState<string | null>(null);
+  const watching = useWatching(slug, Boolean(state) && !replay);
+  // The Discord card that's open: whose, and beside what (null: beside the team drawer).
+  const [card, setCard] = useState<{ id: string; at: ClickedAt | null } | null>(null);
   const closeCard = useCallback(() => setCard(null), []);
-  const openCard = useCallback((id: string | null) => setCard(id && /^\d{15,25}$/.test(id) ? id : null), []);
+  const openCard = useCallback((id: string | null, at: ClickedAt | null = null) => setCard(id && /^\d{15,25}$/.test(id) ? { id, at } : null), []);
   // A player's picture on the map: their nation's drawer and their card (the map stays where it is).
-  const pinRef = useRef<(tag: string, personId: string) => void>(() => {});
+  const pinRef = useRef<(tag: string, personId: string, at: ClickedAt) => void>(() => {});
   useEffect(() => {
-    pinRef.current = (tag, personId) => {
+    pinRef.current = (tag, personId, at) => {
       select(tag);
-      openCard(personId);
+      openCard(personId, at);
     };
   }, [select, openCard]);
-  const onPin = useCallback((tag: string, personId: string) => pinRef.current(tag, personId), []);
+  const onPin = useCallback((tag: string, personId: string, at: ClickedAt) => pinRef.current(tag, personId, at), []);
   // A row in a list: the same, and the camera goes there. (On a phone the card would cover both the map
   // and the nation's sheet, so it waits there under "Played by".)
   const [focus, setFocus] = useState<MapFocus | null>(null);
-  const showNation = (tag: string, personId: string | null) => {
-    select(tag);
-    openCard(phone ? null : personId);
+  const goTo = (tag: string, card: boolean, tags?: string[]) => {
     const covered = phone
       ? { left: 0, right: 0, top: 70, bottom: 420 }
-      : // The team drawer, the nation drawer, and on a wide screen the Discord card beside it.
-        { left: drawerOpen ? 340 : 0, right: personId && window.innerWidth >= 1500 ? 712 : 380, top: 50, bottom: 110 };
-    setFocus((current) => ({ tag, nonce: (current?.nonce ?? 0) + 1, covered }));
+      : // The team drawer, on a wide screen the Discord card beside it, and the nation drawer.
+        { left: (drawerOpen ? 340 : 0) + (card && window.innerWidth >= 1280 ? 332 : 0), right: 380, top: 50, bottom: 110 };
+    setFocus((current) => ({ tag, tags, nonce: (current?.nonce ?? 0) + 1, covered }));
+  };
+  const showNation = (tag: string, personId: string | null, at: ClickedAt | null = null) => {
+    select(tag);
+    openCard(phone ? null : personId, at);
+    goTo(tag, Boolean(personId));
+  };
+  // A team's name: its major's drawer, and all of its nations glowing in view.
+  const showTeam = (teamId: string) => {
+    const team = state?.teams.find((entry) => entry.id === teamId);
+    if (!team?.major) return;
+    select(team.major);
+    setLit(teamId);
+    openCard(null);
+    goTo(team.major, false, [team.major, ...team.picks.filter((tag): tag is string => Boolean(tag))]);
   };
 
   if (error) {
@@ -152,7 +169,7 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
 
   const guest = viewer.role === "guest";
   const loginHref = guest && !viewer.signedIn ? `/api/auth/login?next=${encodeURIComponent(`/greatgame/${slug}`)}` : null;
-  const stack = <GGTeamStack state={state} viewer={viewer} act={act} selected={selected} onShow={showNation} onPlayer={openCard} loginHref={loginHref} />;
+  const stack = <GGTeamStack state={state} viewer={viewer} act={act} selected={selected} lit={lit} onShow={showNation} onTeam={showTeam} onPlayer={openCard} loginHref={loginHref} />;
   const animating = state.last_draw ? now - state.last_draw.at < (ANIM_MS[state.last_draw.kind] ?? 0) : false;
   // A ban or pick stamp just landed: the music dips under it.
   const lastStamp = [...state.log].reverse().find((entry) => entry.kind === "ban.set" || entry.kind === "pick.set");
@@ -163,7 +180,7 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
     <main className="gg" data-animating={animating || undefined} data-replay={replay ? "" : undefined} data-phone={phone ? "" : undefined} style={replay ? { bottom: replay.bottom } : undefined}>
       {/* Under the top bar (4 px of overlap), not behind it: the world's top edge sits right below the bar. */}
       <div className="absolute inset-x-0 bottom-0 top-[80px]">
-        <GGMap state={state} considering={considering} selected={selected} onSelect={select} focus={focus} onPin={onPin} phone={phone} />
+        <GGMap state={state} considering={considering} selected={selected} lit={lit} onSelect={select} focus={focus} onPin={onPin} phone={phone} />
       </div>
 
       <GGRandomizers state={state} viewer={viewer} act={act} now={now} clock={serverNow} avatars={avatars} scratch={game.scratch} sendScratch={game.sendScratch} hover={game.hover} sendHover={game.sendHover} />
@@ -238,12 +255,18 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
       <GGBanSlam state={state} now={now} />
       {state.phase === "assign" && !selected && !panel && <GGLineupBoard state={state} viewer={viewer} act={act} />}
       {state.phase === "locked" && !panel && !(phone && (selected || sheet === "teams")) && <GGFinale state={state} viewer={viewer} now={now} reveal={reveal} copyText={finalText(state)} replayLink={!replay && !guest} startOnPoster={Boolean(replay)} nationOpen={Boolean(selected)} onShow={showNation} />}
-      {selected && !panel && <GGNationPanel key={selected} state={state} viewer={viewer} tag={selected} act={act} onPlayer={openCard} onClose={() => select(null)} />}
-      {card && <GGPlayerCard key={card} state={state} id={card} profiles={profiles} avatars={avatars} onClose={closeCard} />}
+      {selected && !panel && <GGNationPanel key={selected} state={state} viewer={viewer} tag={selected} act={act} onPlayer={openCard} onNation={(tag) => showNation(tag, null)} onClose={() => select(null)} />}
+      {card && <GGPlayerCard key={card.id} state={state} id={card.id} at={card.at} phone={phone} profiles={profiles} avatars={avatars} onClose={closeCard} />}
       {panel === "log" && !guest && <GGLog state={state} organizer={viewer.organizer} act={act} onClose={() => setPanel(null)} replayLink={!replay} />}
       {panel === "rules" && <GGRules state={state} onClose={() => setPanel(null)} />}
       {panel === "mods" && <GGMods onClose={() => setPanel(null)} />}
-      {panel === "controls" && viewer.organizer && <GGControlPanel state={state} act={act} reveal={reveal} onClose={() => setPanel(null)} now={now} viewers={game.viewers} live={game.live} />}
+      {panel === "controls" && viewer.organizer && <GGControlPanel state={state} act={act} reveal={reveal} onClose={() => setPanel(null)} now={now} viewers={watching ?? game.viewers} live={game.live} />}
+
+      {watching !== null && !(phone && (selected || sheet || panel)) && (
+        <p className={`gg-watching ${selected ? "is-beside" : state.phase === "bans" || state.phase === "draft" ? "is-beside-pool" : ""}`} title="People who have this map open right now">
+          <Eye size={16} aria-hidden /> <b>{watching}</b> watching
+        </p>
+      )}
 
       {phone && (
         <GGPhoneBar

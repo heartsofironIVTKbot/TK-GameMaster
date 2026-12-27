@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { shownAccount } from "@/lib/greatGame/accounts";
 import type { GGPublic, GGPublicPlayer, GGPublicTeam } from "@/lib/greatGame/public";
 import PlayerProfilePopover from "../../PlayerProfilePopover";
 import { displayName, Flag } from "../ggUi";
@@ -45,7 +46,7 @@ function Player({ event, team, player }: { event: GGPublic; team: GGPublicTeam; 
       )}
       {open && player.id && (
         <PlayerProfilePopover
-          userId={player.id}
+          userId={shownAccount(player.id)}
           username={profile?.username ?? null}
           ingameNickname={player.name}
           avatarUrl={profile?.avatar ?? null}

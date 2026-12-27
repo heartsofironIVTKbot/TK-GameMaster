@@ -349,34 +349,21 @@
 .ggf-btn.is-primary:hover {
   box-shadow: 0 0 34px rgba(255, 43, 214, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
-/* The live map's button breathes: three soft halos behind it, one after the other. */
+/* The live map's button breathes: it grows a little and shrinks back, its glow stays as it is. */
 .ggf-glow {
-  position: relative;
   display: inline-flex;
-  isolation: isolate;
   margin-bottom: 6px;
 }
-.ggf-glow > i {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: 14px;
-  background: linear-gradient(90deg, #ff2bd6, #b46bff);
-  filter: blur(16px);
-  pointer-events: none;
-  animation: ggf-breathe 2.6s ease-in-out infinite;
+.ggf-glow > .ggf-btn.is-primary {
+  animation: ggf-breathe 2.8s ease-in-out infinite;
 }
-.ggf-glow > i:nth-of-type(1) { --lo: 1.03; --hi: 1.12; --a-lo: 0.45; --a-hi: 1; }
-.ggf-glow > i:nth-of-type(2) { --lo: 1.08; --hi: 1.28; --a-lo: 0.18; --a-hi: 0.62; animation-delay: 0.32s; }
-.ggf-glow > i:nth-of-type(3) { --lo: 1.14; --hi: 1.5; --a-lo: 0.04; --a-hi: 0.34; animation-delay: 0.64s; }
 @keyframes ggf-breathe {
-  0%, 100% { transform: scale(var(--lo)); opacity: var(--a-lo); }
-  45% { transform: scale(var(--hi)); opacity: var(--a-hi); }
+  0%, 100% { scale: 1; }
+  50% { scale: 1.06; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ggf-glow > i {
+  .ggf-glow > .ggf-btn.is-primary {
     animation: none;
-    opacity: var(--a-lo);
   }
 }
 .ggf-cta-note {

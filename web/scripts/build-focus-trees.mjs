@@ -3,6 +3,7 @@
 //
 //   node scripts/build-focus-trees.mjs            every map in builtInMaps.mjs
 //   node scripts/build-focus-trees.mjs road_to_56 only that one
+//   node scripts/build-focus-trees.mjs great_game the Great Game's own trees (OWN_TREES)
 //
 // Several at the same time: each with NO_TIDY=1, and when all are done once
 // `node scripts/build-focus-trees.mjs tidy`.
@@ -27,6 +28,13 @@ import { readPicture } from "../src/lib/mapReader/pictures.ts";
 import { loadSprites } from "../src/lib/mapReader/definitions.ts";
 import { pictureOf } from "../src/lib/mapReader/sprites.ts";
 import { chosenMaps, each, hashOf, keep, MAPS, nationsOnMap, openMap, savePicture, STEAM, toWebp, web } from "./builtInMaps.mjs";
+
+/** Events with trees of their own: a few nations get another tree of the same
+ * mods than usual, which only that event's pages show. */
+const OWN_TREES = {
+  // The Great Game 2026: these two play Road to 56's generic tree (Niko, 27 December 2026).
+  great_game: { map: "road_to_56_tk", instead: { ENG: "generic_focus", MAL: "generic_focus" } },
+};
 
 /** The game's own window, for the site's: src/components/focus/look/<name>.webp */
 const LOOK = {
@@ -95,11 +103,12 @@ async function saveSheet(files, defs, texts) {
   return (text) => iconsOf(textIconsIn(text), sheet, size, places);
 }
 
-async function build(map) {
+async function build(name) {
   const began = Date.now();
+  const { map, instead } = OWN_TREES[name] ?? { map: name };
   const source = await openMap(map);
   const { files } = source;
-  const { nations, icons, plates } = await readMapFocuses(source, await openFocusSource(files, true), null, startOf(source, MAPS[map].start));
+  const { nations, icons, plates } = await readMapFocuses(source, await openFocusSource(files, true), null, startOf(source, MAPS[map].start), instead);
   const onMap = nationsOnMap(map);
   const { defs } = source;
 
@@ -126,17 +135,16 @@ async function build(map) {
     const { gains, ...nation } = nations[tag];
     const gainsJson = JSON.stringify({ ...gains, textIcons: textIcons(JSON.stringify(gains)) });
     const gainsName = `${tag}-gains-${hashOf(gainsJson)}`;
-    keep(path.join(out, map, `${gainsName}.json`), gainsJson);
+    keep(path.join(out, name, `${gainsName}.json`), gainsJson);
     const tree = finishTree(nation, gainsName, { defs, plates, named });
     const json = JSON.stringify({ ...tree, textIcons: textIcons(JSON.stringify(tree.focuses)) });
-    const name = `${tag}-${hashOf(json)}`;
-    keep(path.join(out, map, `${name}.json`), json);
-    index[tag] = name;
+    index[tag] = `${tag}-${hashOf(json)}`;
+    keep(path.join(out, name, `${index[tag]}.json`), json);
   }
   fs.mkdirSync(indexes, { recursive: true });
-  fs.writeFileSync(path.join(indexes, `${map}.json`), JSON.stringify(index, null, 1) + "\n");
-  const without = [...onMap.keys()].filter((tag) => !index[tag]);
-  console.log(`${map}: ${Object.keys(index).length} trees, ${names.size} pictures, ${((Date.now() - began) / 1000).toFixed(0)} s`);
+  fs.writeFileSync(path.join(indexes, `${name}.json`), JSON.stringify(index, null, 1) + "\n");
+  const without = [...onMap.keys()].filter((tag) => !index[tag] && (!instead || instead[tag]));
+  console.log(`${name}: ${Object.keys(index).length} trees, ${names.size} pictures, ${((Date.now() - began) / 1000).toFixed(0)} s`);
   // Conditions the reader has no answer to: it says "not yet" to those.
   const open = new Map();
   for (const tag of Object.keys(index)) {
@@ -213,7 +221,7 @@ async function buttonPicture() {
 // `look`: only the window's own pictures. `tidy`: only remove old files.
 if (process.argv[2] === "tidy") tidy();
 else if (process.argv[2] !== "look") {
-  for (const map of chosenMaps()) await build(map);
+  for (const map of OWN_TREES[process.argv[2]] ? [process.argv[2]] : chosenMaps()) await build(map);
   if (!process.env.NO_TIDY) tidy();
 }
 if (!process.env.NO_TIDY && process.argv[2] !== "tidy") await buildLook();

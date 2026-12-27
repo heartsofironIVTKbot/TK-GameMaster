@@ -135,25 +135,30 @@ export interface MapFocuses {
 /** One nation's tree after the other: all of a big mod's at once take more
  * memory than a browser tab should. Takes the same save and date as
  * buildCustomMap, so the two always belong together. `total`: how many nations
- * will be looked at. */
+ * will be looked at. `instead`: tag → the id of the tree it gets instead of its
+ * own, for a game with its own rules; only those nations are read. */
 export async function eachNation(
-  source: MapSource, focuses: FocusSource, save: SaveData | null, date: string,
+  source: MapSource, focuses: FocusSource, save: SaveData | null, date: string, instead?: Readonly<Record<string, string>>,
 ): Promise<{ total: number; trees: Iterable<[tag: string, tree: NationFocuses | null]> }> {
   const { files, defs } = source;
   const states = await loadStates(files, save?.date ?? date);
-  const data = save ?? (await readStartOfGame(files, defs, states, date)).save;
+  const start = save ?? (await readStartOfGame(files, defs, states, date)).save;
+  const data = instead ? { ...start, countries: new Map([...start.countries].map(([tag, country]) => [tag, instead[tag] ? { ...country, focusTree: instead[tag] } : country])) } : start;
   const reader = new FocusReader(focuses, defs, data, states, await loadGround(files, states));
+  const tags = [...data.countries.keys()].filter((tag) => !instead || instead[tag]).sort();
   function* read(): Iterable<[string, NationFocuses | null]> {
-    for (const tag of [...data.countries.keys()].sort()) yield [tag, reader.read(data.countries.get(tag)!)];
+    for (const tag of tags) yield [tag, reader.read(data.countries.get(tag)!)];
   }
-  return { total: data.countries.size, trees: read() };
+  return { total: tags.length, trees: read() };
 }
 
 /** Every nation's tree on a map made from `source`. */
-export async function readMapFocuses(source: MapSource, focuses: FocusSource, save: SaveData | null, date: string): Promise<MapFocuses> {
+export async function readMapFocuses(
+  source: MapSource, focuses: FocusSource, save: SaveData | null, date: string, instead?: Readonly<Record<string, string>>,
+): Promise<MapFocuses> {
   const nations: Record<string, NationFocuses> = {};
   const icons = new Set<string>();
-  for (const [tag, tree] of (await eachNation(source, focuses, save, date)).trees) {
+  for (const [tag, tree] of (await eachNation(source, focuses, save, date, instead)).trees) {
     if (!tree) continue;
     nations[tag] = tree;
     for (const { icon, alternate, overlay } of tree.focuses) for (const picture of [icon, alternate, overlay]) if (picture) icons.add(picture);

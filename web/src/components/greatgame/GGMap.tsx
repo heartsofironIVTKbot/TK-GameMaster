@@ -21,9 +21,10 @@ import {
 import { attachSmoothKeyboardPan } from "@/components/smoothKeyboardPan";
 import { attachSmoothWheelZoom } from "@/components/smoothWheelZoom";
 import type { GGState } from "@/lib/greatGame/model";
+import { PUPPETS, puppetTeam } from "@/lib/greatGame/puppets";
 import type { NationFeature, NationFeatureCollection } from "@/lib/types";
 import type { HighlightState, HoverTarget } from "@/components/nationHighlights";
-import { AvatarsContext } from "./ggUi";
+import { AvatarsContext, clickedAt, type ClickedAt } from "./ggUi";
 import type { Considering } from "./useGreatGame";
 import mapCapitals from "@/data/mapCapitals.json";
 
@@ -38,7 +39,8 @@ import mapCapitals from "@/data/mapCapitals.json";
  *  - from the assignment window on, every unclaimed nation is grey, a nation a
  *    team banned is grey with red stripes, and each team's nations are solid in
  *    its colour, with its players' pictures on their capitals (click one for
- *    their Discord card).
+ *    their Discord card); a major's puppets are striped in its team's colour,
+ *    with a label.
  *
  * During the bans and the draft the map is painted for reading at a glance:
  * the minors still free keep their bright colours, banned ones go dark red
@@ -95,6 +97,8 @@ export function paintFor(state: GGState): (tag: string, base: string) => MapPain
     return (tag, base) => {
       const team = owner.get(tag);
       if (team) return { fill: color.get(team) ?? base, hatch: null, stamp: false };
+      const master = puppetTeam(state, tag);
+      if (master) return { fill: calm(master.color, 0.3), hatch: master.id, stamp: false };
       return { fill: grey, hatch: banned.has(tag) ? "out" : null, stamp: false };
     };
   }
@@ -144,6 +148,18 @@ function pinIcon(id: string, name: string, tag: string, src: string | undefined,
       iconAnchor: [0, 0],
     });
     PINS.set(`${base}:${fresh ? "new" : "old"}`, icon);
+  }
+  return icon;
+}
+
+/** "Puppet" under the flag of the nation it belongs to, on a puppet's capital. */
+const PUPPET_LABELS = new Map<string, L.DivIcon>();
+function puppetIcon(master: string, color: string): L.DivIcon {
+  const key = `${master}:${color}`;
+  let icon = PUPPET_LABELS.get(key);
+  if (!icon) {
+    icon = L.divIcon({ className: "", html: `<div class="gg-puppet" style="--team:${color}"><img src="/assets_rt56/flags/${master}.png" alt="" />Puppet</div>`, iconSize: [0, 0], iconAnchor: [0, 0] });
+    PUPPET_LABELS.set(key, icon);
   }
   return icon;
 }
@@ -407,12 +423,14 @@ function MotionWatch({ onMoving }: { onMoving: (moving: boolean) => void }) {
   return null;
 }
 
+type PinClick = (tag: string, personId: string, at: ClickedAt) => void;
+
 /**
  * Clicks on the players' pictures. The pins are plain markup inside Leaflet's
  * markers, so one listener on the map hears them all. A press that moved the
  * map was a drag, not a click.
  */
-function PinClicks({ onPin }: { onPin: (tag: string, personId: string) => void }) {
+function PinClicks({ onPin }: { onPin: PinClick }) {
   const map = useMap();
   useEffect(() => {
     const box = map.getContainer();
@@ -424,7 +442,7 @@ function PinClicks({ onPin }: { onPin: (tag: string, personId: string) => void }
       const pin = (event.target as Element | null)?.closest<HTMLElement>(".gg-pin[data-person]");
       if (!pin?.dataset.person || !pin.dataset.tag) return;
       if (from && Math.hypot(event.clientX - from.x, event.clientY - from.y) > 6) return;
-      onPin(pin.dataset.tag, pin.dataset.person);
+      onPin(pin.dataset.tag, pin.dataset.person, clickedAt(pin.firstElementChild ?? pin));
     };
     box.addEventListener("pointerdown", press, true);
     box.addEventListener("click", click);
@@ -439,8 +457,36 @@ function PinClicks({ onPin }: { onPin: (tag: string, personId: string) => void }
 /** "Show me this nation": the camera glides there (a new object asks again). */
 export interface MapFocus {
   tag: string;
+  /** All of these instead, as close as they fit: a whole team. */
+  tags?: string[];
   nonce: number;
   covered: { left: number; right: number; top: number; bottom: number };
+}
+
+/** Shows several nations at once (their capitals), the short way round the world: Team Japan reaches over the Pacific. */
+function TeamCamera({ request, world }: { request: MapFocus | null; world: PixelWorld }) {
+  const map = useMap();
+  useEffect(() => {
+    const capitals = (request?.tags ?? []).flatMap((tag) => (CAPITALS[tag] ? [CAPITALS[tag]] : [])).sort((a, b) => a[0] - b[0]);
+    if (!request || !capitals.length) return;
+    const width = world.maxX - world.minX;
+    // Start at each capital in turn, with the ones before it on the next copy of the world: the narrowest wins.
+    let [left, right] = [capitals[0][0], capitals[capitals.length - 1][0]];
+    for (let i = 1; i < capitals.length; i++) {
+      const [from, to] = [capitals[i][0], capitals[i - 1][0] + width];
+      if (to - from < right - left) [left, right] = [from, to];
+    }
+    if ((left + right) / 2 > world.maxX) [left, right] = [left - width, right - width];
+    const ys = capitals.map(([, y]) => y);
+    const bounds = L.latLngBounds([Math.min(...ys), left], [Math.max(...ys), right]);
+    const { covered } = request;
+    const size = map.getSize();
+    const padding = L.point(Math.min(260 + covered.left + covered.right, size.x - 80), Math.min(200 + covered.top + covered.bottom, size.y - 80));
+    const zoom = Math.min(map.getBoundsZoom(bounds, false, padding), MAX_ZOOM);
+    const middle = map.project(bounds.getCenter(), zoom).add([(covered.right - covered.left) / 2, (covered.bottom - covered.top) / 2]);
+    map.setView(map.unproject(middle, zoom), zoom, { animate: true });
+  }, [map, request, world]);
+  return null;
 }
 
 /**
@@ -459,6 +505,7 @@ function GGMap({
   state,
   considering,
   selected,
+  lit,
   onSelect,
   focus,
   onPin,
@@ -467,11 +514,13 @@ function GGMap({
   state: GGState;
   considering: Considering;
   selected: string | null;
+  /** The team whose nations all glow (its id). */
+  lit: string | null;
   onSelect: (tag: string | null) => void;
   /** Zoom to this nation. */
   focus: MapFocus | null;
   /** A player's picture was clicked (keep it stable). */
-  onPin: (tag: string, personId: string) => void;
+  onPin: PinClick;
   /** No drawers beside the map. */
   phone: boolean;
 }) {
@@ -552,9 +601,13 @@ function GGMap({
     }
     return [...out];
   }, [raw, state.config.pool, state.config.majors]);
+  const litTags = useMemo(() => {
+    const team = state.teams.find((entry) => entry.id === lit);
+    return team ? [team.major, ...team.picks].filter((tag): tag is string => Boolean(tag)) : null;
+  }, [state.teams, lit]);
   const highlights = useMemo<HighlightState>(
-    () => ({ hover: hoverTarget, pendingTag: selected, coopTag: null, selfTags: [], lockedTags: [], takenTags: lockedTags }),
-    [hoverTarget, selected, lockedTags],
+    () => ({ hover: hoverTarget, pendingTag: selected, pendingTags: litTags, coopTag: null, selfTags: [], lockedTags: [], takenTags: lockedTags }),
+    [hoverTarget, selected, litTags, lockedTags],
   );
 
   // Repaint in place when the event or the selection changes.
@@ -615,6 +668,15 @@ function GGMap({
     return out;
   }, [state.phase, state.teams, state.config.people, state.log, state.now, anchorMap, avatars]);
 
+  const puppets = useMemo(() => {
+    if (state.phase !== "assign" && state.phase !== "locked") return [];
+    return Object.keys(PUPPETS).flatMap((tag) => {
+      const team = puppetTeam(state, tag);
+      const point = CAPITALS[tag];
+      return team?.major && point ? [{ tag, at: [point[1], point[0]] as [number, number], icon: puppetIcon(team.major, team.color) }] : [];
+    });
+  }, [state]);
+
   // A nation drafted just now flashes white in its team's colour outline.
   const flash = useMemo(() => {
     if (!data) return null;
@@ -673,7 +735,8 @@ function GGMap({
       <RedrawAhead renderer={renderer} />
       <MotionWatch onMoving={onMoving} />
       <PinClicks onPin={onPin} />
-      <FocusController request={focus} geoJsonRef={baseRef} capitals={CAPITALS} />
+      <FocusController request={focus?.tags ? null : focus} geoJsonRef={baseRef} capitals={CAPITALS} />
+      <TeamCamera request={focus?.tags ? focus : null} world={world} />
       <Patterns teams={state.teams} />
       <GeoJSON
         ref={baseRef}
@@ -684,7 +747,7 @@ function GGMap({
           const path = layer as L.Polygon;
           // Draw whole nations, always (no chopped edges, no blank land after a pan or a wrap).
           drawWhole(path);
-          const label = known[tag] ?? feature.properties.name;
+          const label = known[tag] ?? PUPPETS[tag]?.name ?? feature.properties.name;
           // Decorative ownerless land: no hover, no click (as on the live map).
           if (feature.properties.slot_key === null) return;
           path.on({
@@ -758,6 +821,9 @@ function GGMap({
       )}
       {stamps.map((stamp) => (
         <EverywhereMarker key={stamp.tag} at={stamp.at} icon={stamp.icon} worldWidth={worldWidth} />
+      ))}
+      {puppets.map((puppet) => (
+        <EverywhereMarker key={puppet.tag} at={puppet.at} icon={puppet.icon} worldWidth={worldWidth} />
       ))}
       {pins.map((pin) => (
         <EverywhereMarker key={pin.key} at={pin.at} icon={pin.icon} worldWidth={worldWidth} />
