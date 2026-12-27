@@ -1,32 +1,30 @@
 "use client";
 
-import { ArrowRight, BookOpen, ChevronDown, Film, Map as MapIcon, ShieldCheck, Ticket } from "lucide-react";
+import { ArrowRight, ChevronDown, Film, Map as MapIcon, ShieldCheck, Ticket } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PHASE_LABEL, PHASES } from "@/lib/greatGame/model";
 import type { GGPublic, GGPublicTeam } from "@/lib/greatGame/public";
-import { draftRules, GG_MODS } from "../GGInfoPanel";
-import { displayName, Flag } from "../ggUi";
+import { GG_MODS } from "../GGInfoPanel";
 import { AnthemButton, AnthemLyrics, AnthemMini, useAnthem } from "./GGAnthem";
+import GGDraftFilm from "./GGDraftFilm";
 import GGFrontScene, { type SceneMajor } from "./GGFrontScene";
-import GGFrontSteps from "./GGFrontSteps";
 import GGRoster from "./GGRoster";
 import GGRuleset from "./GGRuleset";
 import { GG_RULESET_HOSTS } from "../ggRuleset";
 import GGTeams from "./GGTeams";
+import GGWatch from "./GGWatch";
 
 /**
- * The Great Game 2026 front page (/greatgame): the poster as a live scene,
- * then the dates, the format, the draft's eight steps, the majors, the teams
- * (once locked) and the fairness seal. Public: it shows only what
+ * The Great Game 2026 front page (/greatgame): the poster as a live scene with
+ * the kickoff countdown, then four sections and no more: the two videos, the
+ * teams, how the draft went, and the rules. Public: it shows only what
  * lib/greatGame/public.ts lets out, refreshed every 20 seconds.
  */
 
-/** The dates. A time has its offset (+01:00 is CET); a null one shows as "time to be announced" and counts down in days. */
-export const GG_DATES: { key: string; label: string; date: string; time: string | null; confirmed: boolean; note: string }[] = [
-  { key: "draft", label: "Draft part 2", date: "2026-12-06", time: null, confirmed: true, note: "Steps 5 to 8, live on stream: bans, the minor draft, assigning players and the lock" },
-  { key: "game", label: "Game day", date: "2026-12-27", time: "16:00:00+01:00", confirmed: true, note: "Seven teams, one map, Road to 56. Kickoff around 16:00 CET, live on stream" },
-];
+/** Kickoff (+01:00 is CET), and how long after it the page says the game is on. */
+const KICKOFF = Date.parse("2026-12-27T16:00:00+01:00");
+const GAME_MS = 10 * 3_600_000;
 
 // Neon colours for the majors on the globe before teams own them.
 const MAJOR_GLOW = ["#ff2bd6", "#22e5ff", "#ffb347", "#b46bff", "#7cf0a0", "#ff5a7a", "#ffe680"];
@@ -66,10 +64,28 @@ function useNow(ms: number) {
 function statusOf(event: GGPublic | null, loaded: boolean): { live: boolean; text: string } {
   if (!loaded) return { live: false, text: "Tuning in…" };
   if (!event) return { live: false, text: "Coming soon" };
-  if (event.phase === "locked") return { live: false, text: "Teams locked · the final lobby is set" };
   if (!event.started) return { live: false, text: "The draft hasn't started yet" };
   const step = PHASES.indexOf(event.phase);
   return { live: true, text: `${event.paused ? "Paused" : "Live now"} · Step ${step} · ${PHASE_LABEL[event.phase]}` };
+}
+
+/** Once the teams are locked: the countdown to kickoff, with its time where the viewer is. */
+function Kickoff() {
+  const left = KICKOFF - useNow(1000);
+  if (left <= -GAME_MS) return <>Played on 27 December 2026</>;
+  if (left <= 0) return <>The game is on</>;
+  const two = (n: number) => String(n).padStart(2, "0");
+  const days = Math.floor(left / 86_400_000);
+  return (
+    <>
+      Kickoff in{" "}
+      <b>
+        {days > 0 && `${days}d `}
+        {two(Math.floor(left / 3_600_000) % 24)}:{two(Math.floor(left / 60_000) % 60)}:{two(Math.floor(left / 1000) % 60)}
+      </b>
+      <span>{new Date(KICKOFF).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} your time</span>
+    </>
+  );
 }
 
 export default function GGFront() {
@@ -102,16 +118,10 @@ export default function GGFront() {
             <small>Powered by</small> GameMaster
           </Link>
           <div className="ggf-nav-links">
-            {event?.teams && <a href="#teams">Teams</a>}
-            <a href="#format">Format</a>
-            <a href="#players">Players</a>
+            <a href="#watch">Videos</a>
+            <a href="#teams">Teams</a>
             <a href="#draft">The draft</a>
-            <a href="#majors">Majors</a>
-            <a href="#fairness">Fairness</a>
-            <a href="#rules">Draft rules</a>
-            <a href="#ruleset" className="is-rules">
-              <BookOpen size={15} aria-hidden /> Ruleset
-            </a>
+            <a href="#ruleset">Rules</a>
             {event?.phase === "locked" && (
               <>
                 <Link href="/greatgame/bets" className="is-rules">
@@ -128,7 +138,7 @@ export default function GGFront() {
         <div className="ggf-title">
           <div className={`ggf-status ${status.live ? "is-live" : ""}`} role="status">
             <i aria-hidden />
-            {status.text}
+            {event?.phase === "locked" ? <Kickoff /> : status.text}
           </div>
           <h1 className="ggf-h1" aria-label="The Great Game 2026 · Hearts of Iron IV">
             <span className="ggf-bars" aria-hidden>
@@ -208,21 +218,19 @@ export default function GGFront() {
           ) : null}
         </div>
         <AnthemLyrics anthem={anthem} />
-        <a className="ggf-scroll" href="#dates" aria-label="Scroll down">
+        <a className="ggf-scroll" href="#watch" aria-label="Scroll down">
           <ChevronDown size={26} />
         </a>
       </section>
 
       <main className="ggf-main">
-        <Dates />
-        {event?.teams && <Teams event={event} teams={event.teams} />}
-        <Format event={event} />
-        {event && event.roster.length > 0 && <Players event={event} />}
-        <Steps event={event} />
-        <Rules event={event} />
-        <Ruleset />
-        <Majors event={event} />
-        <Fairness event={event} />
+        <section id="watch" className="ggf-section">
+          <SectionHead title="Watch the trailer and the draft" />
+          <GGWatch />
+        </section>
+        {event?.teams ? <Teams event={event} teams={event.teams} /> : event && event.roster.length > 0 && <Players event={event} />}
+        <Draft event={event} />
+        <Rules />
         <AnthemMini anthem={anthem} showLine={!heroVisible} />
         <footer className="ggf-footer">
           <span className="ggf-footer-brush">The Great Game</span>
@@ -233,78 +241,35 @@ export default function GGFront() {
   );
 }
 
-function SectionHead({ kicker, title, children }: { kicker: string; title: string; children?: ReactNode }) {
+function SectionHead({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <header className="ggf-head">
-      <span className="ggf-kicker">{kicker}</span>
       <h2>{title}</h2>
       {children && <p>{children}</p>}
     </header>
   );
 }
 
-function Dates() {
-  const now = useNow(1000);
+function Players({ event }: { event: GGPublic }) {
   return (
-    <section id="dates" className="ggf-section ggf-dates">
-      {GG_DATES.map((entry) => {
-        const at = entry.time ? new Date(`${entry.date}T${entry.time}`).getTime() : new Date(`${entry.date}T00:00:00`).getTime();
-        const left = at - now;
-        const day = new Date(`${entry.date}T12:00:00`);
-        const days = Math.max(0, Math.ceil(left / 86_400_000));
-        const parts = entry.time
-          ? [Math.floor(left / 86_400_000), Math.floor(left / 3_600_000) % 24, Math.floor(left / 60_000) % 60, Math.floor(left / 1000) % 60].map((n) => Math.max(0, n))
-          : null;
-        return (
-          <article key={entry.key} className="ggf-date">
-            <span className="ggf-kicker">{entry.label}</span>
-            <div className="ggf-date-day">
-              {day.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}
-              {!entry.confirmed && <em>to be confirmed</em>}
-            </div>
-            <div className="ggf-count">
-              {left <= 0 ? (
-                <b className="ggf-count-big">{left < -86_400_000 ? "Done" : entry.key === "draft" ? "Under way" : "Today"}</b>
-              ) : parts ? (
-                ["days", "hrs", "min", "sec"].map((unit, i) => (
-                  <span key={unit} className="ggf-count-cell">
-                    <b suppressHydrationWarning>{String(parts[i]).padStart(2, "0")}</b>
-                    <small>{unit}</small>
-                  </span>
-                ))
-              ) : (
-                <span className="ggf-count-cell is-days">
-                  <b>{days}</b>
-                  <small>{days === 1 ? "day to go" : "days to go"}</small>
-                </span>
-              )}
-            </div>
-            <p>
-              {entry.note}
-              {!entry.time && left > 0 && " · time to be announced"}
-            </p>
-          </article>
-        );
-      })}
+    <section id="teams" className="ggf-section">
+      <SectionHead title="Who's playing">
+        {event.roster.length} players. Who ends up on which team is decided live in the draft. Click anyone for their Discord profile.
+      </SectionHead>
+      <GGRoster event={event} />
     </section>
   );
 }
 
-function Format({ event }: { event: GGPublic | null }) {
-  const counts = event?.counts ?? { teams: 7, captains: 7, vices: 7, recruits: 14, casters: 3, minors: 50 };
-  const cards = [
-    { n: counts.captains, title: "Pro captains", text: "Seasoned players lead the teams. The drum decides who goes first." },
-    { n: counts.vices, title: "Vice-captains", text: "Content creators, one per team, revealed on scratch tickets." },
-    { n: counts.recruits, title: "Recruits", text: "The pool of fourteen, dealt out on face-down cards." },
-  ];
+function Teams({ event, teams }: { event: GGPublic; teams: GGPublicTeam[] }) {
   return (
-    <section id="format" className="ggf-section">
-      <SectionHead kicker="The format" title={`${counts.teams} teams of four`}>
-        Every team is a captain, a vice-captain and two recruits, playing one major and three minors on the{" "}
+    <section id="teams" className="ggf-section">
+      <SectionHead title="Seven teams of four">
+        Each team plays one major and three minors on{" "}
         <a className="ggf-link" href={GG_MODS[0].link} target="_blank" rel="noreferrer">
           Road to 56
         </a>{" "}
-        mod together with{" "}
+        with{" "}
         <a className="ggf-link" href={GG_MODS[1].link} target="_blank" rel="noreferrer">
           Road to 56 RP
         </a>{" "}
@@ -312,211 +277,77 @@ function Format({ event }: { event: GGPublic | null }) {
         <a className="ggf-link" href={GG_MODS[2].link} target="_blank" rel="noreferrer">
           TK RP sub-mod
         </a>
-        : {event?.majors.length ?? 7} majors and {counts.minors} minors to fight over.
-      </SectionHead>
-      <div className="ggf-format">
-        {cards.map((card) => (
-          <article key={card.title} className="ggf-card">
-            <b className="ggf-big">{card.n}</b>
-            <h3>{card.title}</h3>
-            <p>{card.text}</p>
-          </article>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function Players({ event }: { event: GGPublic }) {
-  return (
-    <section id="players" className="ggf-section">
-      <SectionHead kicker="The players" title="Who's playing">
-        {event.roster.length} players. {event.teams ? "Part 1 of the draft put each of them on a team." : "Who ends up on which team is decided live in the draft."} Click anyone for their Discord profile.
-      </SectionHead>
-      <GGRoster event={event} />
-    </section>
-  );
-}
-
-function Steps({ event }: { event: GGPublic | null }) {
-  return (
-    <section id="draft" className="ggf-section">
-      <SectionHead kicker="The draft" title="How it works, step by step">
-        Eight steps, all live on stream. Every random result comes from a secret seed that is locked in before the draft starts, so nobody, not even the organizers, can
-        rig a draw or arrange a result in advance. When the teams lock, the seed is revealed and anyone can check it.
-      </SectionHead>
-      <GGFrontSteps event={event} />
-    </section>
-  );
-}
-
-function Rules({ event }: { event: GGPublic | null }) {
-  const steps = draftRules(
-    event?.timers ?? { ban: 90, pick: 90, assign: 600 },
-    event?.onTimeout ?? { ban: "wait", pick: "wait", assign: "random" },
-    event?.counts.teams ?? 7,
-  );
-  return (
-    <section id="rules" className="ggf-section">
-      <SectionHead kicker="Rules" title="The rules of the draft">
-        Everything that decides the teams, in order. The clocks and what happens when one runs out are the ones set for this event.
-      </SectionHead>
-      <div className="ggf-rules">
-        <ol className="ggf-rules-list">
-          {steps.map((step, i) => (
-            <li key={step.title}>
-              <b className="ggf-rules-n">{String(i + 1).padStart(2, "0")}</b>
-              <div>
-                <h3>{step.title}</h3>
-                <p>{step.text}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
-        <aside className="ggf-rules-side">
-          <div className="ggf-rules-box">
-            <h3>Fair draws</h3>
-            <p>
-              Every random result comes from a secret seed locked in before the draft. Nobody, not even the organizers, can rig a draw or arrange a result in advance. The seed is
-              revealed when the teams lock, and every draw can be checked.
-            </p>
-          </div>
-          <div className="ggf-rules-box">
-            <h3>Organizers</h3>
-            <p>Organizers can pause, add time, undo and fix mistakes. Every change is public in the draft room&apos;s log, with its reason.</p>
-          </div>
-          <div className="ggf-rules-box">
-            <h3>Mods</h3>
-            <p>
-              Played on{" "}
-              <a className="ggf-link" href={GG_MODS[0].link} target="_blank" rel="noreferrer">
-                Road to 56
-              </a>{" "}
-              with{" "}
-              <a className="ggf-link" href={GG_MODS[1].link} target="_blank" rel="noreferrer">
-                Road to 56 RP
-              </a>{" "}
-              and our{" "}
-              <a className="ggf-link" href={GG_MODS[2].link} target="_blank" rel="noreferrer">
-                TK RP sub-mod
-              </a>
-              . Subscribe to all three before game day.
-            </p>
-          </div>
-        </aside>
-      </div>
-    </section>
-  );
-}
-
-function Ruleset() {
-  return (
-    <section id="ruleset" className="ggf-section">
-      <SectionHead kicker="Ruleset" title="The Great Game 2026 ruleset">
-        The rules of the match, in six parts. Open the one you need. Host and referees: {GG_RULESET_HOSTS}.
-      </SectionHead>
-      <GGRuleset />
-    </section>
-  );
-}
-
-function Majors({ event }: { event: GGPublic | null }) {
-  const majors = event?.majors ?? [
-    { tag: "SOV", name: "Soviet Union" },
-    { tag: "USA", name: "United States" },
-    { tag: "GER", name: "Germany" },
-    { tag: "FRA", name: "France" },
-    { tag: "ENG", name: "United Kingdom" },
-    { tag: "JAP", name: "Japan" },
-    { tag: "ITA", name: "Italy" },
-  ];
-  return (
-    <section id="majors" className="ggf-section">
-      <SectionHead kicker="The majors" title="Ranked strongest to weakest">
-        The ranking sets the order: bans go strongest first, and the minor draft starts with the weakest.
-      </SectionHead>
-      <ol className="ggf-majors">
-        {majors.map((major, i) => {
-          const owner = event?.teams?.find((team) => team.major === major.tag);
-          return (
-            <li key={major.tag} className="ggf-major" style={owner ? { ["--team" as string]: owner.color } : undefined}>
-              <span className="ggf-major-rank">#{i + 1}</span>
-              <Flag tag={major.tag} w={72} h={47} title={major.name} />
-              <h3>{displayName(major.name)}</h3>
-              <span className="ggf-major-owner">{owner && event?.phase === "locked" ? owner.name : i === 0 ? "Bans first" : i === majors.length - 1 ? "Picks first" : " "}</span>
-            </li>
-          );
-        })}
-      </ol>
-    </section>
-  );
-}
-
-function Teams({ event, teams }: { event: GGPublic; teams: GGPublicTeam[] }) {
-  const locked = event.phase === "locked";
-  return (
-    <section id="teams" className="ggf-section">
-      <SectionHead kicker={locked ? "The final lobby" : "Drafted in part 1"} title="The teams">
-        {locked
-          ? "Every team, its players and the nation each of them plays."
-          : "Captains, majors, vice-captains and recruits are drawn. Bans, minors and who plays which nation come in part 2. Click anyone for their Discord profile."}
+        . Click a player for their Discord profile.
       </SectionHead>
       <GGTeams event={event} teams={teams} />
     </section>
   );
 }
 
-function Fairness({ event }: { event: GGPublic | null }) {
-  const [check, setCheck] = useState<"match" | "mismatch" | null>(null);
-  const commit = event?.fairness.commit ?? null;
-  const seed = event?.fairness.seed ?? null;
+function Draft({ event }: { event: GGPublic | null }) {
   return (
-    <section id="fairness" className="ggf-section">
-      <div className="ggf-seal">
-        <div className="ggf-seal-badge" aria-hidden>
-          <ShieldCheck size={46} />
-        </div>
-        <div>
-          <span className="ggf-kicker">Fairness</span>
-          <h2>Sealed before the draft</h2>
-          <p>
-            Every draw of the night (balls, reel, tickets, cards) comes from one secret seed. Its fingerprint is published here before the draft starts. When the teams lock, the
-            seed is revealed: anyone can check it matches, and players can re-run every single draw in the replay.
-          </p>
-          {commit ? (
-            <>
-              <div className="ggf-code">
-                <small>Fingerprint (SHA-256 of the seed)</small>
-                <span>{commit}</span>
-              </div>
-              {seed ? (
-                <>
-                  <div className="ggf-code">
-                    <small>Seed, revealed</small>
-                    <span>{seed}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="ggf-btn"
-                    onClick={async () => {
-                      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(seed));
-                      const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-                      setCheck(hex === commit ? "match" : "mismatch");
-                    }}
-                  >
-                    <ShieldCheck size={17} aria-hidden /> Check it in your browser
-                  </button>
-                  {check && <p className={`ggf-check ${check === "match" ? "is-ok" : "is-bad"}`}>{check === "match" ? "✓ The seed matches the fingerprint." : "✗ The seed doesn't match."}</p>}
-                </>
-              ) : (
-                <p className="ggf-sealed">The seed stays sealed until the teams lock.</p>
-              )}
-            </>
-          ) : (
-            <p className="ggf-sealed">The fingerprint is posted here once the event is set up.</p>
-          )}
-        </div>
-      </div>
+    <section id="draft" className="ggf-section">
+      <SectionHead title="How the draft went">Eight steps, as they looked in the draft room: the real draws, bans and picks, with the waits cut.</SectionHead>
+      <GGDraftFilm event={event} />
+      {event && <Fairness fairness={event.fairness} />}
     </section>
+  );
+}
+
+function Rules() {
+  return (
+    <section id="ruleset" className="ggf-section">
+      <SectionHead title="The rules">The rules of the match, in six parts. Open the one you need. Host and referees: {GG_RULESET_HOSTS}.</SectionHead>
+      <GGRuleset />
+    </section>
+  );
+}
+
+/** The sealed seed, folded away under the draft: the fingerprint, the seed once revealed, and a check anyone can run. */
+function Fairness({ fairness: { commit, seed } }: { fairness: GGPublic["fairness"] }) {
+  const [check, setCheck] = useState<"match" | "mismatch" | null>(null);
+  return (
+    <details className="ggf-rs-part ggf-fair">
+      <summary>
+        <span className="ggf-rs-icon" aria-hidden>
+          <ShieldCheck size={22} strokeWidth={1.9} />
+        </span>
+        <span className="ggf-rs-name">
+          <b>Every draw was sealed beforehand</b>
+          <small>{seed ? "The secret seed is out: check it yourself" : "The secret seed stays sealed until the teams lock"}</small>
+        </span>
+        <ChevronDown className="ggf-rs-arrow" size={22} aria-hidden />
+      </summary>
+      <div className="ggf-rs-body ggf-fair-body">
+        <p>
+          Every ball, reel, ticket and card came from one secret seed. Its fingerprint was published before the draft, so nobody, not even the organizers, could arrange a result
+          or change one afterwards. Organizers could pause, add time and fix mistakes, and every change is in the draft room&apos;s log.
+        </p>
+        <div className="ggf-code">
+          <small>Fingerprint (SHA-256 of the seed)</small>
+          <span>{commit}</span>
+        </div>
+        {seed && (
+          <>
+            <div className="ggf-code">
+              <small>Seed, revealed</small>
+              <span>{seed}</span>
+            </div>
+            <button
+              type="button"
+              className="ggf-btn"
+              onClick={async () => {
+                const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(seed));
+                const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+                setCheck(hex === commit ? "match" : "mismatch");
+              }}
+            >
+              <ShieldCheck size={17} aria-hidden /> Check it in your browser
+            </button>
+            {check && <p className={`ggf-check ${check === "match" ? "is-ok" : "is-bad"}`}>{check === "match" ? "✓ The seed matches the fingerprint." : "✗ The seed doesn't match."}</p>}
+          </>
+        )}
+      </div>
+    </details>
   );
 }

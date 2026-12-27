@@ -7,9 +7,9 @@ import { displayName, Flag } from "../ggUi";
 import { channelLabel, initialsOf, PlatformIcon, platformOf } from "./GGRoster";
 
 /**
- * The front page's teams: who the draft put where. Each player opens their
- * Discord card; a creator's channel is one click away. The nation each one
- * plays is there only once the teams are locked (lib/greatGame/public.ts).
+ * The front page's teams: who the draft put where, and who plays what. Each
+ * player opens their Discord card; a creator's channel is one click away. The
+ * nations are there only once the teams are locked (lib/greatGame/public.ts).
  */
 
 function Player({ event, team, player }: { event: GGPublic; team: GGPublicTeam; player: GGPublicPlayer }) {
@@ -32,16 +32,17 @@ function Player({ event, team, player }: { event: GGPublic; team: GGPublicTeam; 
           <small>{player.role}</small>
         </span>
       </button>
-      {player.nation ? (
-        <span className="ggf-team-nation">
-          <Flag tag={player.nation} w={20} h={13} title={event.names[player.nation]} />
-          {displayName(event.names[player.nation] ?? player.nation)}
-        </span>
-      ) : channel ? (
+      {channel && (
         <a className="ggf-tp-channel" href={channel} target="_blank" rel="noreferrer" title={channelLabel(channel)} aria-label={`${player.name}'s channel: ${channelLabel(channel)}`}>
           <PlatformIcon platform={platformOf(channel)} />
         </a>
-      ) : null}
+      )}
+      {player.nation && (
+        <span className="ggf-team-nation">
+          <Flag tag={player.nation} w={30} h={20} title="" />
+          {displayName(event.names[player.nation] ?? player.nation)}
+        </span>
+      )}
       {open && player.id && (
         <PlayerProfilePopover
           userId={player.id}
@@ -68,7 +69,7 @@ export default function GGTeams({ event, teams }: { event: GGPublic; teams: GGPu
         <article key={team.name} className="ggf-team" style={{ ["--team" as string]: team.color }}>
           <header>
             <h3>{team.name}</h3>
-            {team.major && <Flag tag={team.major} w={34} h={22} title={displayName(event.names[team.major] ?? team.major)} />}
+            {team.major && <Flag tag={team.major} w={45} h={30} title={displayName(event.names[team.major] ?? team.major)} />}
           </header>
           <ul>
             {team.players.map((player, i) => (

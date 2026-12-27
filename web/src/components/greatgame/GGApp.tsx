@@ -119,9 +119,9 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
     select(tag);
     openCard(phone ? null : personId);
     const covered = phone
-      ? { left: 0, right: 0, top: 150, bottom: 420 }
+      ? { left: 0, right: 0, top: 70, bottom: 420 }
       : // The team drawer, the nation drawer, and on a wide screen the Discord card beside it.
-        { left: drawerOpen ? 340 : 0, right: personId && window.innerWidth >= 1500 ? 712 : 380, top: 130, bottom: 110 };
+        { left: drawerOpen ? 340 : 0, right: personId && window.innerWidth >= 1500 ? 712 : 380, top: 50, bottom: 110 };
     setFocus((current) => ({ tag, nonce: (current?.nonce ?? 0) + 1, covered }));
   };
 
@@ -161,7 +161,8 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
   return (
     <AvatarsContext.Provider value={avatars}>
     <main className="gg" data-animating={animating || undefined} data-replay={replay ? "" : undefined} data-phone={phone ? "" : undefined} style={replay ? { bottom: replay.bottom } : undefined}>
-      <div className="absolute inset-0">
+      {/* Under the top bar (4 px of overlap), not behind it: the world's top edge sits right below the bar. */}
+      <div className="absolute inset-x-0 bottom-0 top-[80px]">
         <GGMap state={state} considering={considering} selected={selected} onSelect={select} focus={focus} onPin={onPin} phone={phone} />
       </div>
 

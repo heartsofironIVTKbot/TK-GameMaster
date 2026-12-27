@@ -10,14 +10,16 @@ import {
   FocusController,
   HighlightsBridge,
   INERTIA_MAX_SPEED,
-  MapSetup,
+  limitZoom,
   MAX_ZOOM,
   useMapRemountKey,
+  useWorldFill,
   withWorldCopies,
   type PixelWorld,
   type ViewIntent,
 } from "@/components/MapViewer";
-import { versionedMapUrl } from "@/lib/mapVersion";
+import { attachSmoothKeyboardPan } from "@/components/smoothKeyboardPan";
+import { attachSmoothWheelZoom } from "@/components/smoothWheelZoom";
 import type { GGState } from "@/lib/greatGame/model";
 import type { NationFeature, NationFeatureCollection } from "@/lib/types";
 import type { HighlightState, HoverTarget } from "@/components/nationHighlights";
@@ -26,8 +28,8 @@ import type { Considering } from "./useGreatGame";
 import mapCapitals from "@/data/mapCapitals.json";
 
 /**
- * The Great Game map: the live map's Road to 56 world (same geometry, same
- * wrap-around and zoom), painted by the event:
+ * The Great Game map: the live map's Road to 56 world (the same places, with
+ * smoothed borders; the same wrap-around and zoom), painted by the event:
  *
  *  - a claimed nation (a team's major or pick) keeps its colour under
  *    diagonal stripes in the team's colour;
@@ -45,6 +47,8 @@ import mapCapitals from "@/data/mapCapitals.json";
  * everything outside the pool is grey.
  */
 
+/** The Road to 56 world with its borders smoothed (scripts/smooth_great_game_map.mjs; a changed file gets a new number). */
+const WORLD_URL = "/maps/greatgame/world-1.geojson";
 /** Where each nation's capital is on this map ([x, y]). */
 const CAPITALS = (mapCapitals as Record<string, Record<string, number[]>>).road_to_56 ?? {};
 
@@ -284,11 +288,38 @@ type RendererInternals = L.SVG & {
  * Europe), the land there had never been drawn and the map went blank until the next
  * zoom. Every path on this map goes through here, so nothing is ever left undrawn.
  */
+type PathInternals = L.Polygon & {
+  _map: L.Map;
+  _parts: L.Point[][];
+  _rings: L.Point[][];
+  _clipPoints: () => void;
+  _projectLatlngs: (latlngs: unknown[], result: L.Point[][], bounds: L.Bounds) => void;
+};
+
 function drawWhole(layer: L.Layer) {
-  const path = layer as L.Polygon & { _clipPoints: () => void; _parts: unknown; _rings: unknown };
+  const path = layer as PathInternals;
   path.options.noClip = true;
-  path._clipPoints = function (this: { _parts: unknown; _rings: unknown }) {
+  path._clipPoints = function (this: PathInternals) {
     this._parts = this._rings;
+  };
+  // Finer than the live maps, whose points land on whole pixels: against these colours
+  // every rounded point showed as a jagged step in the border.
+  path.options.smoothFactor = 0.3;
+  path._projectLatlngs = function (this: PathInternals, latlngs, result, bounds) {
+    if (!(latlngs[0] instanceof L.LatLng)) {
+      for (const inner of latlngs) this._projectLatlngs(inner as unknown[], result, bounds);
+      return;
+    }
+    const origin = this._map.getPixelOrigin();
+    const zoom = this._map.getZoom();
+    result.push(
+      (latlngs as L.LatLng[]).map((latlng) => {
+        const at = this._map.project(latlng, zoom);
+        const point = L.point(Math.round((at.x - origin.x) * 10) / 10, Math.round((at.y - origin.y) * 10) / 10);
+        bounds.extend(point);
+        return point;
+      }),
+    );
   };
 }
 
@@ -318,52 +349,43 @@ const PanOnlySVG = L.SVG.extend({
 }) as unknown as new (options?: L.RendererOptions) => L.SVG;
 
 /**
- * The map's first view (the whole world, fully zoomed out) is centred in what's
- * actually visible beside the team drawer and side panels.
+ * Opens the map on the whole world, fully zoomed out, centred in what's visible
+ * beside the team drawer and side panels, and keeps the world covering the map
+ * from then on (useWorldFill): no void above or below, at any window size.
+ *
+ * The live maps' MapSetup sets its limits first, which leaves an animated zoom
+ * queued; a view set while that ran left the land and the pictures on it apart
+ * until the next zoom. Here the view is set once, before anything is drawn.
  */
-function FrameVisible({ world, intent, left, top, ceiling, right, bottom = 0 }: { world: PixelWorld; intent: ViewIntent; left: number; top: number; ceiling: number; right: number; bottom?: number }) {
+function OpenWorld({ world, intent, left, right }: { world: PixelWorld; intent: ViewIntent; left: number; right: number }) {
   const map = useMap();
   useEffect(() => {
-    // Applied once the map has settled after loading. Loading can leave a zoom-out to the whole world
-    // queued (Leaflet animates it on the next frame); if that lands after us, frame again.
-    let zoomSet: number | null = null;
-    // Room above the world's top for the top bar's band (`ceiling` px, so the world's edge stops right under it,
-    // never leaving a strip of empty sea), fading to none at the zoom floor (no drag up and down there).
-    const bound = (zoom: number) => {
-      const slack = Math.max(0, Math.min(1, (zoom - map.getMinZoom()) / 0.6));
-      map.setMaxBounds(L.latLngBounds([world.minY, -Infinity], [world.maxY + (ceiling * slack) / Math.pow(2, zoom), Infinity]));
-    };
-    const onZoom = () => bound(map.getZoom());
-    map.on("zoomend", onZoom);
-    const frame = () => {
-      const width = world.maxX - world.minX;
-      const height = world.maxY - world.minY;
+    let opened = false;
+    const open = () => {
       const size = map.getSize();
-      if (!size.x || !size.y) return;
-      const fill = Math.max(0, Math.log2(Math.max(size.x / width, size.y / height)));
-      const zoom = Math.min(map.getMaxZoom(), fill + intent.zoomOffset);
-      // Let the map scroll a little past the world's top, so the north of Europe can sit below the top bar.
-      bound(zoom);
-      map.setView(L.latLng(world.minY + intent.cyFrac * height, world.minX + intent.cxFrac * width), zoom, { animate: false });
-      map.panBy([(right - left) / 2, (bottom - top) / 2], { animate: false });
-      zoomSet = zoom;
+      if (opened || !size.x || !size.y) return;
+      opened = true;
+      const zoom = limitZoom(map, world) + intent.zoomOffset;
+      map.setMaxBounds([
+        [world.minY, -Infinity],
+        [world.maxY, Infinity],
+      ]);
+      const middle = L.latLng(world.minY + intent.cyFrac * (world.maxY - world.minY), world.minX + intent.cxFrac * (world.maxX - world.minX));
+      map.setView(map.unproject(map.project(middle, zoom).add([(right - left) / 2, 0]), zoom), zoom, { animate: false });
     };
-    const late = () => {
-      if (zoomSet !== null && Math.abs(map.getZoom() - zoomSet) > 0.01) frame();
-    };
-    const id = window.setTimeout(() => {
-      frame();
-      map.on("zoomend", late);
-      window.setTimeout(() => map.off("zoomend", late), 2000);
-    }, 350);
+    // Built while its page was hidden it has no size yet: it opens when it gets one.
+    map.on("resize", open);
+    map.invalidateSize();
+    open();
     return () => {
-      window.clearTimeout(id);
-      map.off("zoomend", late);
-      map.off("zoomend", onZoom);
+      map.off("resize", open);
     };
     // Only the first view (per map).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map]);
+  useWorldFill(map, world);
+  useEffect(() => attachSmoothWheelZoom(map), [map]);
+  useEffect(() => attachSmoothKeyboardPan(map), [map]);
   return null;
 }
 
@@ -458,7 +480,6 @@ function GGMap({
   const [world, setWorld] = useState<PixelWorld | null>(null);
   const [error, setError] = useState<string | null>(null);
   const mapKey = useMapRemountKey();
-  const viewRef = useRef<ViewIntent | null>(WORLD);
   const baseRef = useRef<L.GeoJSON | null>(null);
   const renderer = useMemo(() => new PanOnlySVG({ padding: 1 }), []);
   // onEachFeature runs once per nation: it reaches the latest handler through a ref.
@@ -481,7 +502,7 @@ function GGMap({
 
   useEffect(() => {
     let cancelled = false;
-    fetch(versionedMapUrl("/maps/road_to_56.geojson"))
+    fetch(WORLD_URL)
       .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json() as Promise<NationFeatureCollection>;
@@ -648,12 +669,11 @@ function GGMap({
       className="h-full w-full"
       style={{ background: SEA }}
     >
-      <MapSetup world={world} initialViewRef={viewRef} />
+      <OpenWorld world={world} intent={phone ? WORLD_PHONE : WORLD} left={phone ? 0 : 340} right={!phone && (state.phase === "bans" || state.phase === "draft") ? 300 : 0} />
       <RedrawAhead renderer={renderer} />
       <MotionWatch onMoving={onMoving} />
       <PinClicks onPin={onPin} />
       <FocusController request={focus} geoJsonRef={baseRef} capitals={CAPITALS} />
-      <FrameVisible world={world} intent={phone ? WORLD_PHONE : WORLD} left={phone ? 0 : 340} top={140} ceiling={84} right={!phone && (state.phase === "bans" || state.phase === "draft") ? 300 : 0} bottom={state.phase === "assign" ? 230 : 0} />
       <Patterns teams={state.teams} />
       <GeoJSON
         ref={baseRef}
@@ -748,7 +768,7 @@ function GGMap({
     </MapContainer>
     {hover && (
       <div
-        className="pointer-events-none absolute left-1/2 top-[236px] z-[950] -translate-x-1/2 rounded-full px-4 py-1.5 text-xs font-bold shadow-xl backdrop-blur-md"
+        className="pointer-events-none absolute left-1/2 top-[156px] z-[950] -translate-x-1/2 rounded-full px-4 py-1.5 text-xs font-bold shadow-xl backdrop-blur-md"
         style={{ background: "rgba(14,8,30,.82)", border: "1px solid rgba(255,255,255,.15)", color: "var(--gg-fg)" }}
       >
         {hover}

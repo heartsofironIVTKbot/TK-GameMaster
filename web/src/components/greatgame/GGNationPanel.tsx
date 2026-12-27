@@ -53,7 +53,7 @@ export default function GGNationPanel({
 
   // The status: one line on the plate, and the drawer's header chip.
   let status: { text: string; color: string; chip: string };
-  if (owner) status = { text: `${owner.name}${owner.major === tag ? "'s major" : ""}`, color: owner.color, chip: "bg-sky-950/80 text-sky-200" };
+  if (owner) status = { text: `${owner.name}${owner.major === tag ? "'s major" : ""}`, color: `oklch(from ${owner.color} max(l, 0.7) c h)`, chip: "bg-sky-950/80 text-sky-200" };
   else if (bannedBy) status = { text: `Banned by ${bannedBy.name}`, color: "#ff3b3b", chip: "bg-rose-950/80 text-rose-300" };
   else if (state.config.majors.includes(tag)) status = { text: "Major · handed out on the reel", color: "var(--gg-cyan)", chip: "bg-sky-950/80 text-sky-200" };
   else if (!inPool) status = { text: "Locked · not part of the draft", color: "var(--gg-fg-3)", chip: "bg-ink-800 text-ink-300" };

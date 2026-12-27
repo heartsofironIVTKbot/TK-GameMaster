@@ -346,6 +346,57 @@ export function Water({ color }: { color: string | null | undefined }) {
   return null;
 }
 
+/**
+ * The zoom at which the world just covers a map of this size (a few pixels more,
+ * so rounding never lets an edge show). Leaflet's own getBoundsZoom caps at
+ * maxZoom, which left void bars on tall screens.
+ */
+export function fillZoomOf(size: { x: number; y: number }, world: PixelWorld): number {
+  return Math.max(0, Math.log2(Math.max((size.x + 4) / (world.maxX - world.minX), (size.y + 4) / (world.maxY - world.minY))));
+}
+
+/**
+ * Zoom limits for a map of this size: from the whole world to about a level
+ * above it, or MAX_ZOOM. Set directly, because setMinZoom and setMaxZoom start
+ * an animated zoom of their own. Returns the floor.
+ */
+export function limitZoom(map: L.Map, world: PixelWorld): number {
+  const fill = fillZoomOf(map.getSize(), world);
+  map.options.minZoom = fill;
+  map.options.maxZoom = Math.max(MAX_ZOOM, fill + 1);
+  return fill;
+}
+
+/**
+ * Keeps the world covering the map whatever happens to its size after it
+ * opened: a window maximized, the browser's own zoom, a phone turned round. The
+ * zoom floor follows the new size; a map that was fully zoomed out stays fully
+ * zoomed out, any other keeps its place and zoom unless that would show void.
+ */
+export function useWorldFill(map: L.Map, world: PixelWorld) {
+  useEffect(() => {
+    const refit = () => {
+      const size = map.getSize();
+      if (!size.x || !size.y) return;
+      const now = map.getZoom();
+      const wasOut = now <= map.getMinZoom() + 0.02;
+      const center = map.getCenter();
+      const fill = limitZoom(map, world);
+      const zoom = wasOut ? fill : Math.min(map.getMaxZoom(), Math.max(fill, now));
+      if (Math.abs(zoom - now) > 0.0005) map.setView(center, zoom, { animate: false });
+      else if (map.options.maxBounds) map.panInsideBounds(map.options.maxBounds as L.LatLngBounds, { animate: false });
+    };
+    map.on("resize", refit);
+    // Leaflet only hears about the window; panels and bars resize the map too.
+    const watch = new ResizeObserver(() => map.invalidateSize());
+    watch.observe(map.getContainer());
+    return () => {
+      watch.disconnect();
+      map.off("resize", refit);
+    };
+  }, [map, world]);
+}
+
 export function MapSetup({
   world,
   initialViewRef,
@@ -366,20 +417,9 @@ export function MapSetup({
       // A map built while its page was hidden measured 0×0 — measure again.
       map.invalidateSize({ pan: false });
       const size = map.getSize();
-      // Compute the height-filling zoom directly from the container size:
-      // Leaflet's getBoundsZoom caps at maxZoom, which left void bars on
-      // tall screens. Computing it here guarantees the world's top edge
-      // lands exactly on the viewport's top edge (and the bottom edge on
-      // the bottom) at every load.
-      const fillZoom = Math.max(
-        0,
-        Math.log2(
-          Math.max(
-            size.x / (world.maxX - world.minX),
-            size.y / (world.maxY - world.minY),
-          ),
-        ),
-      );
+      // The world's top edge lands on the viewport's top edge (and the bottom
+      // edge on the bottom) at every load.
+      const fillZoom = fillZoomOf(size, world);
       // Raise the zoom ceiling when a tall viewport needs more than the
       // default cap, keeping ~1 level of headroom above the fill.
       map.setMaxZoom(Math.max(MAX_ZOOM, fillZoom + 1));
@@ -427,10 +467,7 @@ export function MapSetup({
       const width = world.maxX - world.minX;
       const height = world.maxY - world.minY;
       if (width <= 0 || height <= 0) return;
-      const fillZoom = Math.max(
-        0,
-        Math.log2(Math.max(size.x / width, size.y / height)),
-      );
+      const fillZoom = fillZoomOf(size, world);
       let cxFrac = (center.lng - world.minX) / width;
       cxFrac = ((cxFrac % 1) + 1) % 1;
       const cyFrac = Math.min(
@@ -452,6 +489,7 @@ export function MapSetup({
     };
   }, [map, world, onViewportChange]);
 
+  useWorldFill(map, world);
   // Smooth, stepless wheel zoom in place of Leaflet's step-per-notch zoom.
   // It ignores the wheel during a pan (a zoom mid-drag made the pan leap).
   useEffect(() => attachSmoothWheelZoom(map), [map]);
