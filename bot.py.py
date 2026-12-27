@@ -33467,8 +33467,11 @@ async def audit_trail_retention_loop():
 # mods' dates and tells staff which copies are old. Steam's answer is free and
 # needs no key; only the mods' public Workshop numbers are sent.
 #
-# Only TommyKay's test server hears about them.
-MOD_NEWS_GUILD_ID = 1434977277115891725
+# Only Host Management of TommyKay's server hears about them (its Staff notices
+# channel): one library serves every server, and they may all update it.
+MOD_NEWS_GUILD_ID = 341585283881631744
+# What was announced before went to the test server: told once more, here.
+MOD_NEWS_SINCE = 1798351200  # 27.12.2026 06:00 UTC, an hour after the last one there
 # Servers whose games can be played on custom maps: TommyKay's and its test
 # server. Keep identical to the website's (web/src/lib/customMaps/gameMap.ts).
 CUSTOM_MAPS_GUILD_IDS = {341585283881631744, 1434977277115891725}
@@ -33506,7 +33509,7 @@ def _read_mod_library_mysql() -> tuple[list, dict]:
         cur.execute(_MOD_UPDATE_NOTICES_DDL)
         cur.execute("SELECT workshop_id, name, files_date FROM mod_library WHERE workshop_id IS NOT NULL ORDER BY files_date")
         newest = {str(wid): (str(name), int(date)) for wid, name, date in cur.fetchall()}
-        cur.execute("SELECT workshop_id, steam_date FROM mod_update_notices")
+        cur.execute("SELECT workshop_id, steam_date FROM mod_update_notices WHERE notified_at >= %s", (MOD_NEWS_SINCE,))
         told = {str(wid): int(date) for wid, date in cur.fetchall()}
         conn.commit()
         cur.close()
@@ -33558,8 +33561,9 @@ def _mods_to_announce(library: list, steam: dict, told: dict) -> list:
 
 def _mod_updates_embed(updates: list) -> discord.Embed:
     lines = [
-        f"**{discord.utils.escape_markdown(name[:100])}**: updated <t:{steam // 1000}:D>, our copy is from <t:{have // 1000}:D>"
-        for _wid, name, have, steam in sorted(updates, key=lambda mod: mod[1].lower())
+        f"**[{_untrusted_line(name, 100)}](https://steamcommunity.com/sharedfiles/filedetails/?id={wid})**: "
+        f"updated <t:{steam // 1000}:D>, our copy is from <t:{have // 1000}:D>"
+        for wid, name, have, steam in sorted(updates, key=lambda mod: mod[1].lower())
     ]
     shown = lines[:15]
     if len(lines) > len(shown):
@@ -33571,8 +33575,11 @@ def _mod_updates_embed(updates: list) -> discord.Embed:
     )
     embed.add_field(
         name="To update a copy",
-        value="Open the Mods page, drop your Steam mods folder (394360) on it, and press Update. "
-              "GameMaster opens only the mods that need it. Maps already made stay as they are.",
+        value="Host Management, every host and mod developers can do this:\n"
+              "1. Subscribe to the mod on Steam and let Steam download it.\n"
+              "2. Open the Mods page and drop your Steam mods folder (394360) on it.\n"
+              "3. Press Update. GameMaster opens only the mods that need it.\n"
+              "Maps already made stay as they are.",
         inline=False,
     )
     return embed
