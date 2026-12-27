@@ -63,7 +63,7 @@ export function nationRules(tag: string): NationRules {
 
 /**
  * The nations that play Road to 56's generic focus tree here instead of their
- * own (Niko, 27 December 2026; scripts/build-focus-trees.mjs OWN_TREES), for
+ * own: Canada and the Dutch East Indies (scripts/build-focus-trees.mjs OWN_TREES), for
  * the drawer's focus tree button; null: the nation's usual tree.
  */
 export function genericTree(tag: string): { file: string; note: string } | null {

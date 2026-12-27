@@ -1,9 +1,9 @@
 "use client";
 
-import { Crown, Factory, Network, ScrollText } from "lucide-react";
+import { Crown, Factory, Network, ScrollText, Swords } from "lucide-react";
 import { useMemo } from "react";
 import type { GGState } from "@/lib/greatGame/model";
-import { puppetsOf, puppetTeam } from "@/lib/greatGame/puppets";
+import { PUPPETS, puppetsOf, puppetTeam } from "@/lib/greatGame/puppets";
 import { channelLabel, PlatformIcon, platformOf } from "./front/GGRoster";
 import { pieces } from "./front/rulesetSearch";
 import { boostText, factories, genericTree, nationRules } from "./nationRules";
@@ -12,7 +12,7 @@ import { Avatar, clickedAt, Flag, nationName, person, SLOT_ROLE, teamMembers, ty
 /**
  * The Great Game's own part of the nation drawer, above the usual facts: who
  * plays the nation (their picture opens their Discord card), whose puppet it
- * is or which puppets it has, its factory boost, its focus tree when that isn't
+ * is (or who it is at war with) or which puppets it has, its factory boost, its focus tree when that isn't
  * the usual one, and the ruleset's special rules for it.
  */
 
@@ -62,21 +62,24 @@ export default function GGNationInfo({
         </div>
       )}
       {master?.major && (
-        <button type="button" className="gg-info-master" onClick={() => onNation(master.major!)} title={`Show ${nationName(state, master.major)}`}>
+        <button type="button" className={`gg-info-master ${PUPPETS[tag].war ? "is-war" : ""}`} onClick={() => onNation(master.major!)} title={`Show ${nationName(state, master.major)}`}>
           <Flag tag={master.major} w={39} h={26} title="" />
           <span className="min-w-0">
-            <small>Puppet of</small>
+            <small>{PUPPETS[tag].war ? "Starts at war with" : "Puppet of"}</small>
             <b>{nationName(state, master.major)}</b>
           </span>
         </button>
       )}
-      {puppets.length > 0 && (
-        <section className="gg-info-puppets">
+      {[
+        { war: false, tags: puppets.filter((puppet) => !PUPPETS[puppet].war) },
+        { war: true, tags: puppets.filter((puppet) => PUPPETS[puppet].war) },
+      ].map(({ war, tags }) => tags.length > 0 && (
+        <section key={String(war)} className={`gg-info-puppets ${war ? "is-war" : ""}`}>
           <h3>
-            <Crown size={15} aria-hidden /> Puppets
+            {war ? <Swords size={15} aria-hidden /> : <Crown size={15} aria-hidden />} {war ? "Starts at war with" : tags.length === 1 ? "Puppet" : "Puppets"}
           </h3>
           <div>
-            {puppets.map((puppet) => (
+            {tags.map((puppet) => (
               <button key={puppet} type="button" onClick={() => onNation(puppet)} title={`Show ${nationName(state, puppet)}`}>
                 <Flag tag={puppet} w={27} h={18} title="" />
                 <span>{nationName(state, puppet)}</span>
@@ -84,7 +87,7 @@ export default function GGNationInfo({
             ))}
           </div>
         </section>
-      )}
+      ))}
       {boost && (
         <div className={`gg-info-boost ${boost.boost ? "" : "is-none"}`}>
           <Factory size={20} aria-hidden />

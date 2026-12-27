@@ -3,8 +3,8 @@
 import { Ban } from "lucide-react";
 import { strengthOrder } from "@/lib/greatGame/engine";
 import type { GGState } from "@/lib/greatGame/model";
-import { puppetsOf, puppetTeam } from "@/lib/greatGame/puppets";
-import { Avatar, clickedAt, Flag, nationName, person, SLOT_ROLE, teamMembers, type ClickedAt } from "./ggUi";
+import { PUPPETS, puppetsOf, puppetTeam } from "@/lib/greatGame/puppets";
+import { Avatar, clickedAt, Flag, nationName, person, SLOT_ROLE, teamMembers, theNation, type ClickedAt } from "./ggUi";
 
 /**
  * The left drawer once the teams are locked: a lit card per team with its four
@@ -74,16 +74,19 @@ export default function GGFinalLobby({
                 );
               })}
             </ul>
-            {puppets.length > 0 && (
-              <div className="gg-fl-puppets">
-                <span>Puppets</span>
-                {puppets.map((tag) => (
-                  <button key={tag} type="button" aria-pressed={selected === tag} onClick={() => onShow(tag, null)} title={`${nationName(state, tag)}, puppet of ${nationName(state, major)}: show it on the map`} aria-label={`${nationName(state, tag)}: show it on the map`}>
+            {[
+              { label: "Puppets", war: false, tags: puppets.filter((tag) => !PUPPETS[tag].war) },
+              { label: "At war with", war: true, tags: puppets.filter((tag) => PUPPETS[tag].war) },
+            ].map(({ label, war, tags }) => tags.length > 0 && (
+              <div key={label} className={`gg-fl-puppets ${war ? "is-war" : ""}`}>
+                <span>{tags.length === 1 && !war ? "Puppet" : label}</span>
+                {tags.map((tag) => (
+                  <button key={tag} type="button" aria-pressed={selected === tag} onClick={() => onShow(tag, null)} title={`${nationName(state, tag)}, ${war ? "at war with" : "puppet of"} ${theNation(state, major)}: show it on the map`} aria-label={`${nationName(state, tag)}: show it on the map`}>
                     <Flag tag={tag} w={30} h={20} title="" />
                   </button>
                 ))}
               </div>
-            )}
+            ))}
           </section>
         );
       })}

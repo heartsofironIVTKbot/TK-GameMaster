@@ -25,6 +25,12 @@ export function nationName(state: GGState, tag: string | null | undefined): stri
   return tag ? displayName(state.config.names[tag] ?? PUPPETS[tag]?.name ?? tag) : "";
 }
 
+/** A nation's name inside a sentence: "the USA", "the United Kingdom", "Japan". */
+export function theNation(state: GGState, tag: string | null | undefined): string {
+  const name = nationName(state, tag);
+  return /^(USA|United|Philippines|Netherlands|Soviet Union)/.test(name) ? `the ${name}` : name;
+}
+
 /** Where on the screen something was clicked: a player's Discord card opens beside it. */
 export interface ClickedAt {
   left: number;

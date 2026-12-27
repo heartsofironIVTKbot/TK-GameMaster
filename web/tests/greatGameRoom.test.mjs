@@ -10,10 +10,12 @@ import { GONE_MS, PAGE_RE, watch } from "../src/lib/greatGame/watching.ts";
 const read = (path) => JSON.parse(readFileSync(new URL(`../public${path}`, import.meta.url), "utf8"));
 const team = (id, major, picks = [], ban = null) => ({ id, major, picks, ban });
 
-test("the United Kingdom's puppets belong to its team, and nobody else has any", () => {
+test("puppets belong to their major's team, and nobody else has any", () => {
   const teams = [team("t1", "USA", ["AST"]), team("t5", "ENG", ["BRA"], "RAJ")];
   assert.deepEqual(puppetsOf("ENG").sort(), ["EGY", "MAL", "NZL", "SAF"]);
-  assert.deepEqual(puppetsOf("USA"), []);
+  assert.deepEqual([puppetsOf("USA"), puppetsOf("JAP"), puppetsOf("ITA"), puppetsOf("FRA")], [["PHI"], ["MAN"], ["ETH"], []]);
+  // Ethiopia is Italy's, but the two start at war.
+  assert.deepEqual(Object.keys(PUPPETS).filter((tag) => PUPPETS[tag].war), ["ETH"]);
   for (const tag of puppetsOf("ENG")) assert.equal(puppetTeam({ teams }, tag)?.id, "t5");
   assert.equal(puppetTeam({ teams }, "RAJ"), null);
   // Without a United Kingdom in the draft, or drafted by a team themselves, they are nobody's puppet.
@@ -26,9 +28,9 @@ test("every puppet is on the Great Game's map", () => {
   for (const tag of Object.keys(PUPPETS)) assert.ok(tags.has(tag), tag);
 });
 
-test("the United Kingdom and British Malaya have the generic focus tree, everyone else their own", () => {
-  for (const tag of ["ENG", "MAL"]) assert.equal(read(genericTree(tag).file).tree, "generic_focus", tag);
-  assert.equal(genericTree("GER"), null);
+test("Canada and the Dutch East Indies have the generic focus tree, everyone else their own", () => {
+  for (const tag of ["CAN", "INS"]) assert.equal(read(genericTree(tag).file).tree, "generic_focus", tag);
+  for (const tag of ["GER", "ENG", "MAL"]) assert.equal(genericTree(tag), null, tag);
 });
 
 test("an open map counts once, and drops out when it goes quiet", () => {

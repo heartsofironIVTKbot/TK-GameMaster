@@ -39,8 +39,9 @@ import mapCapitals from "@/data/mapCapitals.json";
  *  - from the assignment window on, every unclaimed nation is grey, a nation a
  *    team banned is grey with red stripes, and each team's nations are solid in
  *    its colour, with its players' pictures on their capitals (click one for
- *    their Discord card); a major's puppets are striped in its team's colour,
- *    with a label.
+ *    their Discord card); a major's puppets are grey with stripes in its
+ *    team's colour and a label, and the nation it starts at war with has a
+ *    net of that colour instead.
  *
  * During the bans and the draft the map is painted for reading at a glance:
  * the minors still free keep their bright colours, banned ones go dark red
@@ -98,7 +99,7 @@ export function paintFor(state: GGState): (tag: string, base: string) => MapPain
       const team = owner.get(tag);
       if (team) return { fill: color.get(team) ?? base, hatch: null, stamp: false };
       const master = puppetTeam(state, tag);
-      if (master) return { fill: calm(master.color, 0.3), hatch: master.id, stamp: false };
+      if (master) return { fill: AI, hatch: PUPPETS[tag].war ? `war-${master.id}` : master.id, stamp: false };
       return { fill: grey, hatch: banned.has(tag) ? "out" : null, stamp: false };
     };
   }
@@ -152,13 +153,14 @@ function pinIcon(id: string, name: string, tag: string, src: string | undefined,
   return icon;
 }
 
-/** "Puppet" under the flag of the nation it belongs to, on a puppet's capital. */
+/** On a puppet's capital: whose it is; on the capital of a nation a major starts at war with: that. */
+const SWORDS = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2M14.5 6.5 18 3h3v3l-3.5 3.5M5 14l4 4M7 17l-3 3M3 19l2 2"/></svg>`;
 const PUPPET_LABELS = new Map<string, L.DivIcon>();
-function puppetIcon(master: string, color: string): L.DivIcon {
-  const key = `${master}:${color}`;
+function puppetIcon(master: string, color: string, war: boolean): L.DivIcon {
+  const key = `${master}:${color}:${war}`;
   let icon = PUPPET_LABELS.get(key);
   if (!icon) {
-    icon = L.divIcon({ className: "", html: `<div class="gg-puppet" style="--team:${color}"><img src="/assets_rt56/flags/${master}.png" alt="" />Puppet</div>`, iconSize: [0, 0], iconAnchor: [0, 0] });
+    icon = L.divIcon({ className: "", html: `<div class="gg-puppet${war ? " is-war" : ""}" style="--team:${color}"><img src="/assets_rt56/flags/${master}.png" alt="" />${war ? `${SWORDS}At war` : "Puppet"}</div>`, iconSize: [0, 0], iconAnchor: [0, 0] });
     PUPPET_LABELS.set(key, icon);
   }
   return icon;
@@ -208,7 +210,9 @@ function Patterns({ teams }: { teams: { id: string; color: string }[] }) {
         teams
           .map(
             (team) =>
-              `<pattern id="gg-h-${team.id}" patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="rotate(45)"><rect width="4" height="9" fill="${team.color}"/></pattern>`,
+              `<pattern id="gg-h-${team.id}" patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="rotate(45)"><rect width="4" height="9" fill="${team.color}"/></pattern>` +
+              // A nation it starts at war with: a net instead of stripes.
+              `<pattern id="gg-h-war-${team.id}" patternUnits="userSpaceOnUse" width="11" height="11" patternTransform="rotate(45)"><rect width="4" height="11" fill="${team.color}"/><rect width="11" height="4" fill="${team.color}"/></pattern>`,
           )
           .join("") +
         // A banned nation: a red cross-hatch.
@@ -593,14 +597,16 @@ function GGMap({
 
   const lockedTags = useMemo(() => {
     if (!raw) return [] as string[];
-    const inDraft = new Set([...state.config.pool, ...state.config.majors]);
+    // (The puppets have a look of their own, which the grey wash would hide.)
+    const over = state.phase === "assign" || state.phase === "locked";
+    const inDraft = new Set([...state.config.pool, ...state.config.majors, ...(over ? Object.keys(PUPPETS) : [])]);
     const out = new Set<string>();
     for (const feature of raw.features) {
       const tag = feature.properties.tag;
       if (feature.properties.slot_key !== null && tag && !inDraft.has(tag)) out.add(tag);
     }
     return [...out];
-  }, [raw, state.config.pool, state.config.majors]);
+  }, [raw, state.config.pool, state.config.majors, state.phase]);
   const litTags = useMemo(() => {
     const team = state.teams.find((entry) => entry.id === lit);
     return team ? [team.major, ...team.picks].filter((tag): tag is string => Boolean(tag)) : null;
@@ -673,7 +679,7 @@ function GGMap({
     return Object.keys(PUPPETS).flatMap((tag) => {
       const team = puppetTeam(state, tag);
       const point = CAPITALS[tag];
-      return team?.major && point ? [{ tag, at: [point[1], point[0]] as [number, number], icon: puppetIcon(team.major, team.color) }] : [];
+      return team?.major && point ? [{ tag, at: [point[1], point[0]] as [number, number], icon: puppetIcon(team.major, team.color, Boolean(PUPPETS[tag].war)) }] : [];
     });
   }, [state]);
 

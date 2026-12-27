@@ -4,10 +4,10 @@ import { useMemo, useState } from "react";
 import CountryDetailsDrawer from "@/components/CountryDetailsDrawer";
 import { pickLock } from "@/lib/greatGame/engine";
 import type { GGState } from "@/lib/greatGame/model";
-import { puppetTeam } from "@/lib/greatGame/puppets";
+import { PUPPETS, puppetTeam } from "@/lib/greatGame/puppets";
 import GGNationInfo from "./GGNationInfo";
 import { genericTree } from "./nationRules";
-import { Flag, nationName, teamById, type ClickedAt } from "./ggUi";
+import { Flag, nationName, teamById, theNation, type ClickedAt } from "./ggUi";
 import type { GGViewerInfo } from "./useGreatGame";
 
 /**
@@ -62,7 +62,8 @@ export default function GGNationPanel({
   let status: { text: string; color: string; chip: string };
   if (owner) status = { text: `${owner.name}${owner.major === tag ? "'s major" : ""}`, color: `oklch(from ${owner.color} max(l, 0.7) c h)`, chip: "bg-sky-950/80 text-sky-200" };
   else if (bannedBy) status = { text: `Banned by ${bannedBy.name}`, color: "#ff3b3b", chip: "bg-rose-950/80 text-rose-300" };
-  else if (master) status = { text: `Puppet of the ${nationName(state, master.major)}`, color: `oklch(from ${master.color} max(l, 0.7) c h)`, chip: "bg-sky-950/80 text-sky-200" };
+  else if (master && PUPPETS[tag].war) status = { text: `At war with ${theNation(state, master.major)}`, color: "#ffb347", chip: "bg-amber-950/80 text-amber-300" };
+  else if (master) status = { text: `Puppet of ${theNation(state, master.major)}`, color: `oklch(from ${master.color} max(l, 0.7) c h)`, chip: "bg-sky-950/80 text-sky-200" };
   else if (state.config.majors.includes(tag)) status = { text: "Major · handed out on the reel", color: "var(--gg-cyan)", chip: "bg-sky-950/80 text-sky-200" };
   else if (!inPool) status = { text: "Locked · not part of the draft", color: "var(--gg-fg-3)", chip: "bg-ink-800 text-ink-300" };
   else

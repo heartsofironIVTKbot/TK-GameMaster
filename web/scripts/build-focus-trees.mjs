@@ -32,8 +32,9 @@ import { chosenMaps, each, hashOf, keep, MAPS, nationsOnMap, openMap, savePictur
 /** Events with trees of their own: a few nations get another tree of the same
  * mods than usual, which only that event's pages show. */
 const OWN_TREES = {
-  // The Great Game 2026: these two play Road to 56's generic tree (Niko, 27 December 2026).
-  great_game: { map: "road_to_56_tk", instead: { ENG: "generic_focus", MAL: "generic_focus" } },
+  // The Great Game 2026: these play Road to 56's generic tree, as the "Great Game Rules" of
+  // TommyKay's sub-mod have it (common/game_rules/000_tkrp_ruleset_z_great_game_rules.txt).
+  great_game: { map: "road_to_56_tk", instead: { CAN: "generic_focus", INS: "generic_focus" } },
 };
 
 /** The game's own window, for the site's: src/components/focus/look/<name>.webp */
