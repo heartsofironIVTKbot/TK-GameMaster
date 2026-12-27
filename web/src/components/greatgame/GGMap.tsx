@@ -251,8 +251,9 @@ function RedrawAhead({ renderer }: { renderer: L.SVG }) {
  * about once a second. Every path here is drawn whole (noClip), so a pan
  * within the same zoom leaves every outline exactly as it was: only the SVG's
  * box has to move. The outlines are rebuilt only when the zoom changed since
- * they were last drawn (paths drawn for the first time, or after a reset,
- * draw themselves).
+ * they were last drawn, or the point they are measured from did (a zoom in and
+ * straight back out ends on the same zoom). Paths drawn for the first time, or
+ * after a reset, draw themselves.
  */
 type RendererInternals = L.SVG & {
   _map: L.Map & { _animatingZoom?: boolean };
@@ -260,6 +261,7 @@ type RendererInternals = L.SVG & {
   _container: SVGSVGElement;
   _svgSize?: L.Point;
   _pathsZoom?: number;
+  _pathsOrigin?: L.Point;
 };
 
 /**
@@ -294,8 +296,10 @@ const PanOnlySVG = L.SVG.extend({
     L.DomUtil.setPosition(container as unknown as HTMLElement, bounds.min!);
     container.setAttribute("viewBox", [bounds.min!.x, bounds.min!.y, size.x, size.y].join(" "));
     const zoom = map.getZoom();
-    if (this._pathsZoom !== zoom) {
+    const origin = map.getPixelOrigin();
+    if (this._pathsZoom !== zoom || !this._pathsOrigin?.equals(origin)) {
       this._pathsZoom = zoom;
+      this._pathsOrigin = origin;
       this.fire("update");
     }
   },
@@ -368,6 +372,15 @@ function MotionWatch({ onMoving }: { onMoving: (moving: boolean) => void }) {
   }, [map, onMoving]);
   return null;
 }
+
+/**
+ * One label on all three copies of the world (withWorldCopies), as the live map
+ * does it: on the middle one only, it was gone once the map was moved far enough
+ * to show a nation on another copy.
+ */
+const EverywhereMarker = memo(function EverywhereMarker({ at, icon, worldWidth }: { at: [number, number]; icon: L.DivIcon; worldWidth: number }) {
+  return [-worldWidth, 0, worldWidth].map((offset) => <Marker key={offset} position={[at[0], at[1] + offset]} interactive={false} icon={icon} />);
+});
 
 /** Hovered nation's name: the same pill as the live map, under the pennant. */
 const HOVER_DEBOUNCE_MS = 100;
@@ -557,6 +570,7 @@ function GGMap({
     );
   }
   if (!data || !world) return <div className="absolute inset-0" style={{ background: SEA }} />;
+  const worldWidth = world.maxX - world.minX;
 
   return (
     <>
@@ -580,7 +594,6 @@ function GGMap({
     >
       <MapSetup world={world} initialViewRef={viewRef} />
       <RedrawAhead renderer={renderer} />
-      <HighlightsBridge geoJsonRef={baseRef} layerKey={0} state={highlights} onMotionChange={onMoving} />
       <MotionWatch onMoving={onMoving} />
       <FrameVisible world={world} intent={WORLD} left={340} top={140} ceiling={84} right={state.phase === "bans" || state.phase === "draft" ? 300 : 0} bottom={state.phase === "assign" ? 230 : 0} />
       <Patterns teams={state.teams} />
@@ -621,6 +634,8 @@ function GGMap({
         }}
         {...{ renderer }}
       />
+      {/* After the land, always: the outlines copy its shapes, so the land has to be redrawn first. */}
+      <HighlightsBridge geoJsonRef={baseRef} layerKey={0} state={highlights} onMotionChange={onMoving} />
       {hatched && (
         <GeoJSON
           key={`h:${hatchKey}`}
@@ -664,18 +679,13 @@ function GGMap({
         />
       )}
       {stamps.map((stamp) => (
-        <Marker
-          key={stamp.tag}
-          position={stamp.at}
-          interactive={false}
-          icon={stamp.icon}
-        />
+        <EverywhereMarker key={stamp.tag} at={stamp.at} icon={stamp.icon} worldWidth={worldWidth} />
       ))}
       {pins.map((pin) => (
-        <Marker key={pin.key} position={pin.at} interactive={false} icon={pin.icon} />
+        <EverywhereMarker key={pin.key} at={pin.at} icon={pin.icon} worldWidth={worldWidth} />
       ))}
       {eyes.map((eye) => (
-        <Marker key={eye.key} position={eye.at} interactive={false} icon={eye.icon} />
+        <EverywhereMarker key={eye.key} at={eye.at} icon={eye.icon} worldWidth={worldWidth} />
       ))}
     </MapContainer>
     {hover && (
