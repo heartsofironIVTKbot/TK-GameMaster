@@ -68,9 +68,9 @@ export function anchorOf(tour: Tour): string | null {
   return tour.anchor ?? tour.steps.find((step) => step.target)?.target ?? null;
 }
 
-/** A pop-up of the page itself is open (nickname box, draft join, a host prompt…). */
+/** A pop-up of the page itself is open (nickname box, draft join, a host prompt…), or may be about to (data-tutorial-wait). */
 export function foreignDialogOpen(): boolean {
-  return Array.from(document.querySelectorAll('[aria-modal="true"], [role="dialog"]')).some(
+  return Array.from(document.querySelectorAll('[aria-modal="true"], [role="dialog"], [data-tutorial-wait]')).some(
     (element) => !element.closest("[data-tutorial-root]") && isShown(element),
   );
 }

@@ -22,7 +22,7 @@ import {
   type DraftPoolEntry,
   type DraftSlot,
 } from "@/lib/draft";
-import GamePicker from "@/components/GamePicker";
+import GamePicker, { GamesPending } from "@/components/GamePicker";
 import HostToolsPanel from "@/components/live/HostToolsPanel";
 import HostPrompt, {
   type HostPromptChoice,
@@ -36,6 +36,7 @@ import {
 } from "@/components/live/hostTypes";
 import { useHostTools } from "@/components/live/useHostTools";
 import { boardDisplayName, canonicalName, majorTagsFor, nationMatchKeys } from "@/data/nationCategories";
+import { gameToOpen, inOrder, type GameChoice } from "@/lib/openGame";
 import { formatSessionTime } from "@/lib/sessionTime";
 import type { RosterAssignPayload } from "@/lib/scheduleTypes";
 import type { ResourceEntry } from "@/lib/presetTypes";
@@ -68,14 +69,23 @@ const MapViewer = dynamic(() => import("@/components/MapViewer"), {
   ),
 });
 
+/** The games list didn't come: how long to wait before each further try. */
+const LIST_RETRY_MS = [1000, 3000];
+/** A request that hangs this long counts as lost. */
+const LIST_TIMEOUT_MS = 12_000;
+
 export default function Home() {
   // Hoisted lobby state: shared by the top bar (server/mod/session display)
   // and the map viewer (reservation picker). Falls back gracefully when the
   // database is unreachable or no active lobbies exist.
   const [games, setGames] = useState<GameLobby[]>([]);
+  // Without the list, or without a game to open for certain, the bare map would look like one where everything is locked.
+  const [gamesList, setGamesList] = useState<"loading" | "ready" | "failed">("loading");
+  const [listAsked, setListAsked] = useState(0);
+  const [pickGame, setPickGame] = useState<{ choose: GameChoice; games: GameLobby[] } | null>(null);
+  /** The server in the link (the Player Panel's). */
+  const [linkedGuild, setLinkedGuild] = useState<string | null>(null);
   /** The games list refused this viewer: not signed in, or not in the game's server (lib/mapAccess.ts). */
-  // The server whose games to choose from first (several are announced, or none).
-  const [pickGameOf, setPickGameOf] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState<{ reason: "login" | "not_member"; message: string } | null>(null);
   // House of Secrets: the closed map's own Rules / Mods buttons (its screen covers the top bar's).
   const [closedDialog, setClosedDialog] = useState<ResourceKind | null>(null);
@@ -160,6 +170,7 @@ export default function Home() {
 
   useEffect(() => {
     let cancelled = false;
+    let timer: number | undefined;
     // ?game=<thread id> (the bot's announcement / reminder links) opens that
     // game — and lists the games of its server (multi-server).
     const query = new URLSearchParams(window.location.search);
@@ -167,36 +178,51 @@ export default function Home() {
     // ?guild=<server id> (the Player Panel's "Scheduled games"): that server's games.
     const guild = wanted ? null : query.get("guild");
     const which = wanted ? `?game=${encodeURIComponent(wanted)}` : guild ? `?guild=${encodeURIComponent(guild)}` : "";
-    fetch(`/api/games${which}`, { cache: "no-store" })
-      .then(async (response) => {
+    const load = async (attempt: number) => {
+      try {
+        const response = await fetch(`/api/games${which}`, { cache: "no-store", signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
         if (!response.ok) {
           const body = (await response.json().catch(() => null)) as { access?: string; error?: string } | null;
-          if (!cancelled && (body?.access === "login" || body?.access === "not_member")) {
-            setAccessDenied({ reason: body.access, message: body.error ?? "" });
-          }
-          return null;
+          if (body?.access !== "login" && body?.access !== "not_member") throw new Error(`HTTP ${response.status}`);
+          if (cancelled) return;
+          setAccessDenied({ reason: body.access, message: body.error ?? "" });
+          setGamesList("ready");
+          return;
         }
-        return (await response.json()) as { games: GameLobby[] };
-      })
-      .then((result) => {
-        if (cancelled || !result) return;
-        setGames(result.games);
-        if (guild && result.games.length !== 1) setPickGameOf(guild);
-        if (result.games.length > 0) {
+        const { games: open } = (await response.json()) as { games: GameLobby[] };
+        if (cancelled) return;
+        setGames(open);
+        setLinkedGuild(guild);
+        setGamesList("ready");
+        const found = gameToOpen(open, wanted);
+        if ("choose" in found) {
+          setPickGame({ choose: found.choose, games: inOrder(open, Math.floor(Date.now() / 1000)) });
+          return;
+        }
+        const { game } = found;
+        if (wanted) {
           setLinkedGame(wanted);
-          const initial = result.games.find((game) => game.thread_id === wanted) ?? result.games[0];
-          if (initial.thread_id === wanted) setLinkedNation(query.get("nation"));
-          setSelectedThread((current) => current || initial.thread_id);
-          // A lobby running Road to 56 auto-selects that scenario once.
-          const detected = scenarioIdOf(initial);
-          if (detected) setScenarioId(detected);
+          setLinkedNation(query.get("nation"));
         }
-      })
-      .catch(() => {});
+        setSelectedThread((current) => current || game.thread_id);
+        // A lobby running Road to 56 auto-selects that scenario once.
+        const detected = scenarioIdOf(game);
+        if (detected) setScenarioId(detected);
+      } catch {
+        if (cancelled) return;
+        if (attempt < LIST_RETRY_MS.length) timer = window.setTimeout(() => void load(attempt + 1), LIST_RETRY_MS[attempt]);
+        else {
+          setLinkedGuild(guild);
+          setGamesList("failed");
+        }
+      }
+    };
+    void load(0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [listAsked]);
 
   // Is the viewer a VIP on the selected game's server (nations locked "except VIPs").
   const [vipOf, setVipOf] = useState<{ thread: string; vip: boolean } | null>(null);
@@ -1006,7 +1032,18 @@ export default function Home() {
         </div>
       )}
 
-      {pickGameOf && <GamePicker games={games} guild={pickGameOf} />}
+      {gamesList !== "ready" && (
+        <GamesPending
+          key={listAsked}
+          failed={gamesList === "failed"}
+          guild={linkedGuild}
+          onRetry={() => {
+            setGamesList("loading");
+            setListAsked((count) => count + 1);
+          }}
+        />
+      )}
+      {pickGame && <GamePicker choose={pickGame.choose} games={pickGame.games} guild={linkedGuild} />}
 
       {/* A shared link for someone who can't see this game: say why, and nothing else. */}
       {accessDenied && (
