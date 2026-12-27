@@ -231,7 +231,8 @@ export default function GGTopBar({
   state: GGState;
   now: number;
   right?: ReactNode;
-  onOpenLog: () => void;
+  /** Null: no log for this viewer (a guest). */
+  onOpenLog: (() => void) | null;
   onOpenRules: () => void;
   onOpenMods: () => void;
   onOpenControls: (() => void) | null;
@@ -423,9 +424,11 @@ export default function GGTopBar({
           <button type="button" className="gg-btn" onClick={onOpenMods} title="The mods for the event" aria-label="Mods">
             <Puzzle size={16} aria-hidden /> <span className="hidden @min-[560px]:inline">Mods</span>
           </button>
-          <button type="button" className="gg-btn" onClick={onOpenLog} title="Everything that happened, in order" aria-label="Log">
-            <ScrollText size={16} aria-hidden /> <span className="hidden @min-[460px]:inline">Log</span>
-          </button>
+          {onOpenLog && (
+            <button type="button" className="gg-btn" onClick={onOpenLog} title="Everything that happened, in order" aria-label="Log">
+              <ScrollText size={16} aria-hidden /> <span className="hidden @min-[460px]:inline">Log</span>
+            </button>
+          )}
           {onOpenControls && (
             <button type="button" className="gg-btn gg-btn-primary" onClick={onOpenControls} title="Organizer controls" aria-label="Controls">
               <SlidersHorizontal size={16} aria-hidden /> <span className="hidden @min-[400px]:inline">Controls</span>

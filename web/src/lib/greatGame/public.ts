@@ -4,8 +4,8 @@ import { GG_ROSTER_NOTES } from "./rosterNotes";
 
 /**
  * What the public front page (/greatgame) may show about an event. The draft
- * room is private (the roster watches it there, everyone else on the
- * streams). From the start: the step it's on, the majors, the roster as
+ * room is private until the teams are locked (the roster watches it there,
+ * everyone else on the streams; after the lock, see guestView). From the start: the step it's on, the majors, the roster as
  * announced, the fairness fingerprint. Once the recruits step is over (never
  * during it: a card may still be turning): each team's name, colour, major and
  * four players. Only once the teams are locked: the minors and who plays what.
@@ -73,6 +73,21 @@ export interface GGPublic {
   profiles: Record<string, GGPublicProfile>;
   /** Strongest major first. Only once the recruits step is over. */
   teams: GGPublicTeam[] | null;
+}
+
+/**
+ * The locked event as everyone sees it on the map (/greatgame/<event>): the
+ * teams, who plays which nation, the bans and the fairness code. Not the log
+ * (who fixed what, and why) and nobody outside the seven teams. Null while the
+ * draft is still running: that stays in the room.
+ */
+export function guestView(state: GGState): GGState | null {
+  if (state.phase !== "locked") return null;
+  const playing = new Set(state.teams.flatMap((team) => [team.captain, team.vice, ...team.recruits]));
+  const people = state.config.people
+    .filter((person) => playing.has(person.id))
+    .map(({ id, name, role, channel, filler }) => ({ id, name, role, channel: channel ?? null, ...(filler ? { filler } : {}) }));
+  return { ...state, config: { ...state.config, people }, log: [], last_draw: null };
 }
 
 export function publicView(state: GGState): GGPublic {

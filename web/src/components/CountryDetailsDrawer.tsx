@@ -5,7 +5,7 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { ChevronDown, PanelRightClose, PanelRightOpen, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import FocusTreeButton from "@/components/focus/FocusTreeButton";
 import NationFacts from "@/components/NationFacts";
 import { majorTagsFor } from "@/data/nationCategories";
@@ -38,6 +38,8 @@ interface CountryDetailsDrawerProps {
   onClose: () => void;
   /** Replaces the status chip in the header (null: no chip). Used by pages with their own status, e.g. the Great Game. */
   statusTag?: { label: string; className: string } | null;
+  /** The page's own words about this nation, above its facts (the Great Game: who plays it, its boost and rules). */
+  intro?: ReactNode;
   /** Phones: what the page shows over the bottom of the panel, which leaves room for it. */
   below?: "nothing" | "button" | "button and timer";
 }
@@ -66,6 +68,7 @@ export default function CountryDetailsDrawer({
   onToggleMinimized,
   onClose,
   statusTag,
+  intro,
   below = "button",
 }: CountryDetailsDrawerProps) {
   // The scenario's nations load on demand; until then the panel shows the
@@ -170,6 +173,7 @@ export default function CountryDetailsDrawer({
       </div>
 
       {/* Phones: the sheet stays short until "More about" opens the rest. */}
+      {intro && !expanded && <div className="max-h-[30dvh] overflow-y-auto px-4 pt-3 sm:hidden">{intro}</div>}
       <div className="px-2.5 py-1.5 sm:hidden">
         <button
           type="button"
@@ -185,6 +189,7 @@ export default function CountryDetailsDrawer({
 
       {/* Body */}
       <div className={`${expanded ? "block" : "hidden"} min-h-0 flex-1 space-y-[18px] overflow-y-auto p-4 sm:block`}>
+        {intro}
         {loading ? (
           <p className="text-xs text-ink-500">Loading nation details…</p>
         ) : (

@@ -4,6 +4,7 @@ import { useState } from "react";
 import CountryDetailsDrawer from "@/components/CountryDetailsDrawer";
 import { pickLock } from "@/lib/greatGame/engine";
 import type { GGState } from "@/lib/greatGame/model";
+import GGNationInfo from "./GGNationInfo";
 import { Flag, nationName, teamById } from "./ggUi";
 import type { GGViewerInfo } from "./useGreatGame";
 
@@ -23,12 +24,15 @@ export default function GGNationPanel({
   viewer,
   tag,
   act,
+  onPlayer,
   onClose,
 }: {
   state: GGState;
   viewer: GGViewerInfo;
   tag: string;
   act: Act;
+  /** Open a player's Discord card. */
+  onPlayer: (id: string) => void;
   onClose: () => void;
 }) {
   const [minimized, setMinimized] = useState(false);
@@ -82,6 +86,9 @@ export default function GGNationPanel({
             ownerLabel={null}
             minimized={minimized}
             scenarioId="road_to_56_tk"
+            // Teams locked: nothing sits over the sheet's bottom on a phone any more.
+            below={state.phase === "locked" ? "nothing" : "button"}
+            intro={<GGNationInfo state={state} tag={tag} onPlayer={onPlayer} />}
             onToggleMinimized={() => setMinimized((value) => !value)}
             onClose={onClose}
           />
@@ -89,7 +96,7 @@ export default function GGNationPanel({
       </div>
 
       {/* The action, bottom centre over the map (like the live map's Reserve button). */}
-      <div className="gg-dock" role="region" aria-label={`${name}: Great Game`}>
+      <div className={`gg-dock ${state.phase === "locked" ? "is-raised" : ""}`} role="region" aria-label={`${name}: Great Game`}>
         <p className="gg-dock-plate">
           <Flag tag={tag} w={26} h={17} />
           <span>

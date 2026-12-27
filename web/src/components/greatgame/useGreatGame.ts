@@ -2,23 +2,34 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GGState } from "@/lib/greatGame/model";
+import type { GGPublicProfile } from "@/lib/greatGame/public";
 
 /**
  * The Great Game page's live data: loads the event once, then follows the
  * live channel (every change arrives as the whole state). `serverNow()` is the
  * server's clock, so every page runs the same timer and the same animation
  * frame no matter how far off its own clock is.
+ *
+ * A guest (anyone, once the teams are locked) has no live channel: nothing
+ * moves any more, and a stream's whole audience may be looking. Their page asks
+ * again every GUEST_REFRESH_MS, in case an organizer still swaps someone.
  */
+
+const GUEST_REFRESH_MS = 3 * 60 * 1000;
 
 export interface GGViewerInfo {
   id: string;
   name: string;
-  role: "organizer" | "captain" | "vice" | "recruit" | "caster" | "admin";
+  role: "organizer" | "captain" | "vice" | "recruit" | "caster" | "admin" | "guest";
   organizer: boolean;
   captainOf: string | null;
   teamOf: string | null;
   owner?: boolean;
+  /** A guest only: whether they're logged in (someone on the roster who isn't gets a way to). */
+  signedIn?: boolean;
 }
+
+export type Profiles = Record<string, GGPublicProfile>;
 
 export type Considering = Record<string, { tag: string; by: string; at: number } | null>;
 
@@ -30,17 +41,17 @@ export interface GGScratch {
 }
 
 type Loaded =
-  | { ok: true; state: GGState; viewer: GGViewerInfo | null; demo: boolean; avatars: Record<string, string> }
+  | { ok: true; state: GGState; viewer: GGViewerInfo | null; demo: boolean; avatars: Record<string, string>; profiles: Profiles }
   | { ok: false; status: number; message: string };
 
 async function fetchEvent(slug: string): Promise<Loaded> {
   try {
     const response = await fetch(`/api/greatgame/${slug}`, { cache: "no-store" });
-    const body = (await response.json().catch(() => ({}))) as { state?: GGState; viewer?: GGViewerInfo; demo?: boolean; avatars?: Record<string, string>; error?: string };
+    const body = (await response.json().catch(() => ({}))) as { state?: GGState; viewer?: GGViewerInfo; demo?: boolean; avatars?: Record<string, string>; profiles?: Profiles; error?: string };
     if (!response.ok || !body.state) {
       return { ok: false, status: response.status, message: body.error ?? "The draft is unavailable right now." };
     }
-    return { ok: true, state: body.state, viewer: body.viewer ?? null, demo: Boolean(body.demo), avatars: body.avatars ?? {} };
+    return { ok: true, state: body.state, viewer: body.viewer ?? null, demo: Boolean(body.demo), avatars: body.avatars ?? {}, profiles: body.profiles ?? {} };
   } catch {
     return { ok: false, status: 0, message: "Can't reach GameMaster. Check your connection." };
   }
@@ -59,6 +70,8 @@ export function useGreatGame(slug: string) {
   const [demo, setDemo] = useState(false);
   /** Discord profile pictures by person id (missing for people GameMaster's bot hasn't seen). */
   const [avatars, setAvatars] = useState<Record<string, string>>({});
+  /** Banner, accent colour and @handle by person id: what a profile card shows before its own data is in. */
+  const [profiles, setProfiles] = useState<Profiles>({});
   const offset = useRef(0);
 
   const take = useCallback((next: GGState) => {
@@ -77,6 +90,7 @@ export function useGreatGame(slug: string) {
       setViewer(loaded.viewer);
       setDemo(loaded.demo);
       setAvatars(loaded.avatars);
+      setProfiles(loaded.profiles);
       return true;
     },
     [take],
@@ -87,8 +101,20 @@ export function useGreatGame(slug: string) {
   useEffect(() => {
     let source: EventSource | null = null;
     let cancelled = false;
+    let refresh = 0;
     void fetchEvent(slug).then((loaded) => {
       if (cancelled || !apply(loaded)) return;
+      if (loaded.ok && loaded.viewer?.role === "guest") {
+        setLive(true);
+        refresh = window.setInterval(() => {
+          if (document.hidden) return;
+          // A hiccup keeps what's on screen; only "not open (any more)" closes it.
+          void fetchEvent(slug).then((next) => {
+            if (!cancelled && (next.ok || next.status === 401 || next.status === 403)) apply(next);
+          });
+        }, GUEST_REFRESH_MS);
+        return;
+      }
       source = new EventSource(`/api/greatgame/${slug}/live`);
       source.addEventListener("open", () => setLive(true));
       source.addEventListener("error", () => setLive(false));
@@ -116,6 +142,7 @@ export function useGreatGame(slug: string) {
     });
     return () => {
       cancelled = true;
+      window.clearInterval(refresh);
       source?.close();
     };
   }, [slug, apply, take]);
@@ -185,7 +212,7 @@ export function useGreatGame(slug: string) {
 
   const serverNow = useCallback(() => Date.now() + offset.current, []);
 
-  return { state, viewer, error, considering, viewers, live, demo, avatars, scratch, hover, act, consider, reveal, sendScratch, sendHover, serverNow, reload: load };
+  return { state, viewer, error, considering, viewers, live, demo, avatars, profiles, scratch, hover, act, consider, reveal, sendScratch, sendHover, serverNow, reload: load };
 }
 
 /** Ticks every `ms` so clocks re-render; 0 stops it (nothing on screen is counting). */

@@ -5,7 +5,7 @@ import "./greatgame.css";
 
 export const metadata: Metadata = {
   title: "The Great Game 2026 · GameMaster",
-  description: "The Great Game 2026 draft room: players, casters and organizers only.",
+  description: "The Great Game 2026 live map: all seven teams, who plays which nation, their focus trees, factory boosts and special rules.",
   robots: { index: false, follow: false },
 };
 

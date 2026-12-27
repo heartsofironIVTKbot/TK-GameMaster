@@ -7,6 +7,7 @@ import { GeoJSON, MapContainer, Marker, useMap } from "react-leaflet";
 import {
   computePixelWorld,
   createWorldCrs,
+  FocusController,
   HighlightsBridge,
   INERTIA_MAX_SPEED,
   MapSetup,
@@ -32,8 +33,10 @@ import mapCapitals from "@/data/mapCapitals.json";
  *    diagonal stripes in the team's colour;
  *  - the nation a captain is looking at glows yellow for everyone;
  *  - a banned nation turns AI grey with a BANNED stamp;
- *  - from the assignment window on, every unclaimed nation is AI grey, and
- *    once the teams lock each team's nations go solid in its colour.
+ *  - from the assignment window on, every unclaimed nation is grey, a nation a
+ *    team banned is grey with red stripes, and each team's nations are solid in
+ *    its colour, with its players' pictures on their capitals (click one for
+ *    their Discord card).
  *
  * During the bans and the draft the map is painted for reading at a glance:
  * the minors still free keep their bright colours, banned ones go dark red
@@ -41,6 +44,9 @@ import mapCapitals from "@/data/mapCapitals.json";
  * team's colour, a drafted minor goes solid in its team's colour, and
  * everything outside the pool is grey.
  */
+
+/** Where each nation's capital is on this map ([x, y]). */
+const CAPITALS = (mapCapitals as Record<string, Record<string, number[]>>).road_to_56 ?? {};
 
 const AI = "#3b3650";
 const OUT = "#262138";
@@ -61,6 +67,8 @@ const SEA = "#0d0820";
 const BORDER = "#0b0716";
 /** Opens fully zoomed out on the whole world, like the live reservation maps. */
 const WORLD: ViewIntent = { cxFrac: 0.5, cyFrac: 0.5, zoomOffset: 0 };
+/** A phone held upright shows about a third of it: Europe. */
+const WORLD_PHONE: ViewIntent = { cxFrac: 0.555, cyFrac: 0.5, zoomOffset: 0 };
 
 export interface MapPaint {
   fill: string;
@@ -77,13 +85,13 @@ export function paintFor(state: GGState): (tag: string, base: string) => MapPain
     if (team.ban) banned.add(team.ban);
   }
   const color = new Map(state.teams.map((team) => [team.id, team.color]));
-  const late = state.phase === "assign" || state.phase === "locked";
-  const locked = state.phase === "locked";
-  if (state.phase === "assign") {
-    // Each team's four nations solid in its colour; the rest of the world grey.
+  if (state.phase === "assign" || state.phase === "locked") {
+    // Each team's four nations solid in its colour, the seven banned ones striped; the rest of the world grey.
+    const grey = state.phase === "locked" ? AI : OUT;
     return (tag, base) => {
       const team = owner.get(tag);
-      return team ? { fill: color.get(team) ?? base, hatch: null, stamp: false } : { fill: OUT, hatch: null, stamp: false };
+      if (team) return { fill: color.get(team) ?? base, hatch: null, stamp: false };
+      return { fill: grey, hatch: banned.has(tag) ? "out" : null, stamp: false };
     };
   }
   if (state.phase === "bans" || state.phase === "draft") {
@@ -99,9 +107,9 @@ export function paintFor(state: GGState): (tag: string, base: string) => MapPain
   }
   return (tag, base) => {
     const team = owner.get(tag);
-    if (team) return locked ? { fill: color.get(team) ?? base, hatch: null, stamp: false } : { fill: base, hatch: team, stamp: false };
-    if (banned.has(tag)) return { fill: AI, hatch: null, stamp: !late };
-    return { fill: late ? AI : base, hatch: null, stamp: false };
+    if (team) return { fill: base, hatch: team, stamp: false };
+    if (banned.has(tag)) return { fill: AI, hatch: null, stamp: true };
+    return { fill: base, hatch: null, stamp: false };
   };
 }
 
@@ -119,15 +127,15 @@ function stampIcon(tag: string, fresh: boolean): L.DivIcon {
 
 /** A placed player's pin: their Discord picture (or initial) ringed in the team's colour. Made once per player and nation. */
 const PINS = new Map<string, L.DivIcon>();
-function pinIcon(id: string, name: string, src: string | undefined, color: string, fresh: boolean): L.DivIcon {
-  const base = `${id}:${src ?? ""}:${color}`;
+function pinIcon(id: string, name: string, tag: string, src: string | undefined, color: string, fresh: boolean): L.DivIcon {
+  const base = `${id}:${tag}:${src ?? ""}:${color}`;
   let icon = PINS.get(`${base}:${fresh ? "new" : "old"}`) ?? PINS.get(`${base}:new`);
   if (!icon) {
     const safe = name.replace(/[<>&"]/g, "");
     const face = src ? `<img src="${src.replace(/"/g, "")}" alt="" />` : `<span>${safe.slice(0, 1).toUpperCase()}</span>`;
     icon = L.divIcon({
       className: "",
-      html: `<div class="gg-pin${fresh ? " is-new" : ""}" style="--team:${color}">${face}<b>${safe}</b></div>`,
+      html: `<div class="gg-pin${fresh ? " is-new" : ""}" style="--team:${color}" data-person="${id.replace(/"/g, "")}" data-tag="${tag}" title="${safe}'s Discord profile">${face}<b>${safe}</b></div>`,
       iconSize: [0, 0],
       iconAnchor: [0, 0],
     });
@@ -184,7 +192,9 @@ function Patterns({ teams }: { teams: { id: string; color: string }[] }) {
           )
           .join("") +
         // A banned nation: a red cross-hatch.
-        `<pattern id="gg-h-banned" patternUnits="userSpaceOnUse" width="10" height="10" patternTransform="rotate(45)"><rect width="10" height="10" fill="#3d0c19"/><rect width="3" height="10" fill="#ff3b3b" opacity=".55"/><rect width="10" height="3" fill="#ff3b3b" opacity=".35"/></pattern>`;
+        `<pattern id="gg-h-banned" patternUnits="userSpaceOnUse" width="10" height="10" patternTransform="rotate(45)"><rect width="10" height="10" fill="#3d0c19"/><rect width="3" height="10" fill="#ff3b3b" opacity=".55"/><rect width="10" height="3" fill="#ff3b3b" opacity=".35"/></pattern>` +
+        // The same nation once the draft is over: grey like the rest, with red stripes.
+        `<pattern id="gg-h-out" patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="rotate(45)"><rect width="9" height="9" fill="#33233f"/><rect width="4" height="9" fill="#ff3b52" opacity=".78"/></pattern>`;
       return true;
     };
     if (install()) return undefined;
@@ -226,16 +236,18 @@ function RedrawAhead({ renderer }: { renderer: L.SVG }) {
         base._update();
       }
     };
+    let gone = false;
     const onMove = () => {
       if (queued) return;
       queued = true;
       requestAnimationFrame(() => {
         queued = false;
-        check();
+        if (!gone) check();
       });
     };
     map.on("move", onMove);
     return () => {
+      gone = true;
       map.off("move", onMove);
     };
   }, [map, renderer]);
@@ -374,6 +386,42 @@ function MotionWatch({ onMoving }: { onMoving: (moving: boolean) => void }) {
 }
 
 /**
+ * Clicks on the players' pictures. The pins are plain markup inside Leaflet's
+ * markers, so one listener on the map hears them all. A press that moved the
+ * map was a drag, not a click.
+ */
+function PinClicks({ onPin }: { onPin: (tag: string, personId: string) => void }) {
+  const map = useMap();
+  useEffect(() => {
+    const box = map.getContainer();
+    let from: { x: number; y: number } | null = null;
+    const press = (event: PointerEvent) => {
+      from = { x: event.clientX, y: event.clientY };
+    };
+    const click = (event: MouseEvent) => {
+      const pin = (event.target as Element | null)?.closest<HTMLElement>(".gg-pin[data-person]");
+      if (!pin?.dataset.person || !pin.dataset.tag) return;
+      if (from && Math.hypot(event.clientX - from.x, event.clientY - from.y) > 6) return;
+      onPin(pin.dataset.tag, pin.dataset.person);
+    };
+    box.addEventListener("pointerdown", press, true);
+    box.addEventListener("click", click);
+    return () => {
+      box.removeEventListener("pointerdown", press, true);
+      box.removeEventListener("click", click);
+    };
+  }, [map, onPin]);
+  return null;
+}
+
+/** "Show me this nation": the camera glides there (a new object asks again). */
+export interface MapFocus {
+  tag: string;
+  nonce: number;
+  covered: { left: number; right: number; top: number; bottom: number };
+}
+
+/**
  * One label on all three copies of the world (withWorldCopies), as the live map
  * does it: on the middle one only, it was gone once the map was moved far enough
  * to show a nation on another copy.
@@ -390,11 +438,20 @@ function GGMap({
   considering,
   selected,
   onSelect,
+  focus,
+  onPin,
+  phone,
 }: {
   state: GGState;
   considering: Considering;
   selected: string | null;
   onSelect: (tag: string | null) => void;
+  /** Zoom to this nation. */
+  focus: MapFocus | null;
+  /** A player's picture was clicked (keep it stable). */
+  onPin: (tag: string, personId: string) => void;
+  /** No drawers beside the map. */
+  phone: boolean;
 }) {
   const [data, setData] = useState<NationFeatureCollection | null>(null);
   const [raw, setRaw] = useState<NationFeatureCollection | null>(null);
@@ -521,18 +578,17 @@ function GGMap({
   const avatars = useContext(AvatarsContext);
   const pins = useMemo(() => {
     if (state.phase !== "assign" && state.phase !== "locked") return [];
-    const capitals = (mapCapitals as Record<string, Record<string, number[]>>).road_to_56 ?? {};
     const undone = new Set(state.log.filter((entry) => entry.kind === "undo").map((entry) => Number(entry.payload.seq)));
     const out: { key: string; at: [number, number]; icon: L.DivIcon }[] = [];
     for (const team of state.teams) {
       for (const [personId, tag] of Object.entries(team.assign)) {
-        const point = capitals[tag] ?? null;
+        const point = CAPITALS[tag] ?? null;
         const at: [number, number] | null = point ? [point[1], point[0]] : (anchorMap.get(tag) ?? null);
         if (!at) continue;
         const who = state.config.people.find((entry) => entry.id === personId);
         const action = [...state.log].reverse().find((entry) => entry.kind === "assign.set" && entry.payload.person === personId && !undone.has(entry.seq));
         const fresh = action ? state.now - action.at < 4000 : false;
-        out.push({ key: `${personId}:${tag}`, at, icon: pinIcon(personId, who?.name ?? "?", avatars[personId], team.color, fresh) });
+        out.push({ key: `${personId}:${tag}`, at, icon: pinIcon(personId, who?.name ?? "?", tag, avatars[personId], team.color, fresh) });
       }
     }
     return out;
@@ -595,7 +651,9 @@ function GGMap({
       <MapSetup world={world} initialViewRef={viewRef} />
       <RedrawAhead renderer={renderer} />
       <MotionWatch onMoving={onMoving} />
-      <FrameVisible world={world} intent={WORLD} left={340} top={140} ceiling={84} right={state.phase === "bans" || state.phase === "draft" ? 300 : 0} bottom={state.phase === "assign" ? 230 : 0} />
+      <PinClicks onPin={onPin} />
+      <FocusController request={focus} geoJsonRef={baseRef} capitals={CAPITALS} />
+      <FrameVisible world={world} intent={phone ? WORLD_PHONE : WORLD} left={phone ? 0 : 340} top={140} ceiling={84} right={!phone && (state.phase === "bans" || state.phase === "draft") ? 300 : 0} bottom={state.phase === "assign" ? 230 : 0} />
       <Patterns teams={state.teams} />
       <GeoJSON
         ref={baseRef}

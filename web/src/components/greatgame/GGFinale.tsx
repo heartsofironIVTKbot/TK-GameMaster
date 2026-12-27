@@ -3,6 +3,7 @@
 import { Check, Copy, Film, Map as MapIcon, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { GGState, GGTeam } from "@/lib/greatGame/model";
+import type { ShowNation } from "./GGFinalLobby";
 import * as sound from "./ggSound";
 import { Avatar, Flag, nationName, person, SLOT_ROLE, teamMembers } from "./ggUi";
 import type { GGViewerInfo } from "./useGreatGame";
@@ -15,7 +16,8 @@ import type { GGViewerInfo } from "./useGreatGame";
  * players and nations, the event's branding, and the fairness card (the code
  * posted before the draft, the seed once revealed, and a check anyone can run
  * in their own browser). A button swaps the poster for the map with everyone
- * on it, and back.
+ * on it, and back. Opening the room later starts on the map; the glowing
+ * button brings the poster up.
  */
 
 const SHOW_MS = 7000;
@@ -27,20 +29,29 @@ export default function GGFinale({
   reveal,
   copyText,
   replayLink = true,
+  startOnPoster = false,
+  nationOpen = false,
+  onShow,
 }: {
   state: GGState;
   viewer: GGViewerInfo;
   now: number;
   reveal: () => Promise<string | null>;
   copyText: string;
-  /** Show the way to the replay (off inside the replay). */
+  /** Show the way to the replay (off inside the replay, and for guests: it's the event's own people's). */
   replayLink?: boolean;
+  /** The replay ends on the poster, however it got there. */
+  startOnPoster?: boolean;
+  /** A nation's drawer is open: the button moves to the middle of what's left of the map. */
+  nationOpen?: boolean;
+  /** A player on the poster was clicked: show them on the map. */
+  onShow: ShowNation;
 }) {
   const undone = new Set(state.log.filter((entry) => entry.kind === "undo").map((entry) => Number(entry.payload.seq)));
   const lockedAt = [...state.log].reverse().find((entry) => entry.kind === "phase.set" && entry.payload.phase === "locked" && !undone.has(entry.seq))?.at ?? 0;
   // The show plays for a lock that happens while the page is open (or just before it opened).
   const [show] = useState(() => now - lockedAt < 4000);
-  const [poster, setPoster] = useState(true);
+  const [poster, setPoster] = useState(show || startOnPoster);
   const [copied, setCopied] = useState(false);
   const fireworks = useRef<HTMLCanvasElement | null>(null);
 
@@ -116,9 +127,14 @@ export default function GGFinale({
 
   if (!poster) {
     return (
-      <button type="button" className="gg-finale-toggle" onClick={() => setPoster(true)}>
-        <ShieldCheck size={18} aria-hidden /> Show the final lobby
-      </button>
+      <div className={`gg-finale-toggle ${nationOpen ? "is-beside" : ""}`}>
+        <span aria-hidden className="gg-dock-halo" />
+        <span aria-hidden className="gg-dock-halo" />
+        <span aria-hidden className="gg-dock-halo" />
+        <button type="button" onClick={() => setPoster(true)}>
+          <ShieldCheck size={18} aria-hidden /> Show the final lobby
+        </button>
+      </div>
     );
   }
 
@@ -162,7 +178,16 @@ export default function GGFinale({
         </header>
         <div className="gg-finale-grid">
           {state.teams.map((team, i) => (
-            <TeamCard key={team.id} state={state} team={team} index={i} />
+            <TeamCard
+              key={team.id}
+              state={state}
+              team={team}
+              index={i}
+              onShow={(tag, id) => {
+                setPoster(false);
+                onShow(tag, id);
+              }}
+            />
           ))}
           <Fairness state={state} viewer={viewer} reveal={reveal} receiptsLink={replayLink} />
         </div>
@@ -171,7 +196,7 @@ export default function GGFinale({
   );
 }
 
-function TeamCard({ state, team, index }: { state: GGState; team: GGTeam; index: number }) {
+function TeamCard({ state, team, index, onShow }: { state: GGState; team: GGTeam; index: number; onShow: ShowNation }) {
   return (
     <section className="gg-finale-card" style={{ ["--team" as string]: team.color, ["--i" as string]: index }}>
       <header>
@@ -184,8 +209,8 @@ function TeamCard({ state, team, index }: { state: GGState; team: GGTeam; index:
           const who = person(state, id);
           const tag = team.assign[id];
           return (
-            <div key={id} className="gg-finale-row">
-              <Avatar id={id} name={who?.name ?? "?"} color={team.color} size={26} />
+            <button key={id} type="button" className="gg-finale-row" disabled={!tag} onClick={() => tag && onShow(tag, id)} title={tag ? `Show ${nationName(state, tag)} on the map` : undefined}>
+              <Avatar id={id} name={who?.name ?? "?"} color="var(--team-ink)" size={26} />
               <span className="min-w-0">
                 <span className="gg-finale-name">{who?.name ?? "?"}</span>
                 <span className="gg-finale-role">{SLOT_ROLE[slot]}</span>
@@ -200,7 +225,7 @@ function TeamCard({ state, team, index }: { state: GGState; team: GGTeam; index:
                   —
                 </span>
               )}
-            </div>
+            </button>
           );
         })}
       </div>

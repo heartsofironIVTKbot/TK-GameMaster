@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, BookOpen, ChevronDown, Film, ShieldCheck, Ticket } from "lucide-react";
+import { ArrowRight, BookOpen, ChevronDown, Film, Map as MapIcon, ShieldCheck, Ticket } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PHASE_LABEL, PHASES } from "@/lib/greatGame/model";
@@ -113,9 +113,14 @@ export default function GGFront() {
               <BookOpen size={15} aria-hidden /> Ruleset
             </a>
             {event?.phase === "locked" && (
-              <Link href="/greatgame/bets" className="is-rules">
-                <Ticket size={15} aria-hidden /> Bets
-              </Link>
+              <>
+                <Link href="/greatgame/bets" className="is-rules">
+                  <Ticket size={15} aria-hidden /> Bets
+                </Link>
+                <a href={`/greatgame/${event.slug}`} className="is-rules">
+                  <MapIcon size={15} aria-hidden /> Live map
+                </a>
+              </>
             )}
           </div>
         </nav>
@@ -161,19 +166,31 @@ export default function GGFront() {
             </span>
           </h1>
           <div className="ggf-cta">
-            {/* The way in on top (once the teams are locked: the bets); the anthem and the replay (or how it works) side by side below it. */}
-            {event?.phase === "locked" ? (
-              <Link className="ggf-btn is-primary" href="/greatgame/bets">
-                <Ticket size={20} aria-hidden /> Bet on a team
-              </Link>
+            {/* The way in on top (once the teams are locked: the live map, open to everyone); below it, side by side, the bets
+                and the anthem, or before the lock the anthem and the replay (or how it works). The replay is for the event's
+                own people: after the lock they find it on the map's final lobby. */}
+            {room && event?.phase === "locked" ? (
+              <span className="ggf-glow">
+                <i aria-hidden />
+                <i aria-hidden />
+                <i aria-hidden />
+                <a className="ggf-btn is-primary" href={room}>
+                  <MapIcon size={24} aria-hidden /> Open the live map
+                </a>
+              </span>
             ) : room ? (
               <a className="ggf-btn is-primary" href={room}>
                 Enter the draft room <ArrowRight size={18} aria-hidden />
               </a>
             ) : null}
             <div className="ggf-cta-row">
+              {event?.phase === "locked" && (
+                <Link className="ggf-btn" href="/greatgame/bets">
+                  <Ticket size={18} aria-hidden /> Bet on a team
+                </Link>
+              )}
               <AnthemButton anthem={anthem} />
-              {room && event?.started ? (
+              {event?.phase === "locked" ? null : room && event?.started ? (
                 <a className="ggf-btn" href={`${room}/replay`}>
                   <Film size={17} aria-hidden /> Watch the replay
                 </a>
@@ -185,13 +202,7 @@ export default function GGFront() {
             </div>
           </div>
           {room && event?.phase === "locked" ? (
-            <p className="ggf-cta-note">
-              Players, casters and organizers:{" "}
-              <a className="ggf-link" href={room}>
-                enter the draft room
-              </a>
-              .
-            </p>
+            <p className="ggf-cta-note">Open to everyone: who plays which nation, focus trees, factory boosts and special rules.</p>
           ) : room ? (
             <p className="ggf-cta-note">The draft room is for players, casters and organizers. Everyone else: catch it live on stream.</p>
           ) : null}

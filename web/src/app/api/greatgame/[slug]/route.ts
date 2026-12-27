@@ -1,6 +1,8 @@
 import { DatabaseConfigError } from "@/lib/db";
-import { actorOf, viewerFor } from "@/lib/greatGame/access";
-import { avatarsFor } from "@/lib/greatGame/avatars";
+import { actorOf, GUEST, viewerFor } from "@/lib/greatGame/access";
+import { avatarsFor, profilesFor } from "@/lib/greatGame/avatars";
+import type { GGConfig } from "@/lib/greatGame/model";
+import { guestView } from "@/lib/greatGame/public";
 import { act, getState, SLUG_RE } from "@/lib/greatGame/store";
 import { isSchedulerDemo } from "@/lib/scheduleStore";
 
@@ -9,10 +11,18 @@ import { isSchedulerDemo } from "@/lib/scheduleStore";
  * POST /api/greatgame/<event>   one action: {kind, ...fields, reason?}
  *                               (lib/greatGame/decide.ts says who may do what)
  *
- * Private: only the event's roster and GameMaster's owners (access.ts).
+ * Private: only the event's roster and GameMaster's owners (access.ts). Once
+ * the teams are locked everyone else gets the map too, to look at only
+ * (public.ts guestView; no live channel, their page asks again now and then).
  */
 
 const headers = { "Cache-Control": "private, no-store" };
+
+/** The people's Discord pictures, and the banner, colour and @handle their profile card starts with. */
+async function looks(slug: string, config: GGConfig) {
+  const [avatars, profiles] = await Promise.all([avatarsFor(slug, config), profilesFor(config.people.map((person) => person.id)).catch(() => ({}))]);
+  return { avatars, profiles };
+}
 
 function failure(error: unknown) {
   if (error instanceof DatabaseConfigError) return Response.json({ error: error.message }, { status: 503, headers });
@@ -27,9 +37,13 @@ export async function GET(_request: Request, { params }: { params: Promise<{ slu
     const state = await getState(slug);
     if (!state) return Response.json({ error: "No such event." }, { status: 404, headers });
     const access = await viewerFor(state);
-    if (!access.ok) return Response.json({ error: access.error }, { status: access.status, headers });
-    const avatars = await avatarsFor(slug, state.config);
-    return Response.json({ state, viewer: access.viewer, demo: isSchedulerDemo(), avatars }, { headers });
+    if (!access.ok) {
+      const seen = guestView(state);
+      if (!seen) return Response.json({ error: access.error }, { status: access.status, headers });
+      const viewer = { ...GUEST, signedIn: access.status !== 401 };
+      return Response.json({ state: seen, viewer, demo: isSchedulerDemo(), ...(await looks(slug, seen.config)) }, { headers });
+    }
+    return Response.json({ state, viewer: access.viewer, demo: isSchedulerDemo(), ...(await looks(slug, state.config)) }, { headers });
   } catch (error) {
     return failure(error);
   }

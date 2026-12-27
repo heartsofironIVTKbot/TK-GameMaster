@@ -353,6 +353,328 @@
   text-decoration-color: #ff3b3b;
   text-decoration-thickness: 2px;
 }
+/* Teams may pick very dark colours (navy, maroon): on the night background their
+   text, rings and edges use a lighter shade of the same hue (as on the front page). */
+.gg-fl-team,
+.gg-info,
+.gg-finale-card,
+.gg-pin {
+  --team-ink: color-mix(in srgb, var(--team) 60%, #fff);
+}
+@supports (color: oklch(from red l c h)) {
+  .gg-fl-team,
+  .gg-info,
+  .gg-finale-card,
+  .gg-pin {
+    --team-ink: oklch(from var(--team) max(l, 0.7) c h);
+  }
+}
+
+/* The left drawer: a neon edge, and the night lit from its corners. */
+.gg-drawer {
+  background:
+    radial-gradient(130% 300px at 0 0, rgba(255, 43, 214, 0.26), transparent 72%),
+    radial-gradient(130% 320px at 100% 100%, rgba(34, 229, 255, 0.13), transparent 72%),
+    linear-gradient(180deg, #1a0d38, #0d0720 55%, #0a0519);
+  border-right: 1.5px solid rgba(255, 43, 214, 0.75);
+  box-shadow: 0 0 26px rgba(255, 43, 214, 0.35), 6px 0 28px rgba(0, 0, 0, 0.5);
+}
+.gg-drawer-title {
+  white-space: nowrap;
+  font: 900 25px/1 var(--gg-display);
+  letter-spacing: 0.02em;
+  color: #fff;
+  text-shadow: 0 0 6px rgba(255, 43, 214, 0.9), 0 0 20px rgba(255, 43, 214, 0.65);
+}
+.gg-fl-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 229, 255, 0.45);
+  background: rgba(34, 229, 255, 0.08);
+  font: 600 11.5px/1 var(--gg-body);
+  white-space: nowrap;
+  color: var(--gg-cyan);
+  cursor: pointer;
+}
+.gg-fl-copy:hover {
+  background: rgba(34, 229, 255, 0.18);
+  box-shadow: 0 0 12px rgba(34, 229, 255, 0.35);
+}
+/* The final lobby: a lit card per team, in its own colour. */
+.gg-fl {
+  display: grid;
+  gap: 11px;
+  padding: 0 12px 14px;
+}
+.gg-fl-team {
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--team-ink) 62%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--team) 34%, #150a2d), color-mix(in srgb, var(--team) 9%, #0e071f) 62%);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--team-ink) 30%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.gg-fl-team > header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px 3px 3px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--team) 60%, transparent), transparent 85%);
+  border-bottom: 1px solid color-mix(in srgb, var(--team-ink) 38%, transparent);
+}
+.gg-fl-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font: 900 20px/1 var(--gg-display);
+  letter-spacing: 0.02em;
+  text-align: left;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6), 0 0 14px var(--team-ink);
+  cursor: pointer;
+}
+.gg-fl-name > span {
+  white-space: nowrap;
+}
+.gg-fl-name:hover,
+.gg-fl-row:not(:disabled):hover {
+  background: color-mix(in srgb, var(--team-ink) 22%, transparent);
+}
+.gg-fl-ban {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 59, 82, 0.6);
+  background: repeating-linear-gradient(135deg, rgba(255, 59, 82, 0.3) 0 4px, rgba(20, 8, 30, 0.75) 4px 9px);
+  color: #ffc2c9;
+  cursor: pointer;
+}
+.gg-fl-ban:hover,
+.gg-fl-ban[aria-pressed="true"] {
+  border-color: #ff3b52;
+  box-shadow: 0 0 12px rgba(255, 59, 82, 0.6);
+}
+.gg-fl-team > ul {
+  display: grid;
+  gap: 1px;
+  padding: 4px;
+}
+.gg-fl-row {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  color: var(--gg-fg);
+  cursor: pointer;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+.gg-fl-row:disabled {
+  cursor: default;
+}
+.gg-fl-row[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--team-ink) 30%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--team-ink), 0 0 14px color-mix(in srgb, var(--team-ink) 55%, transparent);
+}
+.gg-fl-who {
+  display: grid;
+  min-width: 0;
+}
+.gg-fl-who b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 700 13px/1.2 var(--gg-body);
+  color: #fff;
+}
+.gg-fl-who small {
+  font: 500 10.5px/1.2 var(--gg-body);
+  color: var(--gg-fg-3);
+}
+.gg-fl-nation {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 142px;
+  font: 600 12px/1.15 var(--gg-body);
+  text-align: right;
+  color: var(--gg-fg-2);
+}
+.gg-fl-foot {
+  padding: 2px 14px 0;
+  font-size: 12px;
+  text-align: center;
+  color: var(--gg-fg-3);
+}
+.gg-fl-foot a {
+  color: var(--gg-cyan);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* A player's row in the earlier steps. */
+.gg-stack-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.gg-stack-person:disabled {
+  cursor: default;
+}
+.gg-stack-person:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* The nation drawer's own part: who plays it, its factory boost, its special rules. */
+.gg-info {
+  --team: #ff2bd6;
+  display: grid;
+  gap: 10px;
+}
+.gg-info small {
+  display: block;
+  font: 500 11px/1.2 var(--gg-body);
+  color: var(--gg-fg-3);
+}
+.gg-info-player {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--team-ink) 62%, transparent);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--team) 38%, #150a2d), #120926 75%);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--team-ink) 28%, transparent);
+}
+.gg-info-player > button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  text-align: left;
+  font-size: 12px;
+  color: var(--gg-fg-2);
+  cursor: pointer;
+}
+.gg-info-player > button:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.gg-info-player > a {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+}
+.gg-info-player > a:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.gg-info-player b,
+.gg-info-boost b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 800 16px/1.25 var(--gg-body);
+  color: #fff;
+}
+.gg-info-boost {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 210, 63, 0.6);
+  background: linear-gradient(100deg, rgba(255, 210, 63, 0.2), rgba(255, 138, 76, 0.06) 75%);
+  box-shadow: 0 0 16px rgba(255, 210, 63, 0.18);
+  font-size: 12px;
+  color: var(--gg-fg-2);
+}
+.gg-info-boost > svg {
+  flex: none;
+  color: #ffd23f;
+}
+.gg-info-boost b {
+  color: #ffd23f;
+}
+.gg-info-boost.is-none {
+  border-color: var(--gg-line-2);
+  background: rgba(255, 255, 255, 0.03);
+  box-shadow: none;
+}
+.gg-info-boost.is-none b,
+.gg-info-boost.is-none > svg {
+  color: var(--gg-fg-2);
+}
+.gg-info-rules {
+  padding: 10px 12px 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(34, 229, 255, 0.45);
+  background: linear-gradient(180deg, rgba(34, 229, 255, 0.1), rgba(34, 229, 255, 0.02) 60%);
+}
+.gg-info-rules h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 7px;
+  font: 700 13.5px/1 var(--gg-body);
+  color: var(--gg-cyan);
+}
+.gg-info-rules ul {
+  display: grid;
+  gap: 8px;
+}
+.gg-info-rules li {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--gg-fg-2);
+}
+.gg-info-rules li b {
+  color: #fff;
+}
+.gg-info-rules em {
+  padding-top: 1px;
+  font: 600 11px/1.5 var(--gg-body);
+  color: var(--gg-fg-3);
+}
+.gg-info-plain {
+  font-size: 12px;
+  color: var(--gg-fg-3);
+}
+
 /* A selected nation's action: bottom centre over the map, like the live map's Reserve button
    (centred on the map between the team drawer and the nation drawer). */
 .gg-dock {
@@ -371,6 +693,10 @@
 }
 .gg-dock > * {
   pointer-events: auto;
+}
+/* Teams locked: the plate sits above the "Show the final lobby" button. */
+.gg-dock.is-raised {
+  bottom: 106px;
 }
 .gg-dock-plate {
   display: flex;
@@ -782,14 +1108,27 @@
 .gg-finale-team {
   font: 900 24px/1 var(--gg-display);
   text-transform: uppercase;
-  color: var(--team);
-  text-shadow: 0 0 12px color-mix(in srgb, var(--team) 50%, transparent);
+  color: var(--team-ink);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--team-ink) 50%, transparent);
 }
 .gg-finale-row {
+  width: 100%;
+  padding: 3px 5px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
   display: grid;
   grid-template-columns: 26px minmax(0, 1fr) minmax(0, 1.1fr);
   align-items: center;
   gap: 8px;
+}
+.gg-finale-row:disabled {
+  cursor: default;
+}
+.gg-finale-row:not(:disabled):hover {
+  background: color-mix(in srgb, var(--team-ink) 20%, transparent);
 }
 .gg-finale-name {
   display: block;
@@ -839,25 +1178,43 @@
   color: #22e5ff;
 }
 .gg-finale-toggle {
+  --halo: #ff2bd6;
   position: absolute;
-  bottom: 24px;
-  left: calc(50% + 170px);
-  z-index: 1070;
+  bottom: 28px;
+  left: calc(50% + 170px); /* the middle of the map beside the team drawer… */
+  z-index: 1010;
+  isolation: isolate;
+  transform: translateX(-50%);
+  transition: left 0.25s ease;
+}
+.gg-finale-toggle.is-beside {
+  left: calc(50% - 20px); /* …and between it and an open nation's drawer */
+}
+.gg-finale-toggle .gg-dock-halo {
+  border-radius: 999px;
+}
+.gg-finale-toggle .gg-dock-halo:nth-of-type(1) { --a-lo: 0.4; --a-hi: 0.95; }
+.gg-finale-toggle .gg-dock-halo:nth-of-type(2) { --a-lo: 0.16; --a-hi: 0.6; --hi: 1.3; }
+.gg-finale-toggle .gg-dock-halo:nth-of-type(3) { --a-lo: 0.04; --a-hi: 0.34; --hi: 1.55; }
+.gg-finale-toggle > button {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 52px;
-  padding: 0 26px;
+  gap: 9px;
+  height: 56px;
+  padding: 0 30px;
   border: 0;
   border-radius: 999px;
-  transform: translateX(-50%);
-  font: 900 20px/1 var(--gg-display);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font: 900 22px/1 var(--gg-display);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
   color: #fff;
-  background: linear-gradient(180deg, #ff4fe0, #8a2be2);
-  box-shadow: 0 0 26px rgba(255, 43, 214, 0.6), 0 12px 30px rgba(0, 0, 0, 0.5);
+  background: linear-gradient(180deg, #ff5fe4, #a21fd0);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 10px 26px rgba(0, 0, 0, 0.5);
   cursor: pointer;
+  transition: filter 0.15s;
+}
+.gg-finale-toggle > button:hover {
+  filter: brightness(1.12);
 }
 
 /* A placed player on their nation's capital (steps 7 and 8). */
@@ -875,10 +1232,22 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  border: 2.5px solid var(--team);
-  box-shadow: 0 0 0 2px #0b0618, 0 0 12px color-mix(in srgb, var(--team) 70%, transparent);
+  border: 2.5px solid var(--team-ink);
+  box-shadow: 0 0 0 2px #0b0618, 0 0 12px color-mix(in srgb, var(--team-ink) 70%, transparent);
   object-fit: cover;
   background: #1a1030;
+  transition: scale 0.15s;
+}
+/* The picture and the name open the player's Discord card (PinClicks in GGMap); the rest of the box lets clicks through. */
+.gg-pin img,
+.gg-pin span,
+.gg-pin b {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.gg-pin:hover img,
+.gg-pin:hover span {
+  scale: 1.18;
 }
 .gg-pin span {
   display: grid;
@@ -3272,8 +3641,7 @@
 }
 .gg[data-phone] .gg-finale-toggle {
   left: 50%;
-  bottom: calc(var(--gg-bar-h) + 14px);
-  max-width: calc(100vw - 24px);
+  bottom: calc(var(--gg-bar-h) + 18px);
 }
 
 /* The ruleset's draft locks in the pool: a lock and the only major that may pick it. */

@@ -315,6 +315,40 @@ test("the front page shows line-ups once the recruits are dealt, and never bans,
   assert.ok(publicView(s).teams.every((t) => t.nations.length === 4 && t.players.every((p) => p.nation)));
 });
 
+test("the live map is open to everyone only once the teams are locked, without the log or the organizers", async () => {
+  const { guestView } = await import("../src/lib/greatGame/public.ts");
+  const e = makeEvent();
+  const { run, org, captain } = e;
+  playToDraft(e);
+  const open = (state) => state.config.pool.find((tag) => !state.teams.some((t) => t.ban === tag || t.picks.includes(tag)));
+  let s = e.state();
+  assert.equal(guestView(s), null);
+  while (!s.phase_done) assert.equal(guestView((s = run(captain(s.turn.team), { kind: "ban.set", team: s.turn.team, tag: open(s) }))), null);
+  s = run(org, { kind: "phase.set", phase: "draft" });
+  while (!s.phase_done) assert.equal(guestView((s = run(captain(s.turn.team), { kind: "pick.set", tag: open(s) }))), null);
+  s = run(org, { kind: "phase.set", phase: "assign" });
+  for (const t of s.teams) {
+    const nations = [t.major, ...t.picks];
+    membersOf(t).forEach((id, i) => run(org, { kind: "assign.set", team: t.id, person: id, tag: nations[i], reason: "a reason only for organizers" }));
+  }
+  assert.equal(guestView(e.state()), null);
+  s = run(org, { kind: "phase.set", phase: "locked" });
+  const before = JSON.stringify(s);
+  const seen = guestView(s);
+  assert.equal(JSON.stringify(s), before, "building the guest view changed the state");
+  assert.deepEqual(seen.teams, s.teams);
+  assert.deepEqual(seen.log, []);
+  assert.equal(seen.last_draw, null);
+  const text = JSON.stringify(seen);
+  assert.ok(!text.includes("only for organizers"));
+  const playing = new Set(s.teams.flatMap((t) => membersOf(t)));
+  assert.deepEqual(new Set(seen.config.people.map((p) => p.id)), playing);
+  assert.ok(seen.config.people.every((p) => p.role !== "organizer" && !("organizer" in p)));
+  // Unlocked again (an organizer goes back a step): closed again.
+  s = run(org, { kind: "phase.set", phase: "assign", reason: "a swap" });
+  assert.equal(guestView(s), null);
+});
+
 test("draft locks: Austria only for Germany, Manchuria only for Japan, Yugoslavia only for Italy; anyone can ban them", () => {
   const e = makeEvent();
   playToDraft(e);

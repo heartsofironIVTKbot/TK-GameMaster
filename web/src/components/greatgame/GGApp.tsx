@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { BookOpen, Flag as FlagIcon, PanelLeftClose, PanelLeftOpen, Puzzle, ScrollText, SlidersHorizontal, Users, Volume2, VolumeX } from "lucide-react";
-import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { turnDeadline } from "@/lib/greatGame/engine";
 import GGControlPanel from "./GGControlPanel";
 import GGLog from "./GGLog";
@@ -15,6 +15,8 @@ import { scratchHeld } from "./ggScratch";
 import GGBanSlam from "./GGBanSlam";
 import GGFinale from "./GGFinale";
 import GGLineupBoard from "./GGLineupBoard";
+import type { MapFocus } from "./GGMap";
+import GGPlayerCard from "./GGPlayerCard";
 import GGPoolPanel from "./GGPoolPanel";
 import GGTopBar from "./GGTopBar";
 import { AvatarsContext } from "./ggUi";
@@ -28,6 +30,8 @@ const GGMap = dynamic(() => import("./GGMap"), { ssr: false });
  * top bar with the pennant, the team stack on the left, the nation drawer on
  * the right, the randomizers over the map in steps 1 to 4, and for
  * organizers the controls. Everything shared comes live from the server.
+ * Once the teams are locked it's the event's live map, open to everyone:
+ * guests see the map, the teams and every nation, without the log.
  */
 export default function GGApp({ slug }: { slug: string }) {
   const game = useGreatGame(slug);
@@ -57,7 +61,7 @@ export type GGSource = ReturnType<typeof useGreatGame>;
  * bar's right corner holds `replay.corner` (the way back).
  */
 export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; replay?: { corner: ReactNode; bottom: number } }) {
-  const { state, viewer, error, considering, act, consider, reveal, serverNow, demo, avatars } = game;
+  const { state, viewer, error, considering, act, consider, reveal, serverNow, demo, avatars, profiles } = game;
   const [selected, setSelected] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
   // The team drawer: shown by default, except during the drum and the reel,
@@ -95,6 +99,32 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
     [canAct, consider, state?.config.pool],
   );
 
+  // The Discord card that's open (a person's id), beside the nation drawer.
+  const [card, setCard] = useState<string | null>(null);
+  const closeCard = useCallback(() => setCard(null), []);
+  const openCard = useCallback((id: string | null) => setCard(id && /^\d{15,25}$/.test(id) ? id : null), []);
+  // A player's picture on the map: their nation's drawer and their card (the map stays where it is).
+  const pinRef = useRef<(tag: string, personId: string) => void>(() => {});
+  useEffect(() => {
+    pinRef.current = (tag, personId) => {
+      select(tag);
+      openCard(personId);
+    };
+  }, [select, openCard]);
+  const onPin = useCallback((tag: string, personId: string) => pinRef.current(tag, personId), []);
+  // A row in a list: the same, and the camera goes there. (On a phone the card would cover both the map
+  // and the nation's sheet, so it waits there under "Played by".)
+  const [focus, setFocus] = useState<MapFocus | null>(null);
+  const showNation = (tag: string, personId: string | null) => {
+    select(tag);
+    openCard(phone ? null : personId);
+    const covered = phone
+      ? { left: 0, right: 0, top: 150, bottom: 420 }
+      : // The team drawer, the nation drawer, and on a wide screen the Discord card beside it.
+        { left: drawerOpen ? 340 : 0, right: personId && window.innerWidth >= 1500 ? 712 : 380, top: 130, bottom: 110 };
+    setFocus((current) => ({ tag, nonce: (current?.nonce ?? 0) + 1, covered }));
+  };
+
   if (error) {
     return (
       <main className="gg flex items-center justify-center p-6">
@@ -120,6 +150,9 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
     );
   }
 
+  const guest = viewer.role === "guest";
+  const loginHref = guest && !viewer.signedIn ? `/api/auth/login?next=${encodeURIComponent(`/greatgame/${slug}`)}` : null;
+  const stack = <GGTeamStack state={state} viewer={viewer} act={act} selected={selected} onShow={showNation} onPlayer={openCard} loginHref={loginHref} />;
   const animating = state.last_draw ? now - state.last_draw.at < (ANIM_MS[state.last_draw.kind] ?? 0) : false;
   // A ban or pick stamp just landed: the music dips under it.
   const lastStamp = [...state.log].reverse().find((entry) => entry.kind === "ban.set" || entry.kind === "pick.set");
@@ -129,7 +162,7 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
     <AvatarsContext.Provider value={avatars}>
     <main className="gg" data-animating={animating || undefined} data-replay={replay ? "" : undefined} data-phone={phone ? "" : undefined} style={replay ? { bottom: replay.bottom } : undefined}>
       <div className="absolute inset-0">
-        <GGMap state={state} considering={considering} selected={selected} onSelect={select} />
+        <GGMap state={state} considering={considering} selected={selected} onSelect={select} focus={focus} onPin={onPin} phone={phone} />
       </div>
 
       <GGRandomizers state={state} viewer={viewer} act={act} now={now} clock={serverNow} avatars={avatars} scratch={game.scratch} sendScratch={game.sendScratch} hover={game.hover} sendHover={game.sendHover} />
@@ -138,7 +171,7 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
         state={state}
         now={now}
         scratchTeam={scratchHeld(state, game.scratch, now)?.team ?? null}
-        onOpenLog={() => setPanel(panel === "log" ? null : "log")}
+        onOpenLog={guest ? null : () => setPanel(panel === "log" ? null : "log")}
         onOpenRules={() => setPanel(panel === "rules" ? null : "rules")}
         onOpenMods={() => setPanel(panel === "mods" ? null : "mods")}
         onOpenControls={viewer.organizer ? () => setPanel(panel === "controls" ? null : "controls") : null}
@@ -158,13 +191,18 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
                 await game.reload();
               }}
             >
+              {guest && <option value={viewer.id}>Someone outside the event</option>}
               {state.config.people.map((entry) => (
                 <option key={entry.id} value={entry.id}>
                   {entry.name} ({entry.role})
                 </option>
               ))}
             </select>
-          ) : (
+          ) : loginHref ? (
+            <a className="gg-btn hidden sm:inline-flex" href={loginHref} title="For the event's players, casters and organizers">
+              Log in
+            </a>
+          ) : guest ? null : (
             <span className="hidden max-w-[140px] truncate text-xs sm:inline" style={{ color: "var(--gg-fg-2)" }} title={`${viewer.name} · ${viewer.role}`}>
               {viewer.name}
             </span>
@@ -175,14 +213,13 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
       {/* Left drawer: the team stack (on a phone, a sheet picked in the tab bar). */}
       {phone ? null : drawerOpen ? (
         <aside
-          className="gg-scroll absolute bottom-0 left-0 top-[86px] z-[1060] w-[min(340px,100%)] pb-6"
-          style={{ background: "#0e081e", borderRight: "1px solid var(--gg-line-2)", boxShadow: "4px 0 24px rgba(0,0,0,.45)" }}
+          className="gg-scroll gg-drawer absolute bottom-0 left-0 top-[86px] z-[1060] w-[min(340px,100%)] pb-6"
           aria-label="Teams"
         >
           <button type="button" className="gg-btn absolute right-2 top-3 h-8 min-h-0 px-2" onClick={() => setDrawerOpen(false)} aria-label="Hide the teams">
             <PanelLeftClose size={16} />
           </button>
-          <GGTeamStack state={state} viewer={viewer} act={act} />
+          {stack}
         </aside>
       ) : (
         <button type="button" className="gg-btn absolute left-3 top-[100px] z-[1060]" onClick={() => setDrawerOpen(true)}>
@@ -190,8 +227,8 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
         </button>
       )}
       {phone && sheet === "teams" && !selected && !panel && (
-        <aside className="gg-scroll gg-sheet pb-6" style={{ background: "#0e081e" }} aria-label="Teams">
-          <GGTeamStack state={state} viewer={viewer} act={act} />
+        <aside className="gg-scroll gg-drawer gg-sheet pb-6" aria-label="Teams">
+          {stack}
         </aside>
       )}
 
@@ -199,9 +236,10 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
       {(state.phase === "bans" || state.phase === "draft") && !selected && !panel && (!phone || sheet === "pool") && <GGPoolPanel state={state} onSelect={select} />}
       <GGBanSlam state={state} now={now} />
       {state.phase === "assign" && !selected && !panel && <GGLineupBoard state={state} viewer={viewer} act={act} />}
-      {state.phase === "locked" && !panel && !(phone && sheet === "teams") && <GGFinale state={state} viewer={viewer} now={now} reveal={reveal} copyText={finalText(state)} replayLink={!replay} />}
-      {selected && !panel && <GGNationPanel key={selected} state={state} viewer={viewer} tag={selected} act={act} onClose={() => select(null)} />}
-      {panel === "log" && <GGLog state={state} organizer={viewer.organizer} act={act} onClose={() => setPanel(null)} replayLink={!replay} />}
+      {state.phase === "locked" && !panel && !(phone && (selected || sheet === "teams")) && <GGFinale state={state} viewer={viewer} now={now} reveal={reveal} copyText={finalText(state)} replayLink={!replay && !guest} startOnPoster={Boolean(replay)} nationOpen={Boolean(selected)} onShow={showNation} />}
+      {selected && !panel && <GGNationPanel key={selected} state={state} viewer={viewer} tag={selected} act={act} onPlayer={openCard} onClose={() => select(null)} />}
+      {card && <GGPlayerCard key={card} state={state} id={card} profiles={profiles} avatars={avatars} onClose={closeCard} />}
+      {panel === "log" && !guest && <GGLog state={state} organizer={viewer.organizer} act={act} onClose={() => setPanel(null)} replayLink={!replay} />}
       {panel === "rules" && <GGRules state={state} onClose={() => setPanel(null)} />}
       {panel === "mods" && <GGMods onClose={() => setPanel(null)} />}
       {panel === "controls" && viewer.organizer && <GGControlPanel state={state} act={act} reveal={reveal} onClose={() => setPanel(null)} now={now} viewers={game.viewers} live={game.live} />}
@@ -212,6 +250,7 @@ export function GGRoom({ slug, game, replay }: { slug: string; game: GGSource; r
           pool={state.phase === "bans" || state.phase === "draft"}
           poolLabel={state.phase === "draft" ? "Pick" : "Ban"}
           organizer={viewer.organizer}
+          log={!guest}
           music={<GGMusic clock={serverNow} duck={animating || recentStamp} />}
           onSheet={(next) => {
             const open = !panel && !selected && sheet === next;
@@ -247,6 +286,7 @@ function GGPhoneBar({
   pool,
   poolLabel,
   organizer,
+  log,
   music,
   onSheet,
   onPanel,
@@ -255,6 +295,8 @@ function GGPhoneBar({
   pool: boolean;
   poolLabel: string;
   organizer: boolean;
+  /** The event's own people see what happened, guests don't. */
+  log: boolean;
   music: ReactNode;
   onSheet: (sheet: Exclude<Sheet, null>) => void;
   onPanel: (panel: Panel) => void;
@@ -270,7 +312,7 @@ function GGPhoneBar({
     <nav className="gg-phonebar" aria-label="Room">
       {tab("teams", "Teams", <Users size={19} aria-hidden />, () => onSheet("teams"))}
       {pool && tab("pool", poolLabel, <FlagIcon size={19} aria-hidden />, () => onSheet("pool"))}
-      {tab("log", "Log", <ScrollText size={19} aria-hidden />, () => onPanel("log"))}
+      {log && tab("log", "Log", <ScrollText size={19} aria-hidden />, () => onPanel("log"))}
       {tab("rules", "Rules", <BookOpen size={19} aria-hidden />, () => onPanel("rules"))}
       {tab("mods", "Mods", <Puzzle size={19} aria-hidden />, () => onPanel("mods"))}
       {organizer && tab("controls", "Controls", <SlidersHorizontal size={19} aria-hidden />, () => onPanel("controls"))}

@@ -598,7 +598,8 @@ export function FocusController({
   geoJsonRef,
   capitals,
 }: {
-  request: { tag: string; nonce: number } | null;
+  /** `covered`: how many pixels of the map lie under panels, so the nation ends up in the middle of what's left. */
+  request: { tag: string; nonce: number; covered?: { left: number; right: number; top: number; bottom: number } } | null;
   geoJsonRef: RefObject<L.GeoJSON | null>;
   /** The map's capital positions (useCapitals): the camera centres on the capital. */
   capitals?: Record<string, number[]>;
@@ -640,8 +641,10 @@ export function FocusController({
       const [x, y] = capital;
       const home = (polygonal && (partBoundsContaining(polygonal, x, y) ?? largestPartBounds(polygonal))) || null;
       const bounds = home ? L.latLngBounds(home) : polygon.getBounds();
-      const zoom = Math.min(map.getBoundsZoom(bounds, false, L.point(96, 96)), MAX_ZOOM);
-      map.setView(L.latLng(y, x), zoom, { animate: true });
+      const { left, right, top, bottom } = request.covered ?? { left: 0, right: 0, top: 0, bottom: 0 };
+      const zoom = Math.min(map.getBoundsZoom(bounds, false, L.point(96 + left + right, 96 + top + bottom)), MAX_ZOOM);
+      const middle = map.project(L.latLng(y, x), zoom).add([(right - left) / 2, (bottom - top) / 2]);
+      map.setView(map.unproject(middle, zoom), zoom, { animate: true });
       return;
     }
     const partBounds = polygonal ? largestPartBounds(polygonal) : null;

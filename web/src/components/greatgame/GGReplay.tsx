@@ -11,7 +11,7 @@ import { describe } from "./GGLog";
 import { REEL_MS } from "./GGMajorReel";
 import { FLIGHT, RECRUIT_MS } from "./GGRecruitTable";
 import { Flag, nationName, person, teamById } from "./ggUi";
-import type { GGScratch, GGViewerInfo } from "./useGreatGame";
+import type { GGScratch, GGViewerInfo, Profiles } from "./useGreatGame";
 
 /**
  * The replay (/greatgame/<event>/replay): the draft room itself, rebuilt in
@@ -24,6 +24,9 @@ import type { GGScratch, GGViewerInfo } from "./useGreatGame";
  * Open to everyone on the roster (the same access as the room), so casters
  * and players can record it.
  */
+
+/** A profile card in the replay loads all of its data itself. */
+const NO_PROFILES: Profiles = {};
 
 interface ReplayData {
   slug: string;
@@ -409,6 +412,7 @@ function Player({ data }: { data: ReplayData }) {
     live: true,
     demo: false,
     avatars,
+    profiles: NO_PROFILES,
     scratch,
     hover: null,
     act: NOOP_ACT,

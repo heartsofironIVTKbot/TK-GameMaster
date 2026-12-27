@@ -1,8 +1,10 @@
 "use client";
 
+import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { draftOrder, nationsOf, strengthOrder } from "@/lib/greatGame/engine";
 import type { GGState, GGTeam } from "@/lib/greatGame/model";
+import GGFinalLobby, { type ShowNation } from "./GGFinalLobby";
 import { Avatar, EmptySlot, Flag, hexA, nationName, person, SLOT_ROLE, teamMembers } from "./ggUi";
 import type { GGViewerInfo } from "./useGreatGame";
 
@@ -12,7 +14,7 @@ import type { GGViewerInfo } from "./useGreatGame";
  * number, players found, the ban, the three minors, players placed). The team
  * on the clock opens to show its four players, roles written out. The draft
  * adds the 21-pick snake wheel above the stack; once the teams lock the
- * drawer becomes the final lobby table.
+ * drawer becomes the final lobby (GGFinalLobby).
  */
 
 type Act = (body: Record<string, unknown>) => Promise<string | null>;
@@ -162,7 +164,7 @@ function TeamSetupForm({ team, act }: { team: GGTeam; act: Act }) {
 }
 
 /** Who plays what in a team (step 7): the board at the bottom does the placing. */
-function AssignList({ state, team }: { state: GGState; team: GGTeam }) {
+function AssignList({ state, team, onShow }: { state: GGState; team: GGTeam; onShow: ShowNation }) {
   return (
     <div className="mt-2 grid gap-1.5">
       {teamMembers(team).map((id, index) => {
@@ -170,7 +172,7 @@ function AssignList({ state, team }: { state: GGState; team: GGTeam }) {
         const who = person(state, id);
         const current = team.assign[id] ?? "";
         return (
-          <div key={id} className="flex items-center gap-2 text-[12.5px]">
+          <button key={id} type="button" className="gg-stack-person text-[12.5px]" disabled={!current} onClick={() => onShow(current, id)} title={current ? `Show ${nationName(state, current)} on the map` : undefined}>
             <Avatar id={who?.id} name={who?.name ?? "?"} color={team.color} size={20} />
             <span className="min-w-0 flex-1 truncate font-semibold">{who?.name ?? id}</span>
             <span className="w-[74px] shrink-0 text-[11px]" style={{ color: "var(--gg-fg-3)" }}>
@@ -185,7 +187,7 @@ function AssignList({ state, team }: { state: GGState; team: GGTeam }) {
                 Not placed yet
               </span>
             )}
-          </div>
+          </button>
         );
       })}
     </div>
@@ -307,36 +309,6 @@ function SnakeWheel({ state }: { state: GGState }) {
   );
 }
 
-function FinalTable({ state }: { state: GGState }) {
-  return (
-    <div className="grid gap-2 px-3 pb-4">
-      {strengthOrder(state.teams, state.config.majors).map((team) => (
-        <div key={team.id}>
-          <div className="flex h-6 items-center gap-2 rounded px-2" style={{ background: team.color, color: "#120a24" }}>
-            <span className="gg-disp text-base font-black">{team.name}</span>
-            <span className="ml-auto text-[11px] font-bold">{nationName(state, team.major)}</span>
-          </div>
-          {teamMembers(team).map((id, index) => {
-            const tag = id ? team.assign[id] : null;
-            return (
-              <div key={index} className="flex h-[22px] items-center gap-2 px-2 text-xs">
-                <Flag tag={tag} w={20} h={13} />
-                <span className="w-[112px] truncate" style={{ color: "var(--gg-fg-2)" }}>
-                  {nationName(state, tag) || "—"}
-                </span>
-                <span className="min-w-0 flex-1 truncate font-semibold">{person(state, id)?.name ?? "—"}</span>
-                <span className="text-[11px]" style={{ color: "var(--gg-fg-3)" }}>
-                  {SLOT_ROLE[index]}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export function finalText(state: GGState): string {
   return strengthOrder(state.teams, state.config.majors)
     .map((team) => {
@@ -360,7 +332,25 @@ const TITLES: Record<string, string> = {
   assign: "Assign players",
 };
 
-export default function GGTeamStack({ state, viewer, act }: { state: GGState; viewer: GGViewerInfo; act: Act }) {
+export default function GGTeamStack({
+  state,
+  viewer,
+  act,
+  selected,
+  onShow,
+  onPlayer,
+  loginHref = null,
+}: {
+  state: GGState;
+  viewer: GGViewerInfo;
+  act: Act;
+  selected: string | null;
+  onShow: ShowNation;
+  /** Open a player's Discord card. */
+  onPlayer: (id: string) => void;
+  /** Someone looking on who isn't logged in: the way in, for the event's own people. */
+  loginHref?: string | null;
+}) {
   const [open, setOpen] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const turnTeam = state.turn.team;
@@ -369,12 +359,11 @@ export default function GGTeamStack({ state, viewer, act }: { state: GGState; vi
   if (state.phase === "locked") {
     return (
       <>
-        <div className="flex items-baseline justify-between gap-3 pb-2 pl-3.5 pr-14 pt-3.5">
-          <span className="gg-disp text-2xl font-black">Final lobby</span>
+        <div className="flex items-center justify-between gap-2 pb-3 pl-3.5 pr-16 pt-3">
+          <span className="gg-drawer-title">Final lobby</span>
           <button
             type="button"
-            className="text-xs font-semibold"
-            style={{ color: "var(--gg-cyan)" }}
+            className="gg-fl-copy"
             onClick={() => {
               void navigator.clipboard?.writeText(finalText(state)).then(
                 () => setCopied(true),
@@ -382,10 +371,15 @@ export default function GGTeamStack({ state, viewer, act }: { state: GGState; vi
               );
             }}
           >
-            {copied ? "Copied" : "Copy for Discord"}
+            {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />} {copied ? "Copied" : "Copy for Discord"}
           </button>
         </div>
-        <FinalTable state={state} />
+        <GGFinalLobby state={state} selected={selected} onShow={onShow} />
+        {loginHref && (
+          <p className="gg-fl-foot">
+            Playing, casting or organizing? <a href={loginHref}>Log in</a>
+          </p>
+        )}
       </>
     );
   }
@@ -393,7 +387,7 @@ export default function GGTeamStack({ state, viewer, act }: { state: GGState; vi
   return (
     <>
       <div className="flex items-baseline justify-between gap-3 pb-2 pl-3.5 pr-14 pt-3.5">
-        <span className="gg-disp text-2xl font-black">{TITLES[state.phase]}</span>
+        <span className="gg-drawer-title">{TITLES[state.phase]}</span>
         <span className="text-xs" style={{ color: "var(--gg-fg-3)" }}>
           {state.phase === "bans" ? "strongest first" : state.phase === "draft" ? "snake order" : ""}
         </span>
@@ -456,13 +450,13 @@ export default function GGTeamStack({ state, viewer, act }: { state: GGState; vi
               {header}
             </button>
             {state.phase === "assign" ? (
-              <AssignList state={state} team={team} />
+              <AssignList state={state} team={team} onShow={onShow} />
             ) : (
               <div className="mt-2 grid gap-0.5">
                 {teamMembers(team).map((id, slot) => {
                   const who = person(state, id);
                   return (
-                    <div key={slot} className="flex h-6 items-center gap-2 text-[12.5px]">
+                    <button key={slot} type="button" className="gg-stack-person h-6 text-[12.5px]" disabled={!who || who.filler} onClick={() => who && onPlayer(who.id)} title={who && !who.filler ? `${who.name}'s Discord profile` : undefined}>
                       {who ? (
                         <>
                           <Avatar id={who.id} name={who.name} color={team.color} size={20} />
@@ -478,7 +472,7 @@ export default function GGTeamStack({ state, viewer, act }: { state: GGState; vi
                       <span className="ml-auto text-[11.5px]" style={{ color: "var(--gg-fg-3)" }}>
                         {SLOT_ROLE[slot]}
                       </span>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
