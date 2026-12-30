@@ -6,6 +6,7 @@ import { guildIconUrl } from "@/lib/discordGuilds";
 import { demoServers } from "@/lib/serverSettingsDemo";
 import type { HostServer } from "@/lib/scheduleTypes";
 import { getSession } from "@/lib/session";
+import { sharedCache } from "@/lib/ttlCache";
 
 /**
  * Which server the website works on (multi-server, docs/server-setup.md).
@@ -34,6 +35,9 @@ interface RosterServerRow extends RowDataPacket {
   icon: string | null;
 }
 
+/** The bot writes the host list every 5 minutes. */
+const hostServers = sharedCache<HostServer[]>("host-servers", 30_000, 10_000);
+
 /** Servers where `userId` is on the bot's host roster (active servers only). */
 export const hostServersOf = cache(async (userId: string): Promise<HostServer[]> => {
   if (demo()) {
@@ -42,6 +46,10 @@ export const hostServersOf = cache(async (userId: string): Promise<HostServer[]>
       .filter((server) => server.is_home || (server.bot_present && server.status === "active"))
       .map((server) => ({ id: server.id, name: server.name, icon_url: server.icon, is_staff: true, is_home: server.is_home }));
   }
+  return hostServers.get(userId, () => readHostServers(userId));
+});
+
+async function readHostServers(userId: string): Promise<HostServer[]> {
   let rows: RosterServerRow[];
   try {
     [rows] = await getPool().query<RosterServerRow[]>(
@@ -67,7 +75,7 @@ export const hostServersOf = cache(async (userId: string): Promise<HostServer[]>
     };
   });
   return servers.sort((a, b) => Number(b.is_home) - Number(a.is_home) || a.name.localeCompare(b.name));
-});
+}
 
 /** The server picked in the switcher (not validated). */
 export async function guildCookie(): Promise<string | null> {

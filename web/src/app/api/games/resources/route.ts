@@ -3,6 +3,7 @@ import { DatabaseConfigError } from "@/lib/db";
 import { gameResourcesFor } from "@/lib/gameControl";
 import { accessDenied, mapAccessFor } from "@/lib/mapAccess";
 import { gameGuildOf } from "@/lib/scheduleStore";
+import { sharedCache } from "@/lib/ttlCache";
 
 /**
  * GET /api/games/resources?game=<thread id>
@@ -13,6 +14,9 @@ import { gameGuildOf } from "@/lib/scheduleStore";
  */
 const THREAD_RE = /^\d{10,25}$/;
 
+/** The same for everyone who opens the game. */
+const lists = sharedCache<Awaited<ReturnType<typeof gameResourcesFor>>>("game-resources", 10_000, 200);
+
 export async function GET(request: NextRequest) {
   const game = request.nextUrl.searchParams.get("game") ?? "";
   if (!THREAD_RE.test(game)) return Response.json({ error: "Not a game" }, { status: 400 });
@@ -21,7 +25,7 @@ export async function GET(request: NextRequest) {
     if (guildId === null) return Response.json({ error: "Game not found" }, { status: 404 });
     const access = await mapAccessFor(guildId);
     if (!access.ok) return accessDenied(access);
-    const resources = await gameResourcesFor(game, guildId);
+    const resources = await lists.get(`${guildId}:${game}`, () => gameResourcesFor(game, guildId), (found) => found !== null);
     if (!resources) return Response.json({ error: "Game not found" }, { status: 404 });
     return Response.json(resources, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

@@ -13,6 +13,7 @@ import { ACCESS_MESSAGES, mapAccessFor, memberGuildFor } from "@/lib/mapAccess";
 import { getSession } from "@/lib/session";
 import { CASINO_SWITCHES_SQL, canViewSealedMap, coHostsOf, sealedNow } from "@/lib/sealedMap";
 import { UNSTARTED_GAME_CLOSES_AFTER_SEC } from "@/lib/gameWindow";
+import { sharedCache } from "@/lib/ttlCache";
 
 /**
  * GET /api/games[?game=<thread id> | ?guild=<server id>]
@@ -77,6 +78,45 @@ async function defaultGuild(): Promise<string | null> {
   return memberGuildFor(session.discord_id, HOME_GUILD_ID);
 }
 
+/** When a game is announced, everybody asks for the same list at the same moment. */
+const openGames = sharedCache<GameRow[]>("open-games", 1_000, 50);
+
+/** A server's open games. `linked`: a game that is there for sure, so a list from just before it was saved won't do. */
+async function openGamesOf(guildId: string, linked: string | null): Promise<GameRow[]> {
+  const read = () => readOpenGames(guildId);
+  const rows = await openGames.get(guildId, read);
+  if (linked === null || rows.some((row) => String(row.thread_id) === linked)) return rows;
+  openGames.delete(guildId);
+  return openGames.get(guildId, read);
+}
+
+async function readOpenGames(guildId: string): Promise<GameRow[]> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const startedSince = nowSec - STARTED_WINDOW_SEC;
+  // Never started and its time long gone: closed (lib/gameWindow.ts).
+  const unstartedSince = nowSec - UNSTARTED_GAME_CLOSES_AFTER_SEC;
+  const [rows] = await getPool().query<GameRow[]>(
+    // host_id as text: snowflakes exceed 2^53 and would be rounded.
+    `SELECT thread_id, mode, status, thread_name, game_started, CAST(host_id AS CHAR) AS host_id, start_timestamp,
+            ${CASINO_SWITCHES_SQL} AS casino,
+            CAST(JSON_EXTRACT(game_data, '$.co_hosts') AS CHAR) AS co_hosts,
+            JSON_UNQUOTE(JSON_EXTRACT(game_data, '$.wanted')) = 'true' AS wanted,
+            CAST(JSON_EXTRACT(game_data, '$.custom_map') AS CHAR) AS custom_map,
+            CAST(JSON_EXTRACT(game_data, '$.managed_mods') AS CHAR) AS managed_mods,
+            CAST(JSON_EXTRACT(game_data, '$.custom_mods') AS CHAR) AS custom_mods
+     FROM games
+     WHERE guild_id = ? AND (status IS NULL OR status NOT IN ('ended', 'cancelled'))
+       AND (
+         (game_started = 0 AND (start_timestamp IS NULL OR start_timestamp = 0 OR start_timestamp >= ?))
+         OR (game_started <> 0 AND COALESCE(start_timestamp, 0) >= ?)
+       )
+     ORDER BY game_started ASC, updated_at DESC
+     LIMIT 50`,
+    [guildId, unstartedSince, startedSince],
+  );
+  return rows;
+}
+
 export async function GET(request: NextRequest) {
   // Accessing request data keeps this handler out of build-time prerendering
   // (Cache Components is enabled, and `export const dynamic` is not allowed
@@ -112,30 +152,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const pool = getPool();
-    const nowSec = Math.floor(Date.now() / 1000);
-    const startedSince = nowSec - STARTED_WINDOW_SEC;
-    // Never started and its time long gone: closed (lib/gameWindow.ts).
-    const unstartedSince = nowSec - UNSTARTED_GAME_CLOSES_AFTER_SEC;
-    const [rows] = await pool.query<GameRow[]>(
-      // host_id as text: snowflakes exceed 2^53 and would be rounded.
-      `SELECT thread_id, mode, status, thread_name, game_started, CAST(host_id AS CHAR) AS host_id, start_timestamp,
-              ${CASINO_SWITCHES_SQL} AS casino,
-              CAST(JSON_EXTRACT(game_data, '$.co_hosts') AS CHAR) AS co_hosts,
-              JSON_UNQUOTE(JSON_EXTRACT(game_data, '$.wanted')) = 'true' AS wanted,
-              CAST(JSON_EXTRACT(game_data, '$.custom_map') AS CHAR) AS custom_map,
-              CAST(JSON_EXTRACT(game_data, '$.managed_mods') AS CHAR) AS managed_mods,
-              CAST(JSON_EXTRACT(game_data, '$.custom_mods') AS CHAR) AS custom_mods
-       FROM games
-       WHERE guild_id = ? AND (status IS NULL OR status NOT IN ('ended', 'cancelled'))
-         AND (
-           (game_started = 0 AND (start_timestamp IS NULL OR start_timestamp = 0 OR start_timestamp >= ?))
-           OR (game_started <> 0 AND COALESCE(start_timestamp, 0) >= ?)
-         )
-       ORDER BY game_started ASC, updated_at DESC
-       LIMIT 50`,
-      [guildId, unstartedSince, startedSince],
-    );
+    const rows = await openGamesOf(guildId, linkedGuild === null ? null : linked);
     // House of Secrets: a sealed game stays listed, but its map is closed to
     // everyone but its host, co-hosts and Host Management (lib/sealedMap.ts).
     const games = await Promise.all(

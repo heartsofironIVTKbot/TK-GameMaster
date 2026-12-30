@@ -5,6 +5,7 @@ import { recordAudit } from "@/lib/auditLog";
 import { demoServers } from "@/lib/serverSettingsDemo";
 import { demoSummary } from "@/lib/serverSettings";
 import { isSchedulerDemo } from "@/lib/scheduleStore";
+import { sharedCache } from "@/lib/ttlCache";
 
 /**
  * The system admin's view (web /system): every Discord server using
@@ -49,13 +50,18 @@ export interface SystemOverview {
 
 const ID_RE = /^\d{15,25}$/;
 
+/** Every page asks for it, and it practically never changes. */
+const owners = sharedCache<boolean>("system-admins", 60_000, 10_000);
+
 /** Is this Discord user one of GameMaster's owners? */
 export async function isSystemAdmin(userId: string | null | undefined): Promise<boolean> {
   if (!userId) return false;
   if (isSchedulerDemo()) return true;
   try {
-    const [rows] = await getPool().query<RowDataPacket[]>("SELECT 1 FROM bot_owners WHERE user_id = ? LIMIT 1", [userId]);
-    return rows.length > 0;
+    return await owners.get(userId, async () => {
+      const [rows] = await getPool().query<RowDataPacket[]>("SELECT 1 FROM bot_owners WHERE user_id = ? LIMIT 1", [userId]);
+      return rows.length > 0;
+    });
   } catch {
     // The bot hasn't created the table yet.
     return false;

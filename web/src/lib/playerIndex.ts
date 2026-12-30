@@ -301,12 +301,20 @@ export async function recentActivity(limit = 40, guildId?: string): Promise<Acti
   }));
 }
 
-/** The bot's Dishonored nation lists for a server (published at bot startup), or null. */
+/** A big text that every reservation needs, and the bot only writes it when it starts or a server's setup changes. */
+const optionsCache = sharedCache<ModerationOptions | null>("moderation-options", 30_000, 50);
+
+/** The bot's nation lists, mods and rules per mode for a server, or null. Shared by everyone who asks: only read it. */
 export async function moderationOptions(guildId?: string): Promise<ModerationOptions | null> {
   if (isSchedulerDemo()) return demoModerationOptions();
+  const guild = guildId ?? (await currentGuildId());
+  return optionsCache.get(guild, () => readModerationOptions(guild));
+}
+
+async function readModerationOptions(guildId: string): Promise<ModerationOptions | null> {
   let value: unknown = null;
   try {
-    value = await readBotConfig(guildId ?? (await currentGuildId()), "web_moderation_options");
+    value = await readBotConfig(guildId, "web_moderation_options");
   } catch (error) {
     if (errorCode(error) !== "ER_NO_SUCH_TABLE" && errorCode(error) !== "ER_BAD_FIELD_ERROR") throw error;
   }

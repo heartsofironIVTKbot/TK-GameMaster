@@ -24,6 +24,7 @@ import {
 } from "@/lib/serverSettingsTypes";
 import { getSession, type SessionUser } from "@/lib/session";
 import { recordAudit } from "@/lib/auditLog";
+import { sharedCache } from "@/lib/ttlCache";
 
 /**
  * Server settings on the website (docs/server-setup.md): which servers a
@@ -395,6 +396,7 @@ export async function saveServerSettings(guildId: string, body: SaveSettingsBody
       WHERE guild_id = ? AND version = ?`,
     [JSON.stringify(next), version, status, step, finishing ? 1 : 0, now, now, who.session.discord_id, guildId, row.version],
   );
+  settingsCache.delete(guildId);
   if (result.affectedRows === 0) {
     return { status: 409, message: "Someone else saved these settings a moment ago — reload to see their changes, then try again." };
   }
@@ -443,14 +445,19 @@ export async function homeSettings(): Promise<ServerSettings | null> {
   return settingsOf(HOME_GUILD_ID);
 }
 
-/** A server's settings (calendar mode list etc.); null before it has any. */
+/** Saving here drops it, so half a minute is only for what the bot changes itself. */
+const settingsCache = sharedCache<ServerSettings | null>("server-settings", 30_000, 200);
+
+/** A server's settings (calendar mode list etc.); null before it has any. Shared by everyone who asks: only read it. */
 export async function settingsOf(guildId: string): Promise<ServerSettings | null> {
   if (isSchedulerDemo()) return demoServers().get(guildId)?.settings ?? null;
   try {
-    await ensureTables();
-    const [rows] = await getPool().query<SettingsRow[]>("SELECT settings, guild_name FROM guild_settings WHERE guild_id = ?", [guildId]);
-    const raw = rows[0];
-    return raw?.settings ? normalizeSettings(json(raw.settings), raw.guild_name ?? "") : null;
+    return await settingsCache.get(guildId, async () => {
+      await ensureTables();
+      const [rows] = await getPool().query<SettingsRow[]>("SELECT settings, guild_name FROM guild_settings WHERE guild_id = ?", [guildId]);
+      const raw = rows[0];
+      return raw?.settings ? normalizeSettings(json(raw.settings), raw.guild_name ?? "") : null;
+    });
   } catch {
     return null;
   }

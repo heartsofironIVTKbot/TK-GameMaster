@@ -2,6 +2,7 @@ import type { RowDataPacket } from "mysql2";
 import { getPool } from "@/lib/db";
 import { isSchedulerDemo } from "@/lib/scheduleStore";
 import { getSession } from "@/lib/session";
+import { sharedCache } from "@/lib/ttlCache";
 
 /**
  * Who may see a game's reservation map: members of the game's own Discord
@@ -31,19 +32,26 @@ interface CountRow extends RowDataPacket {
   mirrored: number;
 }
 
+/** Only a yes is remembered: someone who just joined gets in as soon as the member list has them. */
+const members = sharedCache<MapAccess>("map-members", 60_000, 10_000);
+
 /** Can the signed-in viewer (if any) see the maps of games on this server? */
 export async function mapAccessFor(guildId: string | null): Promise<MapAccess> {
   if (isSchedulerDemo()) return { ok: true, userId: null };
   const session = await getSession().catch(() => null);
   if (!session) return { ok: false, reason: "login", message: ACCESS_MESSAGES.login };
   if (!guildId) return { ok: true, userId: session.discord_id };
+  return members.get(`${guildId}:${session.discord_id}`, () => membership(guildId, session.discord_id), (access) => access.ok);
+}
+
+async function membership(guildId: string, userId: string): Promise<MapAccess> {
   const [rows] = await getPool().query<CountRow[]>(
     `SELECT EXISTS(SELECT 1 FROM web_member_directory WHERE guild_id = ? AND user_id = ?) AS member,
             EXISTS(SELECT 1 FROM web_member_directory WHERE guild_id = ?) AS mirrored`,
-    [guildId, session.discord_id, guildId],
+    [guildId, userId, guildId],
   );
   const row = rows[0];
-  if (row && Number(row.member)) return { ok: true, userId: session.discord_id };
+  if (row && Number(row.member)) return { ok: true, userId };
   const message = row && !Number(row.mirrored) ? ACCESS_MESSAGES.unchecked : ACCESS_MESSAGES.not_member;
   return { ok: false, reason: "not_member", message };
 }

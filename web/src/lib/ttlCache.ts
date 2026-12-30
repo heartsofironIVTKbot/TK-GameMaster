@@ -5,7 +5,9 @@
  *  - concurrent misses for the same key share ONE loader call, so a burst of
  *    100 viewers asking at once costs a single database read
  *  - bounded size (oldest entries are dropped first)
- *  - failed loads are not cached
+ *  - failed loads are not cached, nor what the caller's `keep` says no to
+ *  - what was dropped while it was being read is not cached either: it may be
+ *    from before the write
  *
  * Per server process: with several instances each keeps its own copy, which
  * is fine for short TTLs.
@@ -19,14 +21,16 @@ export class TtlCache<T> {
     private readonly maxEntries = 500,
   ) {}
 
-  async get(key: string, loader: () => Promise<T>): Promise<T> {
+  async get(key: string, loader: () => Promise<T>, keep: (value: T) => boolean = () => true): Promise<T> {
     const hit = this.entries.get(key);
     if (hit && hit.expires > Date.now()) return hit.value;
     const pending = this.inflight.get(key);
     if (pending) return pending;
 
-    const request = loader()
+    const current = () => this.inflight.get(key) === request;
+    const request: Promise<T> = loader()
       .then((value) => {
+        if (!current() || !keep(value)) return value;
         this.entries.delete(key); // re-insert at the end (newest)
         this.entries.set(key, { value, expires: Date.now() + this.ttlMs });
         while (this.entries.size > this.maxEntries) {
@@ -37,7 +41,7 @@ export class TtlCache<T> {
         return value;
       })
       .finally(() => {
-        this.inflight.delete(key);
+        if (current()) this.inflight.delete(key);
       });
     this.inflight.set(key, request);
     return request;
@@ -46,12 +50,13 @@ export class TtlCache<T> {
   /** Drop a key so the next read reloads (after a write we made ourselves). */
   delete(key: string): void {
     this.entries.delete(key);
+    this.inflight.delete(key);
   }
 
   /** Drop every key that matches (e.g. one player's cards on every server). */
   deleteWhere(test: (key: string) => boolean): void {
-    for (const key of [...this.entries.keys()]) {
-      if (test(key)) this.entries.delete(key);
+    for (const key of [...this.entries.keys(), ...this.inflight.keys()]) {
+      if (test(key)) this.delete(key);
     }
   }
 }

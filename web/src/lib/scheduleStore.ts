@@ -39,12 +39,13 @@ import { applyDemoHostDm } from "@/lib/hostMessagesDemo";
 import { applyDemoServerSetup } from "@/lib/serverSettingsDemo";
 import { applyDemoMemberRoles, applyDemoRoleScan } from "@/lib/memberRolesDemo";
 import { parsePresetData } from "@/lib/presetValidation";
-import { parseBranches } from "@/lib/hostBranches";
+import { parseBranches, type HostBranch } from "@/lib/hostBranches";
 import { currentAddOn } from "@/lib/scheduleOptions";
 import { readGameMap } from "@/lib/customMaps/gameMap";
 import { applyDemoRoster } from "@/lib/liveDemo";
 import { applyDemoCrashReport } from "@/lib/crashReports";
 import { addDays, mondayOf, weekdayName } from "@/lib/timeEngine";
+import { sharedCache } from "@/lib/ttlCache";
 
 /**
  * Data access for the host calendar.
@@ -380,7 +381,19 @@ const REQUEST_COLUMNS = `request_id, action, slot_id, CAST(host_id AS CHAR) AS h
   payload, status, result, error, created_at, processed_at`;
 
 // SELECT * keeps working before the bot adds the `branches` column.
-async function mysqlHostRoster(userId: string, guildId: string) {
+interface HostEntry {
+  username: string | null;
+  display_name: string | null;
+  is_staff: boolean;
+  branches: HostBranch[];
+}
+
+/** The bot writes the host list every 5 minutes, and looks at a host's roles itself before it does what they ask. */
+const hostEntries = sharedCache<HostEntry | null>("host-entries", 30_000, 10_000);
+
+const mysqlHostRoster = (userId: string, guildId: string) => hostEntries.get(`${guildId}:${userId}`, () => readHostEntry(userId, guildId));
+
+async function readHostEntry(userId: string, guildId: string): Promise<HostEntry | null> {
   try {
     const [rows] = await getPool().query<RosterRow[]>(
       "SELECT *, CAST(user_id AS CHAR) AS user_id_text FROM web_host_roster WHERE user_id = CAST(? AS UNSIGNED) AND guild_id = ?",
@@ -1061,15 +1074,20 @@ export async function getHostRosterEntry(userId: string, guildId?: string) {
   return mysqlHostRoster(userId, guildId ?? (await currentGuildId()));
 }
 
-/** The server a game belongs to (null when the game doesn't exist). */
+/** A game never moves to another server. */
+const gameGuilds = sharedCache<string | null>("game-guilds", 60_000, 5_000);
+
+/** The server a game belongs to (null when the game doesn't exist; asked again each time, it may be saved any moment). */
 export async function gameGuildOf(threadId: string): Promise<string | null> {
   if (isSchedulerDemo()) return HOME_GUILD_ID;
-  const [rows] = await getPool().query<(RowDataPacket & { guild_id: string | null })[]>(
-    "SELECT CAST(guild_id AS CHAR) AS guild_id FROM games WHERE thread_id = ?",
-    [threadId],
-  );
-  if (!rows[0]) return null;
-  return rows[0].guild_id ? String(rows[0].guild_id) : HOME_GUILD_ID;
+  return gameGuilds.get(threadId, async () => {
+    const [rows] = await getPool().query<(RowDataPacket & { guild_id: string | null })[]>(
+      "SELECT CAST(guild_id AS CHAR) AS guild_id FROM games WHERE thread_id = ?",
+      [threadId],
+    );
+    if (!rows[0]) return null;
+    return rows[0].guild_id ? String(rows[0].guild_id) : HOME_GUILD_ID;
+  }, (guild) => guild !== null);
 }
 
 /** The viewer's host-roster entry on one specific server (a game's server), or null.

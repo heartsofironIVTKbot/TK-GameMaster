@@ -5,6 +5,7 @@ import { lookupMembers } from "@/lib/memberDirectory";
 import { demoMemberRoles } from "@/lib/memberRolesDemo";
 import { isSchedulerDemo } from "@/lib/scheduleStore";
 import type { HostProfile } from "@/lib/scheduleTypes";
+import { sharedCache } from "@/lib/ttlCache";
 import { HOST_RANKS, type HostBranch, type HostRank } from "@/lib/hostBranches";
 import {
   VERIFIED_TRACKS,
@@ -58,7 +59,7 @@ const NO_ROLES: RoleIds = {
   valor: null,
   host_ranks: { RP: { ...NO_RANKS }, HIST: { ...NO_RANKS } },
 };
-const roleCache = new Map<string, { at: number; value: RoleIds }>();
+const roleCache = sharedCache<RoleIds>("member-role-ids", 60_000, 200);
 
 function errorCode(error: unknown): string | undefined {
   return (error as { code?: string } | null)?.code;
@@ -104,8 +105,10 @@ export async function memberRoleIds(guildId?: string): Promise<RoleIds> {
     };
   }
   const guild = guildId ?? (await currentGuildId());
-  const cached = roleCache.get(guild);
-  if (cached && Date.now() - cached.at < 60_000) return cached.value;
+  return roleCache.get(guild, () => readRoleIds(guild));
+}
+
+async function readRoleIds(guild: string): Promise<RoleIds> {
   let published: unknown = null;
   try {
     published = await readBotConfig(guild, "web_member_roles");
@@ -127,7 +130,7 @@ export async function memberRoleIds(guildId?: string): Promise<RoleIds> {
   };
   const vip = id(raw.vip) ?? fallbackOf.vip;
   const vipAll = (Array.isArray(raw.vip_all) ? raw.vip_all : []).map(id).filter((entry): entry is string => entry !== null);
-  const value: RoleIds = {
+  return {
     rp_verified: id(raw.rp_verified) ?? fallbackOf.rp_verified,
     hist_verified: id(raw.hist_verified),
     vip,
@@ -140,8 +143,6 @@ export async function memberRoleIds(guildId?: string): Promise<RoleIds> {
     ironlegion_role: id(raw.ironlegion_role),
     ironlegion_verify_channel: id(raw.ironlegion_verify_channel),
   };
-  roleCache.set(guild, { at: Date.now(), value });
-  return value;
 }
 
 interface UserRow extends RowDataPacket {
