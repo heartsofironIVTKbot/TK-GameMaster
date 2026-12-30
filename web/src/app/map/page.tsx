@@ -24,6 +24,8 @@ import {
 } from "@/lib/draft";
 import GamePicker, { GameOpening, OpeningFailed } from "@/components/GamePicker";
 import HostToolsPanel from "@/components/live/HostToolsPanel";
+import { askLobbyEarly } from "@/components/live/lobby";
+import { askMe } from "@/components/site/whoAmI";
 import HostPrompt, {
   type HostPromptChoice,
   type HostPromptRequest,
@@ -126,6 +128,8 @@ export default function Home() {
   /** The map file those nations are on. */
   const [nationsMap, setNationsMap] = useState<string | null>(null);
   const [reservations, setReservations] = useState<LobbyReservation[]>([]);
+  /** Who has which nation as saved: without the viewer's own click that is still on its way. */
+  const [savedRoster, setSavedRoster] = useState("");
   const [gameLock, setGameLock] = useState<LobbyGameLock | null>(null);
   // null: open on wide screens, collapsed on phones, until the viewer toggles it.
   const [rosterOpen, setRosterOpen] = useState<boolean | null>(null);
@@ -156,15 +160,7 @@ export default function Home() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) return null;
-        return (await response.json()) as {
-          authenticated: boolean;
-          user?: AuthUser;
-          profile?: MeProfile | null;
-        };
-      })
+    askMe()
       .then((me) => {
         if (cancelled || !me?.authenticated || !me.user) return;
         setAuthUser(me.user);
@@ -234,6 +230,7 @@ export default function Home() {
       }
     };
     void load(0);
+    if (wanted) askLobbyEarly(wanted);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -323,8 +320,9 @@ export default function Home() {
   }
 
   const handleReservationsChange = useCallback(
-    (next: LobbyReservation[]) => {
+    (next: LobbyReservation[], saved: LobbyReservation[]) => {
       setReservations(next);
+      setSavedRoster(saved.map((reservation) => `${reservation.slot_key}:${reservation.user_id}`).sort().join("|"));
     },
     [],
   );
@@ -749,12 +747,8 @@ export default function Home() {
       ? selectedThread
       : null;
   // Wanted games (docs/wanted-system.md): the bounties panel and each row's ★.
-  const wantedRosterKey = useMemo(
-    () => reservations.map((reservation) => `${reservation.slot_key}:${reservation.user_id}`).sort().join("|"),
-    [reservations],
-  );
   const wantedGame = Boolean(activeGame?.wanted && mapThread);
-  const wantedBoard = useWantedBoard(wantedGame ? mapThread : null, wantedRosterKey);
+  const wantedBoard = useWantedBoard(wantedGame ? mapThread : null, savedRoster);
   const wantedRatings = useWantedRatings(wantedBoard);
   // Most Wanted (panel or header): select the nation and show it on the map.
   const focusWantedNation = useCallback(

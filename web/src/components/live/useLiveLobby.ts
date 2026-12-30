@@ -213,11 +213,17 @@ function ownHoldOf(tag: string, answer: unknown): OwnHold | null {
  * the current pick: holding (with the deadline), held by someone else, or a
  * short wait after their own hold ran out.
  */
-export function useShareSelection(threadId: string | null, tag: string | null, enabled: boolean): OwnHold | null {
+export function useShareSelection(
+  threadId: string | null,
+  tag: string | null,
+  enabled: boolean,
+  connected: boolean,
+): OwnHold | null {
   const [hold, setHold] = useState<OwnHold | null>(null);
   // Moving straight to another nation replaces the selection; the "cleared"
   // update only goes out if nothing new follows (no flicker for the others).
   const pendingClear = useRef<{ threadId: string; timer: number } | null>(null);
+  const sendRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!enabled || !threadId || !tag) return undefined;
     if (pendingClear.current?.threadId === threadId) {
@@ -225,10 +231,15 @@ export function useShareSelection(threadId: string | null, tag: string | null, e
       pendingClear.current = null;
     }
     let live = true;
-    const send = () =>
+    let asked = 0;
+    const send = () => {
+      const turn = ++asked;
       void postSelection(threadId, tag).then((answer) => {
-        if (live) setHold(ownHoldOf(tag, answer));
+        // Only the newest answer counts.
+        if (live && turn === asked) setHold(ownHoldOf(tag, answer));
       });
+    };
+    sendRef.current = send;
     const settle = window.setTimeout(send, SETTLE_MS);
     const keepalive = window.setInterval(() => {
       if (!document.hidden) send();
@@ -237,6 +248,7 @@ export function useShareSelection(threadId: string | null, tag: string | null, e
     window.addEventListener("pagehide", onPageHide);
     return () => {
       live = false;
+      sendRef.current = null;
       window.clearTimeout(settle);
       window.clearInterval(keepalive);
       window.removeEventListener("pagehide", onPageHide);
@@ -247,5 +259,10 @@ export function useShareSelection(threadId: string | null, tag: string | null, e
       pendingClear.current = { threadId, timer };
     };
   }, [threadId, tag, enabled]);
+  // The server only holds nations for players it has a live connection with: a nation picked
+  // before that was there (or while it was lost) is asked for again as soon as it is.
+  useEffect(() => {
+    if (connected) sendRef.current?.();
+  }, [connected]);
   return enabled && hold && hold.tag === tag ? hold : null;
 }

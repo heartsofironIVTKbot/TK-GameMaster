@@ -40,8 +40,10 @@ import mapCapitalsData from "@/data/mapCapitals.json";
 import { boardDisplayName, canonicalName, classifyRegions, majorTagsFor, nationMatchKeys } from "@/data/nationCategories";
 import { NORMAL_WATER, landFill, paintNations } from "@/lib/nationColors";
 import { matchNations } from "@/lib/nationMatch";
+import { isDone, notYetSaved, slotsOf, withChange, type PendingChange } from "@/lib/pendingChange";
 import { reservationLookup } from "@/lib/reservationMatch";
 import { versionedMapUrl } from "@/lib/mapVersion";
+import { fetchLobby, parseLobby } from "./live/lobby";
 import { useLiveLobby, useShareSelection } from "./live/useLiveLobby";
 import { useCoopRequests } from "./live/useCoopRequests";
 import LiveSelectionLabels, { type LiveSelectionLabel } from "./live/LiveSelectionLabels";
@@ -83,7 +85,8 @@ interface MapViewerProps {
   /** Reports the deduped nation list (one per tag) upward for the roster, and the map file it is of. */
   onNationsChange?: (nations: RosterNation[], mapUrl: string) => void;
   /** Reports live lobby reservations upward for the roster drawer. */
-  onReservationsChange?: (reservations: LobbyReservation[]) => void;
+  /** `saved`: without the viewer's own click that is still being saved. */
+  onReservationsChange?: (reservations: LobbyReservation[], saved: LobbyReservation[]) => void;
   /** Reports the active lobby's host lock state (Locked Nations section). */
   onGameLockChange?: (lock: LobbyGameLock | null) => void;
   /** This game's reservations and locks have arrived (the page's loading screen waits for them). */
@@ -170,8 +173,17 @@ const HOVER_DEBOUNCE_MS = 100;
 const RESERVATION_POLL_MS = 8000;
 /** The first lobby didn't come: ask again after this long, plus up to as much again so that not everyone asks at once. */
 const FIRST_LOBBY_RETRY_MS = 2000;
-/** A lobby request that hangs this long counts as lost. */
-const LOBBY_TIMEOUT_MS = 15_000;
+/** The live connection waits this long at most for the first lobby (then it brings one itself). */
+const FIRST_LOBBY_HEAD_START_MS = 3000;
+/** A reservation that hangs this long counts as lost: longer than the server ever takes, also when the
+ * player waits in line for a busy game up to three times, so its own answer comes first. */
+const SAVE_TIMEOUT_MS = 120_000;
+/** A double click ends within this: until then the next button doesn't take over from the one just clicked. */
+const DOUBLE_CLICK_MS = 500;
+/** After a refusal the map looks at the lobby again, but the player doesn't wait longer than this for it. */
+const LOST_ANSWER_MS = 3000;
+/** After a save the live connection brings the new lobby within this. If it doesn't, the map asks for it. */
+const PUSH_MS = 400;
 /** The map's drawing didn't come: how long to wait before each further try. */
 const MAP_RETRY_MS = [1500, 4000];
 /** With live updates on (they also reconnect by themselves when they go quiet). */
@@ -785,94 +797,6 @@ export function buildRosterNations(
   });
 }
 
-type LobbyReply =
-  | { unchanged: true; version: string }
-  | {
-      unchanged: false;
-      version: string | null;
-      reservations: LobbyReservation[];
-      lock: LobbyGameLock | null;
-    };
-
-/** A lobby payload (GET /api/reserve, or pushed by /api/live) → map state. */
-function parseLobby(raw: unknown): LobbyReply | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const result = raw as {
-    unchanged?: boolean;
-    version?: string;
-    reservations?: LobbyReservation[];
-    game?: {
-      lockdown?: boolean;
-      locked_regions?: string[];
-      vip_open_regions?: string[];
-      nation_layout?: LobbyGameLock["nation_layout"];
-      nation_colors?: LobbyGameLock["nation_colors"];
-      water?: string | null;
-      note?: string | null;
-      layout_disabled_nations?: string[];
-      draft?: LobbyGameLock["draft"];
-      ironlegion?: LobbyGameLock["ironlegion"];
-      casino?: boolean;
-      co_hosts?: string[];
-      casino_rooms?: string[];
-      casino_nation_roll?: boolean;
-      casino_secrets?: boolean;
-      sealed_players?: LobbyReservation[];
-    } | null;
-  };
-  if (result.unchanged && result.version) return { unchanged: true, version: result.version };
-  const game = result.game ?? null;
-  return {
-    unchanged: false,
-    version: result.version ?? null,
-    reservations: Array.isArray(result.reservations) ? result.reservations : [],
-    lock: game
-      ? {
-          lockdown: Boolean(game.lockdown),
-          locked_regions: Array.isArray(game.locked_regions)
-            ? game.locked_regions
-            : [],
-          vip_open_regions: Array.isArray(game.vip_open_regions) ? game.vip_open_regions : [],
-          nation_layout: Array.isArray(game.nation_layout) ? game.nation_layout : null,
-          nation_colors: game.nation_colors ?? null,
-          water: game.water ?? null,
-          note: game.note ?? null,
-          hidden_nations: Array.isArray(game.layout_disabled_nations)
-            ? game.layout_disabled_nations
-            : [],
-          draft: game.draft ?? null,
-          ironlegion: game.ironlegion ?? null,
-          casino: Boolean(game.casino),
-          co_hosts: Array.isArray(game.co_hosts) ? game.co_hosts.map(String) : [],
-          casino_rooms: Array.isArray(game.casino_rooms) ? game.casino_rooms.map(String) : [],
-          casino_nation_roll: game.casino_nation_roll !== false,
-          casino_secrets: Boolean(game.casino_secrets),
-          sealed_players: Array.isArray(game.sealed_players) ? game.sealed_players : null,
-        }
-      : null,
-  };
-}
-
-/**
- * Fetch a lobby's reservations + host lock state; null on any failure.
- * `known` is the version from the previous response: while the lobby is
- * unchanged the server answers `{ unchanged: true }` without rebuilding it.
- */
-async function fetchReservations(
-  threadId: string,
-  known: string | null = null,
-): Promise<LobbyReply | null> {
-  try {
-    const params = new URLSearchParams({ thread_id: threadId });
-    if (known) params.set("known", known);
-    const response = await fetch(`/api/reserve?${params}`, { cache: "no-store", signal: AbortSignal.timeout(LOBBY_TIMEOUT_MS) });
-    if (!response.ok) return null;
-    return parseLobby(await response.json());
-  } catch {
-    return null;
-  }
-}
-
 function sameReservations(
   a: readonly LobbyReservation[],
   b: readonly LobbyReservation[],
@@ -955,7 +879,8 @@ export default function MapViewer({
   // Reservation state (the selected nation itself is hoisted to the page;
   // the authenticated user is too, so /api/auth/me is fetched once in the
   // page and shared with the roster drawer).
-  const [reserving, setReserving] = useState(false);
+  /** The viewer's own click, shown right away while the server saves it. */
+  const [pending, setPending] = useState<PendingChange | null>(null);
   /** "Do you want to switch from A to B?" for a player who already has a nation. */
   const [switchAsk, setSwitchAsk] = useState<{ from: string; to: string } | null>(null);
   /** Casino games: the Emergency Unreserve pop-up (kept open after the board changes). */
@@ -964,6 +889,8 @@ export default function MapViewer({
     kind: "success" | "error";
     text: string;
   } | null>(null);
+  /** At the top of the map for a few seconds: how a co-op request went, or a reservation the viewer no longer looks at. */
+  const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [lobbyState, setLobbyState] = useState<{
     threadId: string;
     reservations: LobbyReservation[];
@@ -1070,6 +997,9 @@ export default function MapViewer({
       reservations: LobbyReservation[],
       lock: LobbyGameLock | null,
     ) => {
+      lastLobbyRef.current = { threadId, reservations };
+      const click = clickRef.current;
+      if (click?.change.threadId === threadId && !notYetSaved(reservations, click.change)) click.shown();
       setLobbyState((current) =>
         current?.threadId === threadId &&
         sameReservations(current.reservations, reservations) &&
@@ -1093,6 +1023,10 @@ export default function MapViewer({
     [],
   );
 
+  // The viewer's click: `shown` once the server's lobby has it.
+  const clickRef = useRef<{ change: PendingChange; shown: () => void } | null>(null);
+  /** The lobby as it last came. */
+  const lastLobbyRef = useRef<{ threadId: string; reservations: LobbyReservation[] } | null>(null);
   // The lobby version this viewer already shows (sent with every poll, so an
   // unchanged lobby costs the server one cheap shared lookup).
   const lobbyVersionRef = useRef<{ threadId: string; version: string } | null>(null);
@@ -1101,11 +1035,16 @@ export default function MapViewer({
   useEffect(() => {
     selectedThreadRef.current = selectedThread;
   }, [selectedThread]);
+  /** How many lobbies the live connection has brought. */
+  const pushesRef = useRef(0);
   const loadLobby = useCallback(
     async (threadId: string): Promise<boolean> => {
       const known = lobbyVersionRef.current?.threadId === threadId ? lobbyVersionRef.current.version : null;
-      const fetched = await fetchReservations(threadId, known);
+      const pushes = pushesRef.current;
+      const fetched = await fetchLobby(threadId, known);
       if (!fetched || threadId !== selectedThreadRef.current) return false;
+      // The live connection brought one in the meantime, and brings any newer one: this can only be older.
+      if (pushes !== pushesRef.current) return true;
       if (fetched.unchanged) return true;
       lobbyVersionRef.current = fetched.version ? { threadId, version: fetched.version } : null;
       applyReservations(threadId, fetched.reservations, fetched.lock);
@@ -1129,6 +1068,7 @@ export default function MapViewer({
         if (lobbyVersionRef.current?.threadId === threadId) lobbyVersionRef.current = { threadId, version: parsed.version };
         return;
       }
+      pushesRef.current += 1;
       lobbyVersionRef.current = parsed.version ? { threadId, version: parsed.version } : null;
       applyReservations(threadId, parsed.reservations, parsed.lock);
     },
@@ -1138,7 +1078,9 @@ export default function MapViewer({
     () => (lobbyVersionRef.current?.threadId === selectedThreadRef.current ? lobbyVersionRef.current.version : null),
     [],
   );
-  const live = useLiveLobby(selectedThread || null, handleLivePayload, knownLobbyVersion);
+  // It starts once the first lobby is here, so it doesn't send the same one again.
+  const [liveThread, setLiveThread] = useState<string | null>(null);
+  const live = useLiveLobby(selectedThread && liveThread === selectedThread ? selectedThread : null, handleLivePayload, knownLobbyVersion);
 
   /** Nation under a viewport point (the base path the pointer is over). */
   const nationAtPoint = useCallback((x: number, y: number): NationFeatureProps | null => {
@@ -1173,8 +1115,13 @@ export default function MapViewer({
     if (!selectedThread) return undefined;
     let cancelled = false;
     let timer: number | undefined;
+    const goLive = () => {
+      if (!cancelled) setLiveThread(selectedThread);
+    };
+    const headStart = window.setTimeout(goLive, FIRST_LOBBY_HEAD_START_MS);
     const load = async () => {
       const loaded = await loadLobby(selectedThread);
+      goLive();
       // Never came, over the live connection neither: the page still waits for it.
       if (loaded || cancelled || lobbyVersionRef.current?.threadId === selectedThread) return;
       timer = window.setTimeout(() => void load(), FIRST_LOBBY_RETRY_MS * (1 + Math.random()));
@@ -1187,6 +1134,7 @@ export default function MapViewer({
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      window.clearTimeout(headStart);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [selectedThread, loadLobby, reservationsNonce]);
@@ -1251,85 +1199,15 @@ export default function MapViewer({
     [clearHoverTimer, onSelectNation],
   );
 
-  const handleReserve = useCallback(async (switching = false) => {
-    if (!selected?.slot_key || !selectedThread) return;
-    const slotKey = selected.slot_key;
-    setReserving(true);
-    setReserveMessage(null);
-    try {
-      const response = await fetch("/api/reserve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          thread_id: selectedThread,
-          slot_key: slotKey,
-          tag: selected.tag,
-          ...(switching ? { switch: true } : {}),
-        }),
-      });
-      const result = (await response.json().catch(() => null)) as {
-        error?: string;
-        ok?: boolean;
-      } | null;
-      if (response.ok) {
-        setReserveMessage({
-          kind: "success",
-          text: switching ? `Switched to ${slotKey}!` : `Reserved ${slotKey}!`,
-        });
-        await refreshLobbyReservations();
-      } else {
-        setReserveMessage({
-          kind: "error",
-          text: result?.error ?? `Reservation failed (HTTP ${response.status})`,
-        });
-        // A lost race means someone else just took it: show the lock now.
-        if (response.status === 409) await refreshLobbyReservations();
-      }
-    } catch {
-      setReserveMessage({ kind: "error", text: "Network error — try again." });
-    } finally {
-      setReserving(false);
-    }
-  }, [selected, selectedThread, refreshLobbyReservations]);
-
-  const handleUnreserve = useCallback(async () => {
-    if (!selectedThread) return;
-    setReserving(true);
-    setReserveMessage(null);
-    try {
-      const response = await fetch("/api/reserve", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ thread_id: selectedThread }),
-      });
-      const result = (await response.json().catch(() => null)) as {
-        error?: string;
-        ok?: boolean;
-      } | null;
-      if (response.ok) {
-        setReserveMessage({
-          kind: "success",
-          text: "Reservation removed.",
-        });
-        await refreshLobbyReservations();
-      } else {
-        setReserveMessage({
-          kind: "error",
-          text: result?.error ?? `Unreserve failed (HTTP ${response.status})`,
-        });
-      }
-    } catch {
-      setReserveMessage({ kind: "error", text: "Network error — try again." });
-    } finally {
-      setReserving(false);
-    }
-  }, [selectedThread, refreshLobbyReservations]);
-
-  const lobbyReservations = useMemo(
+  /** The lobby as the server last sent it. */
+  const savedReservations = useMemo(
     () =>
       lobbyState?.threadId === selectedThread ? lobbyState.reservations : [],
     [lobbyState, selectedThread],
   );
+  /** This game's click that is still being saved. */
+  const saving = pending?.threadId === selectedThread ? pending : null;
+  const lobbyReservations = useMemo(() => (saving ? withChange(savedReservations, saving) : savedReservations), [savedReservations, saving]);
   const lobbyLock = useMemo(
     () => (lobbyState?.threadId === selectedThread ? lobbyState.lock : null),
     [lobbyState, selectedThread],
@@ -1348,6 +1226,62 @@ export default function MapViewer({
     [lobbyReservations, authUser],
   );
 
+  const selectedTagRef = useRef<string | null>(null);
+  useEffect(() => {
+    selectedTagRef.current = selected?.tag ?? null;
+  }, [selected]);
+  /** Show a click at once, save it, and stay with what the server says. */
+  const saveChange = useCallback(
+    async (change: PendingChange, request: { method: "POST" | "DELETE"; body: Record<string, unknown> }, words: { done: string; refused: string; about: string }) => {
+      const { threadId } = change;
+      const clickedAt = Date.now();
+      const lookingAt = selectedTagRef.current;
+      const shown = new Promise<void>((resolve) => {
+        clickRef.current = { change, shown: resolve };
+      });
+      setPending(change);
+      setReserveMessage(null);
+      let refused: string | null = null;
+      try {
+        const response = await fetch("/api/reserve", {
+          method: request.method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ thread_id: threadId, ...request.body }),
+          signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
+        });
+        const result = (await response.json().catch(() => null)) as { error?: string } | null;
+        if (!response.ok) refused = result?.error ?? `${words.refused} (HTTP ${response.status})`;
+      } catch {
+        refused = "Network error — try again.";
+      }
+      if (refused !== null) {
+        // Someone else may just have taken it, or it was saved and only the answer got lost
+        // (browsers then ask again by themselves): the lobby tells.
+        await Promise.race([loadLobby(threadId), pause(LOST_ANSWER_MS)]);
+        const lobby = lastLobbyRef.current;
+        if (lobby?.threadId === threadId && isDone(lobby.reservations, change)) refused = null;
+      } else {
+        const rest = pause(Math.max(0, clickedAt + DOUBLE_CLICK_MS - Date.now()));
+        const came = await Promise.race([shown.then(() => true), pause(PUSH_MS).then(() => false)]);
+        for (let attempt = 0; !came && attempt < 3 && selectedThreadRef.current === threadId; attempt += 1) {
+          if (await loadLobby(threadId)) break;
+          await pause(1500);
+        }
+        await rest;
+      }
+      setPending((current) => (current === change ? null : current));
+      if (refused === null) {
+        if (selectedThreadRef.current === threadId) setReserveMessage({ kind: "success", text: words.done });
+      } else if (selectedThreadRef.current === threadId && lookingAt !== null && selectedTagRef.current === lookingAt) {
+        setReserveMessage({ kind: "error", text: refused });
+      } else {
+        // They have moved on to another nation meanwhile: tell them where they'll see it.
+        setNotice({ kind: "error", text: `${words.about}: ${refused}` });
+      }
+    },
+    [loadLobby],
+  );
+
   // Report the deduped nation list upward once per map load — the page's
   // reservation roster renders one row per nation. The geographic region is
   // computed from each nation's centroid (choosing the CENTER world copy:
@@ -1361,8 +1295,8 @@ export default function MapViewer({
 
   // Report live reservations upward for the roster drawer.
   useEffect(() => {
-    onReservationsChange?.(lobbyReservations);
-  }, [lobbyReservations, onReservationsChange]);
+    onReservationsChange?.(lobbyReservations, savedReservations);
+  }, [lobbyReservations, savedReservations, onReservationsChange]);
 
   // Report the active lobby's host lock state (Locked Nations section).
   useEffect(() => {
@@ -1483,12 +1417,11 @@ export default function MapViewer({
   // Co-op requests (lib/coopRequests.ts): ask to co-op a major someone holds,
   // or answer the requests for your own major. Polled only while it matters.
   const viewerHoldsMajor = selfTags.some((tag) => majorTagsFor(scenarioId).has(tag));
-  const [coopNotice, setCoopNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const coop = useCoopRequests(browse ? null : selectedThread || null, {
     loggedIn: Boolean(authUser),
     watch: viewerHoldsMajor,
     onOutcome: ({ status, nation }) =>
-      setCoopNotice(
+      setNotice(
         status === "approved"
           ? { kind: "success", text: `Accepted: you're on the ${nation} co-op.` }
           : {
@@ -1504,10 +1437,10 @@ export default function MapViewer({
     onRosterChanged: () => void refreshLobbyReservations(),
   });
   useEffect(() => {
-    if (!coopNotice) return undefined;
-    const timer = window.setTimeout(() => setCoopNotice(null), 8000);
+    if (!notice) return undefined;
+    const timer = window.setTimeout(() => setNotice(null), 8000);
     return () => window.clearTimeout(timer);
-  }, [coopNotice]);
+  }, [notice]);
   const coopIncoming = coop.incoming[0] ?? null;
   // Your own major: its co-op players, whom you can take off yourself.
   const myCoops = selectionKind === "self" && selected ? reservationsOf.coops(selected) : [];
@@ -1575,14 +1508,16 @@ export default function MapViewer({
     pendingFree && selected
       ? liveSelections.find((entry) => entry.tag === selected.tag && entry.user_id !== authUser?.discord_id) ?? null
       : null;
-  const sharedTag =
+  const pickedTag =
     !browse && pendingFree && selected && !dropTag && !gameStarted && !lobbyLock?.draft && !otherHold && !viewerHasNation
       ? selected.tag
       : null;
-  const ownHold = useShareSelection(selectedThread || null, sharedTag, Boolean(authUser));
+  // While a click is being saved the server keeps holding what it held: letting go now would let someone else in between.
+  const sharedTag = saving ? saving.held : pickedTag;
+  const ownHold = useShareSelection(selectedThread || null, sharedTag, Boolean(authUser), liveConnected);
   // A clock for the countdowns, ticking only while one is on screen.
   const [clock, setClock] = useState(() => Date.now());
-  const timed = Boolean((ownHold && ownHold.status !== "refused") || otherHold);
+  const timed = !saving && Boolean((ownHold && ownHold.status !== "refused") || otherHold);
   const ownHoldRef = useRef(ownHold);
   const onSelectRef = useRef(onSelectNation);
   useEffect(() => {
@@ -1604,8 +1539,13 @@ export default function MapViewer({
         setReserveMessage({ kind: "error", text: "Time's up: the nation is free for others to pick now." });
       }
     };
+    // The clock stood still until now: right from the first moment, not only after the first tick.
+    const first = window.setTimeout(tick, 0);
     const timer = window.setInterval(tick, 250);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(timer);
+    };
   }, [timed]);
   const secondsLeft = (until: number) => Math.max(0, Math.ceil((until - clock) / 1000));
   const blockedBy =
@@ -1615,6 +1555,47 @@ export default function MapViewer({
         ? { name: otherHold.name, until: otherHold.until }
         : null;
 
+  const handleReserve = (switching = false) => {
+    if (!selected?.slot_key || !selectedThread || !authUser || saving) return;
+    const slot = selected.slot_key;
+    const userId = authUser.discord_id;
+    void saveChange(
+      {
+        threadId: selectedThread,
+        kind: switching ? "switch" : "reserve",
+        userId,
+        from: slotsOf(savedReservations, userId),
+        to: {
+          nation: selected,
+          entry: {
+            ...(mySlot ?? {
+              username: authUser.username,
+              ingame_nickname: authUser.ingame_nickname ?? null,
+              avatar_url: authUser.avatar ? `https://cdn.discordapp.com/avatars/${userId}/${authUser.avatar}.png?size=128` : null,
+            }),
+            slot_key: slot,
+            user_id: userId,
+          },
+        },
+        held: sharedTag,
+      },
+      { method: "POST", body: { slot_key: slot, tag: selected.tag, ...(switching ? { switch: true } : {}) } },
+      {
+        done: switching ? `Switched to ${slot}!` : `Reserved ${slot}!`,
+        refused: "Reservation failed",
+        about: `Couldn't reserve ${boardDisplayName(scenarioId, selected.tag, selected.name)}`,
+      },
+    );
+  };
+  const handleUnreserve = () => {
+    if (!selectedThread || !authUser || saving) return;
+    const userId = authUser.discord_id;
+    void saveChange(
+      { threadId: selectedThread, kind: "leave", userId, from: slotsOf(savedReservations, userId), to: null, held: null },
+      { method: "DELETE", body: {} },
+      { done: "Reservation removed.", refused: "Unreserve failed", about: "Couldn't leave your nation" },
+    );
+  };
 
   const highlightState = useMemo<HighlightState>(
     () => ({
@@ -1828,14 +1809,14 @@ export default function MapViewer({
             {coop.answer.state.phase === "error" && <p className="mt-2 text-xs text-rose-300">{coop.answer.state.message}</p>}
           </div>
         ) : (
-          coopNotice && (
+          notice && (
             <p
               role="status"
               className={`gm-plate absolute left-1/2 top-[76px] z-[1300] w-max max-w-[92vw] -translate-x-1/2 bg-ink-950 px-4 py-2 text-sm font-semibold ${
-                coopNotice.kind === "success" ? "text-emerald-300" : "text-rose-300"
+                notice.kind === "success" ? "text-emerald-300" : "text-rose-300"
               }`}
             >
-              {coopNotice.text}
+              {notice.text}
             </p>
           )
         )}
@@ -1987,7 +1968,7 @@ export default function MapViewer({
                   type="button"
                   onClick={() => {
                     setSwitchAsk(null);
-                    void handleReserve(true);
+                    handleReserve(true);
                   }}
                   className="gm-btn gm-btn-primary min-h-10 w-full whitespace-normal px-4 py-2 text-center leading-snug"
                 >
@@ -2051,7 +2032,20 @@ export default function MapViewer({
             )}
           </div>
         )}
-        {selected && selectionKind && lobbyLock?.casino && !sealedPlayers && !lobbyLock?.draft && !gameRunning && !nationLockTool && !browse && (
+        {/* A click being saved: the map shows it already, the next button comes when it's done. */}
+        {selected && saving && !gameRunning && !nationLockTool && !browse && (
+          <div data-tour="map.reserve" className="absolute inset-x-4 bottom-5 z-[1010] flex flex-col items-center gap-2 sm:inset-x-auto sm:bottom-7 sm:left-1/2 sm:-translate-x-1/2">
+            <button
+              type="button"
+              disabled
+              aria-live="polite"
+              className="gm-btn gm-btn-secondary h-14 w-full cursor-default bg-ink-950 px-10 font-display text-2xl font-extrabold uppercase tracking-[0.03em] text-ink-300 [--cut:12px] disabled:opacity-100 sm:w-auto"
+            >
+              {saving.kind === "leave" ? "Leaving…" : saving.kind === "switch" ? "Switching…" : "Saving…"}
+            </button>
+          </div>
+        )}
+        {selected && selectionKind && !saving && lobbyLock?.casino && !sealedPlayers && !lobbyLock?.draft && !gameRunning && !nationLockTool && !browse && (
           <div data-tour="map.casino" className="absolute inset-x-4 bottom-5 z-[1010] flex flex-col items-center gap-2 sm:inset-x-auto sm:bottom-7 sm:left-1/2 sm:-translate-x-1/2">
             <p className="gm-plate bg-ink-950 px-4 py-2 text-center text-xs font-semibold text-ink-200">
               Casino game: players roll their nation at the Casino.
@@ -2131,10 +2125,9 @@ export default function MapViewer({
                 <button
                   type="button"
                   className="gm-btn gm-btn-danger h-10 w-full bg-ink-950 px-6 text-sm sm:w-auto"
-                  disabled={reserving}
                   onClick={handleUnreserve}
                 >
-                  {reserving ? "Leaving…" : "Leave co-op"}
+                  Leave co-op
                 </button>
               </>
             ) : (
@@ -2204,7 +2197,7 @@ export default function MapViewer({
             )}
           </div>
         )}
-        {selected && selectionKind && !lobbyLock?.draft && !lobbyLock?.casino && !gameRunning && !nationLockTool && !browse && (
+        {selected && selectionKind && !saving && !lobbyLock?.draft && !lobbyLock?.casino && !gameRunning && !nationLockTool && !browse && (
           <div data-tour="map.reserve" className="absolute inset-x-4 bottom-5 z-[1010] flex flex-col items-center gap-2 sm:inset-x-auto sm:bottom-7 sm:left-1/2 sm:-translate-x-1/2">
             {selectedLocked && (
               <button
@@ -2262,11 +2255,11 @@ export default function MapViewer({
               (authUser ? (
                 <>
                   <ReserveGlow>
-                    <button type="button" className={RESERVE_BUTTON} disabled={!selectedThread || reserving} onClick={() => void handleReserve()}>
-                      {reserving ? "Reserving…" : "Reserve nation"}
+                    <button type="button" className={RESERVE_BUTTON} disabled={!selectedThread} onClick={() => handleReserve()}>
+                      Reserve nation
                     </button>
                   </ReserveGlow>
-                  {ownHold?.status === "holding" && !reserving && (
+                  {ownHold?.status === "holding" && (
                     <div className="gm-plate max-w-[340px] bg-ink-950 px-3 py-1.5 text-center text-xs text-ink-300">
                       <p role="timer" aria-live="off">
                         You have <b className="tabular-nums text-yellow-200">{secondsLeft(ownHold.until)}</b>{" "}
@@ -2292,10 +2285,9 @@ export default function MapViewer({
               <button
                 type="button"
                 className="gm-btn gm-btn-danger h-14 w-full bg-ink-950 px-10 font-display text-2xl font-extrabold uppercase tracking-[0.03em] [--cut:12px] sm:w-auto"
-                disabled={reserving}
                 onClick={handleUnreserve}
               >
-                {reserving ? "Unreserving…" : "Unreserve nation"}
+                Unreserve nation
               </button>
             )}
             {myCoops.length > 0 && selectedThread && (
@@ -2365,10 +2357,9 @@ export default function MapViewer({
                 <button
                   type="button"
                   className="gm-btn gm-btn-danger h-12 w-full bg-ink-950 px-8 font-display text-xl font-extrabold uppercase tracking-[0.03em] sm:w-auto"
-                  disabled={reserving}
                   onClick={handleUnreserve}
                 >
-                  {reserving ? "Leaving…" : "Leave co-op"}
+                  Leave co-op
                 </button>
               </>
             )}
@@ -2384,11 +2375,11 @@ export default function MapViewer({
             {pendingFree && viewerHasNation && mySlot && !blockedBy && (
               <button
                 type="button"
-                disabled={!selectedThread || reserving}
+                disabled={!selectedThread}
                 onClick={() => setSwitchAsk({ from: prettySlot(String(mySlot.slot_key)), to: boardDisplayName(scenarioId, selected.tag, selected.name) })}
                 className="gm-btn gm-btn-secondary h-12 w-full bg-ink-950 px-6 text-ink-200 sm:w-auto"
               >
-                {reserving ? "Switching…" : `Switch to ${boardDisplayName(scenarioId, selected.tag, selected.name)}`}
+                Switch to {boardDisplayName(scenarioId, selected.tag, selected.name)}
               </button>
             )}
             {pendingFree && viewerHasNation && blockedBy && (
@@ -2456,6 +2447,8 @@ export default function MapViewer({
     </div>
   );
 }
+
+const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
 /** A game's own map with this nation picked. These links load the page anew:
  * Next keeps a page left behind as it was, with the game it showed then. */

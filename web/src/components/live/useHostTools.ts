@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { askHostStatus } from "@/components/site/whoAmI";
 import type {
   HostStatusResponse,
   CasinoGrantPayload,
@@ -60,8 +61,7 @@ export function useHostTools(onRosterChanged: () => void) {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/schedule/me", { cache: "no-store" })
-      .then((response) => response.json() as Promise<HostStatusResponse>)
+    askHostStatus()
       .then((status) => {
         if (cancelled) return;
         setHostStatus(status);

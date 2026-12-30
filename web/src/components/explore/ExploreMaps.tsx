@@ -6,6 +6,7 @@ import ReservationDrawer from "@/components/ReservationDrawer";
 import { useTutorialFacts } from "@/components/tutorial/TutorialProvider";
 import { DEFAULT_SCENARIO, scenarioIdOf, scenarioOf } from "@/data/scenarioData";
 import type { AuthUser, GameLobby, LobbyGameLock, LobbyReservation, NationFeatureProps, RosterNation } from "@/lib/types";
+import { askMe } from "@/components/site/whoAmI";
 import ExploreBar from "./ExploreBar";
 import { addressOf, isClosed, readAddress, viewsOf, type View } from "./views";
 
@@ -53,9 +54,8 @@ export default function ExploreMaps() {
       .catch(() => {
         if (!gone) setAnnounced({ status: "refused", reason: "other", message: "The announced games couldn't be loaded." });
       });
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((me: { authenticated?: boolean; user?: AuthUser } | null) => {
+    askMe()
+      .then((me) => {
         if (!gone && me?.authenticated && me.user) setAuthUser(me.user);
       })
       .catch(() => {});

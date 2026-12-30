@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { askHostStatus, askMe } from "./whoAmI";
 
 /**
  * Who is looking at the site, for the shared menu: logged in or not, their
@@ -26,12 +27,8 @@ let pending: Promise<Viewer> | null = null;
 
 async function loadViewer(): Promise<Viewer> {
   const [me, host] = await Promise.all([
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
-      .catch(() => null) as Promise<{ authenticated?: boolean; system_admin?: boolean; user?: { discord_id: string; username: string; avatar: string | null; ingame_nickname?: string | null } } | null>,
-    fetch("/api/schedule/me", { cache: "no-store" })
-      .then((response) => response.json())
-      .catch(() => null) as Promise<{ status?: string; host?: { discord_id: string; username: string; display_name: string | null; avatar: string | null; is_staff: boolean; demo: boolean } } | null>,
+    askMe().catch(() => null),
+    askHostStatus().catch(() => null),
   ]);
   const user = me?.authenticated ? me.user : undefined;
   const hostProfile = host?.status === "ok" ? host.host : undefined;

@@ -15,6 +15,7 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 import SiteHeader from "@/components/site/SiteHeader";
 import type { SitePage } from "@/components/site/SiteMenu";
+import { askHostStatus } from "@/components/site/whoAmI";
 import type { HostProfile, HostStatusResponse } from "@/lib/scheduleTypes";
 import { Spinner } from "./ui";
 
@@ -70,8 +71,7 @@ export default function HostGate({
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/schedule/me", { cache: "no-store" })
-      .then((response) => response.json() as Promise<HostStatusResponse>)
+    askHostStatus()
       .then((result) => {
         if (!cancelled) setStatus(result);
       })
