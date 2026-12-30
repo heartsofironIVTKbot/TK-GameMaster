@@ -9,6 +9,7 @@ import {
   GAME_COLUMNS,
   GAME_FINISHED_AT_SQL,
   GAME_OPEN_SQL,
+  loadRawGame,
   rawGames,
   stableId,
   type GameRow,
@@ -151,11 +152,14 @@ async function loadRaws(guildId: string): Promise<RawAttendanceGame[]> {
   if (isSchedulerDemo()) return guildId === HOME_GUILD_ID ? demoControlRaw() : [];
   // Every open game (announced, starting, running) first, then the ones that
   // ended or were cancelled in the last two days — by the games' own times.
+  // One that wasn't saved since then can't have ended since then, so it isn't
+  // even opened (an hour's room for clocks that differ).
+  const since = Math.floor(Date.now() / 1000) - RECENT_SEC;
   const [rows] = await getPool().query<GameRow[]>(
     `SELECT ${GAME_COLUMNS} FROM games
-     WHERE guild_id = ? AND (${GAME_OPEN_SQL} OR ${GAME_FINISHED_AT_SQL} >= ?)
+     WHERE guild_id = ? AND (${GAME_OPEN_SQL} OR (updated_at >= FROM_UNIXTIME(?) AND ${GAME_FINISHED_AT_SQL} >= ?))
      ORDER BY ${GAME_OPEN_SQL} DESC, ${GAME_ACTIVITY_SQL} DESC LIMIT 60`,
-    [guildId, Math.floor(Date.now() / 1000) - RECENT_SEC],
+    [guildId, since - 3600, since],
   );
   return rawGames(rows);
 }
@@ -185,15 +189,7 @@ export async function loadRaw(gameId: string, guildId: string): Promise<RawAtten
     if (guildId !== HOME_GUILD_ID) return null;
     return demoControlRaw().find((raw) => keysOf(raw).includes(gameId)) ?? null;
   }
-  const [rows] = await getPool().query<GameRow[]>(
-    `SELECT ${GAME_COLUMNS} FROM games
-     WHERE guild_id = ? AND (thread_id = ?
-        OR JSON_UNQUOTE(JSON_EXTRACT(game_data, '$.lobby_thread_id')) = ?
-        OR JSON_UNQUOTE(JSON_EXTRACT(game_data, '$.original_thread_id')) = ?)
-     ORDER BY (thread_id = ?) DESC LIMIT 1`,
-    [guildId, gameId, gameId, gameId, gameId],
-  );
-  return (await rawGames(rows))[0] ?? null;
+  return loadRawGame(gameId, guildId);
 }
 
 /** One game with its roster, start readiness and what the viewer may do. */

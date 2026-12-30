@@ -1,6 +1,7 @@
 import type { RowDataPacket } from "mysql2";
 import { HOME_GUILD_ID, currentGuildId } from "@/lib/currentGuild";
 import { getPool } from "@/lib/db";
+import { findGame } from "@/lib/gameIds";
 import { lookupMembers } from "@/lib/memberDirectory";
 import { prettySlot } from "@/lib/playerProfile";
 import { isSchedulerDemo } from "@/lib/scheduleStore";
@@ -59,38 +60,28 @@ export interface RawAttendanceEvent {
  * them as strings. Only touches numbers outside string literals.
  */
 export function parseBigJson(text: string): unknown {
+  // Jumps from string to string and number to number: a game can be hundreds
+  // of kilobytes, and the whole site waits while this runs.
+  const stops = /"|-?\d[\d.eE+-]*/g;
   let out = "";
-  let inString = false;
-  let escaped = false;
-  let i = 0;
-  while (i < text.length) {
-    const ch = text[i];
-    if (inString) {
-      out += ch;
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      i += 1;
-      continue;
+  let copied = 0;
+  for (let stop = stops.exec(text); stop; stop = stops.exec(text)) {
+    if (stop[0] === '"') {
+      let end = stop.index;
+      let escapes: number;
+      do {
+        end = text.indexOf('"', end + 1);
+        if (end === -1) return JSON.parse(text); // cut off: fails as it should
+        escapes = 0;
+        while (text[end - 1 - escapes] === "\\") escapes += 1;
+      } while (escapes % 2 === 1);
+      stops.lastIndex = end + 1;
+    } else if (stop[0].length >= 16 && /^-?\d{16,}$/.test(stop[0])) {
+      out += `${text.slice(copied, stop.index)}"${stop[0]}"`;
+      copied = stops.lastIndex;
     }
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      i += 1;
-      continue;
-    }
-    if ((ch >= "0" && ch <= "9") || ch === "-") {
-      let j = i + 1;
-      while (j < text.length && /[0-9.eE+-]/.test(text[j])) j += 1;
-      const token = text.slice(i, j);
-      out += /^-?\d{16,}$/.test(token) ? `"${token}"` : token;
-      i = j;
-      continue;
-    }
-    out += ch;
-    i += 1;
   }
-  return JSON.parse(out);
+  return JSON.parse(copied === 0 ? text : out + text.slice(copied));
 }
 
 const obj = (value: unknown): Record<string, unknown> =>
@@ -409,6 +400,18 @@ export const GAME_OPEN_SQL = `(status IS NULL OR status NOT IN ('ended', 'cancel
 export const GAME_COLUMNS = `thread_id, mode, status, thread_name, CAST(host_id AS CHAR) AS host_id,
   CAST(guild_id AS CHAR) AS guild_id, start_timestamp, CAST(game_data AS CHAR) AS game_data_text`;
 
+/** What compute() and idsToName() read of a game: all the list needs of it. */
+const SUMMARY_FIELDS = [
+  "lobby_thread_id", "original_thread_id", "snapshot_done", "snapshot_interval_minutes", "game_started_at",
+  "logging_mode", "presence_snapshots", "presence_hit_counts", "present_ids", "confirmed_ids", "declined_ids",
+  "dropped_out", "drop_reasons", "late_join_nations", "applied_warns", "attendance_overrides",
+  "attendance_penalties", "attendance_vip_ids", "attendance_log_suggestions", "attendance_live_check",
+];
+const SUMMARY_COLUMNS = GAME_COLUMNS.replace(
+  "CAST(game_data AS CHAR)",
+  `CAST(JSON_OBJECT(${SUMMARY_FIELDS.map((field) => `'${field}', JSON_EXTRACT(game_data, '$.${field}')`).join(", ")}) AS CHAR)`,
+);
+
 function parseData(text: string | null): Record<string, unknown> {
   if (!text) return {};
   try {
@@ -438,6 +441,14 @@ export async function rawGames(rows: GameRow[]): Promise<RawAttendanceGame[]> {
       slots.filter((slot) => String(slot.thread_id) === String(row.thread_id)).map((slot) => [slot.slot_key, String(slot.user_id)]),
     ),
   }));
+}
+
+/** One game on a server, by its id or the one it had before it was moved. */
+export function loadRawGame(gameId: string, guildId: string): Promise<RawAttendanceGame | null> {
+  return findGame(gameId, async (key) => {
+    const [rows] = await getPool().query<GameRow[]>(`SELECT ${GAME_COLUMNS} FROM games WHERE thread_id = ? AND guild_id = ?`, [key, guildId]);
+    return (await rawGames(rows))[0] ?? null;
+  });
 }
 
 async function attendanceEvents(gameId: string): Promise<RawAttendanceEvent[]> {
@@ -476,13 +487,21 @@ export async function listAttendanceGames(guildId?: string): Promise<AttendanceG
             .filter((game) => game.status !== "cancelled")
         : [];
   } else {
-    const [rows] = await getPool().query<GameRow[]>(
-      `SELECT ${GAME_COLUMNS} FROM games
-       WHERE guild_id = ? AND game_started = 1 AND (status IS NULL OR status <> 'cancelled')
-       ORDER BY ${GAME_OPEN_SQL} DESC, ${GAME_ACTIVITY_SQL} DESC LIMIT 40`,
+    // Which games first, then what the list shows of those: a game holds a lot
+    // more. NO_MERGE: each game's time is worked out once; sorting by the
+    // formula itself opens the games over and over (15 times slower).
+    const [newest] = await getPool().query<GameRow[]>(
+      `SELECT /*+ NO_MERGE(g) */ thread_id
+         FROM (SELECT thread_id, ${GAME_OPEN_SQL} AS is_open, ${GAME_ACTIVITY_SQL} AS active_at FROM games
+                WHERE guild_id = ? AND game_started = 1 AND (status IS NULL OR status <> 'cancelled')) AS g
+        ORDER BY is_open DESC, active_at DESC LIMIT 40`,
       [guild],
     );
-    raws = await rawGames(rows);
+    const order = newest.map((row) => String(row.thread_id));
+    const [rows] = order.length
+      ? await getPool().query<GameRow[]>(`SELECT ${SUMMARY_COLUMNS} FROM games WHERE thread_id IN (?)`, [order])
+      : [[]];
+    raws = (await rawGames(rows)).sort((a, b) => order.indexOf(a.storage_key) - order.indexOf(b.storage_key));
   }
   const names = await lookupMembers(raws.flatMap((raw) => idsToName(raw)), guild);
   return raws
@@ -493,7 +512,7 @@ export async function listAttendanceGames(guildId?: string): Promise<AttendanceG
 /** One game's full attendance record, by stable id or storage key. */
 export async function getAttendanceGame(gameId: string, viewer: HostProfile): Promise<AttendanceGame | null> {
   const nowSec = Math.floor(Date.now() / 1000);
-  let raw: RawAttendanceGame | undefined;
+  let raw: RawAttendanceGame | null | undefined;
   let events: RawAttendanceEvent[] = [];
   // Only the viewer's current server's games (an id from another server is "not found").
   const guild = viewer.guild_id;
@@ -505,15 +524,7 @@ export async function getAttendanceGame(gameId: string, viewer: HostProfile): Pr
     raw = entry?.game;
     events = entry?.events ?? [];
   } else {
-    const [rows] = await getPool().query<GameRow[]>(
-      `SELECT ${GAME_COLUMNS} FROM games
-       WHERE guild_id = ? AND (thread_id = ?
-          OR JSON_UNQUOTE(JSON_EXTRACT(game_data, '$.lobby_thread_id')) = ?
-          OR JSON_UNQUOTE(JSON_EXTRACT(game_data, '$.original_thread_id')) = ?)
-       ORDER BY (thread_id = ?) DESC LIMIT 1`,
-      [guild, gameId, gameId, gameId, gameId],
-    );
-    raw = (await rawGames(rows))[0];
+    raw = await loadRawGame(gameId, guild);
     if (raw) events = await attendanceEvents(stableId(raw));
   }
   if (!raw || !raw.data.game_started) return null;

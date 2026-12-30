@@ -24,6 +24,7 @@ import { readGameMap, type GameMap } from "@/lib/customMaps/gameMap";
 import { flagsOfGame } from "@/lib/customMaps/savedMapStore";
 import { parseBigJson } from "@/lib/attendance";
 import { getPool } from "@/lib/db";
+import { findGame } from "@/lib/gameIds";
 import { lookupMembers } from "@/lib/memberDirectory";
 import { searchTerms } from "@/lib/rpArchiveTypes";
 import { categoryOfMode } from "@/lib/scheduleOptions";
@@ -261,14 +262,10 @@ async function loadRawGames(): Promise<RawArchiveGame[]> {
 
 export async function loadRawArchiveGame(id: string): Promise<RawArchiveGame | null> {
   if (isSchedulerDemo()) return demoArchiveGames().find((game) => game.keys.includes(id)) ?? null;
-  const [rows] = await getPool().query<GameRow[]>(
-    `${GAME_SELECT} WHERE ${GAME_WHERE}
-      AND (g.thread_id = ? OR JSON_UNQUOTE(JSON_EXTRACT(g.game_data, '$.lobby_thread_id')) = ?
-        OR JSON_UNQUOTE(JSON_EXTRACT(g.game_data, '$.original_thread_id')) = ?)
-      LIMIT 1`,
-    [id, id, id],
-  );
-  return rows[0] ? ((await attachSlots([fromRow(rows[0])]))[0] ?? null) : null;
+  return findGame(id, async (key) => {
+    const [rows] = await getPool().query<GameRow[]>(`${GAME_SELECT} WHERE g.thread_id = ? AND ${GAME_WHERE}`, [key]);
+    return rows[0] ? ((await attachSlots([fromRow(rows[0])]))[0] ?? null) : null;
+  });
 }
 
 interface ServerRow extends RowDataPacket {

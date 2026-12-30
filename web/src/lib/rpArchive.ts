@@ -4,6 +4,7 @@ import { HOME_GUILD_ID } from "@/lib/currentGuild";
 import { readGameMap, type GameMap } from "@/lib/customMaps/gameMap";
 import { flagsOfGame } from "@/lib/customMaps/savedMapStore";
 import { getPool } from "@/lib/db";
+import { findGame } from "@/lib/gameIds";
 import { lookupMembers } from "@/lib/memberDirectory";
 import { demoRpGames } from "@/lib/rpArchiveDemo";
 import {
@@ -132,14 +133,13 @@ async function loadRawGames(): Promise<RawRpGame[]> {
 
 async function loadRawGame(id: string): Promise<RawRpGame | null> {
   if (isSchedulerDemo()) return demoRpGames().find((game) => game.keys.includes(id)) ?? null;
-  const [rows] = await getPool().query<GameRow[]>(
-    `${GAME_SELECT} WHERE JSON_EXTRACT(g.game_data, '$.ai_analysis.at') IS NOT NULL
-      AND (g.thread_id = ? OR JSON_UNQUOTE(JSON_EXTRACT(g.game_data, '$.lobby_thread_id')) = ?
-        OR JSON_UNQUOTE(JSON_EXTRACT(g.game_data, '$.original_thread_id')) = ?)
-      LIMIT 1`,
-    [id, id, id],
-  );
-  return rows[0] ? fromRow(rows[0]) : null;
+  return findGame(id, async (key) => {
+    const [rows] = await getPool().query<GameRow[]>(
+      `${GAME_SELECT} WHERE g.thread_id = ? AND JSON_EXTRACT(g.game_data, '$.ai_analysis.at') IS NOT NULL`,
+      [key],
+    );
+    return rows[0] ? fromRow(rows[0]) : null;
+  });
 }
 
 interface ServerRow extends RowDataPacket {

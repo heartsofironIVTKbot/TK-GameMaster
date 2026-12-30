@@ -310,9 +310,13 @@ export async function serverDashboard(guildId: string, setupDone: boolean, demoS
       [guildId, now],
     ),
     rows<GameRow>(
-      `SELECT thread_id, mode, thread_name, CAST(host_id AS CHAR) AS host_id, start_timestamp, status, game_started,
+      // NO_MERGE as in listAttendanceGames: each game's time is worked out once.
+      `SELECT /*+ NO_MERGE(g) */ thread_id, mode, thread_name, host_id, start_timestamp, status, game_started,
               NULL AS present_ids, NULL AS snapshot_done
-         FROM games WHERE guild_id = ? AND status = 'ended' ORDER BY ${GAME_FINISHED_AT_SQL} DESC LIMIT 5`,
+         FROM (SELECT thread_id, mode, thread_name, CAST(host_id AS CHAR) AS host_id, start_timestamp, status, game_started,
+                      ${GAME_FINISHED_AT_SQL} AS finished_at
+                 FROM games WHERE guild_id = ? AND status = 'ended') AS g
+        ORDER BY finished_at DESC LIMIT 5`,
       [guildId],
     ),
     recentActivity(6, guildId).catch(() => []),

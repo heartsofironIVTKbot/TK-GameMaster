@@ -2,6 +2,7 @@ import type { RowDataPacket } from "mysql2";
 import { HOME_GUILD_ID } from "@/lib/currentGuild";
 import { getPool } from "@/lib/db";
 import { demoHotJoinGame } from "@/lib/gameControlDemo";
+import { findGame } from "@/lib/gameIds";
 import { parseHotJoin, type HotJoinEntry } from "@/lib/hotJoinTypes";
 import { isSchedulerDemo } from "@/lib/scheduleStore";
 
@@ -41,19 +42,17 @@ export async function loadPlayerGame(gameId: string): Promise<PlayerGame | null>
     const demo = demoHotJoinGame(gameId);
     return demo ? { ...demo, guild_id: HOME_GUILD_ID, hotjoin: demo.requests } : null;
   }
-  const [rows] = await getPool().query<Row[]>(
-    `SELECT thread_id, CAST(guild_id AS CHAR) AS guild_id, mode, status, thread_name, game_started,
-            CAST(host_id AS CHAR) AS host_id,
-            CAST(JSON_EXTRACT(game_data, '$.hotjoin_requests') AS CHAR) AS hotjoin,
-            CAST(JSON_EXTRACT(game_data, '$.game_end_completed_at') AS CHAR) AS end_done
-       FROM games
-      WHERE thread_id = ?
-         OR JSON_UNQUOTE(JSON_EXTRACT(game_data, '$.lobby_thread_id')) = ?
-         OR JSON_UNQUOTE(JSON_EXTRACT(game_data, '$.original_thread_id')) = ?
-      ORDER BY (thread_id = ?) DESC LIMIT 1`,
-    [gameId, gameId, gameId, gameId],
-  );
-  const row = rows[0];
+  const row = await findGame(gameId, async (key) => {
+    const [rows] = await getPool().query<Row[]>(
+      `SELECT thread_id, CAST(guild_id AS CHAR) AS guild_id, mode, status, thread_name, game_started,
+              CAST(host_id AS CHAR) AS host_id,
+              CAST(JSON_EXTRACT(game_data, '$.hotjoin_requests') AS CHAR) AS hotjoin,
+              CAST(JSON_EXTRACT(game_data, '$.game_end_completed_at') AS CHAR) AS end_done
+         FROM games WHERE thread_id = ?`,
+      [key],
+    );
+    return rows[0] ?? null;
+  });
   if (!row) return null;
   let hotjoin: HotJoinEntry[] = [];
   try {
