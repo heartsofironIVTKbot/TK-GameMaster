@@ -885,7 +885,9 @@ CREATE TABLE IF NOT EXISTS games (
     announcement_message_id BIGINT NULL,
     announcement_channel_id BIGINT NULL,
     reservations_rev INT NOT NULL DEFAULT 0,
-    game_data JSON NULL
+    game_data JSON NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 )
 """
 
@@ -5483,12 +5485,30 @@ def _all_games() -> dict:
     return _games_cache if isinstance(_games_cache, dict) else {}
 
 
+# Games somebody took out by id, or whose save failed: their copy in memory may
+# hold a change that never reached the database, so the next reload reads them
+# again (_reload_all_games).
+_games_touched: set = set()
+
+
+class _GamesView(dict):
+    """The games of one server. Whoever takes a single one out may change it."""
+
+    def __getitem__(self, tid):
+        _games_touched.add(str(tid))
+        return super().__getitem__(tid)
+
+    def get(self, tid, default=None):
+        _games_touched.add(str(tid))
+        return super().get(tid, default)
+
+
 def _games_view(games: dict | None = None, gid=None) -> dict:
     """The games of one server (the current one by default) — same game dicts
     as the shared map, so changing a game changes it everywhere."""
     g = _as_gid(gid if gid is not None else cur_gid())
     source = _all_games() if games is None else games
-    return {tid: game for tid, game in source.items() if isinstance(game, dict) and _as_gid(game.get("guild_id")) == g}
+    return _GamesView({tid: game for tid, game in source.items() if isinstance(game, dict) and _as_gid(game.get("guild_id")) == g})
 
 
 def _merge_games_view(view) -> dict:
@@ -5871,26 +5891,82 @@ def _merge_game_moderation_fields(incoming: dict, existing: dict) -> None:
                 bucket[action] = value
 
 
-def _fetch_all_games_mysql() -> dict:
-    """Load every game + reservation into the legacy {thread_id: game} map."""
+# Several jobs ask for all games every minute, once per server, and a game can
+# hold 100 KB: reading all 620 each time kept the bot and the database busy for
+# nothing. So the bot remembers for each game it keeps the revision and the time
+# of change the database had for it, and when it was read: (rev, changed at,
+# read at). Only what is new, changed or going on is read again.
+_games_known: dict[str, tuple] = {}
+_GAMES_REREAD_SEC = 1800    # every game is read again about this often, whatever its marks say
+_GAMES_PER_READ = 50        # at a time, so their texts are never all in memory
+_games_marked: bool | None = None
+
+# Going on: changed within the hour, or open and not long past.
+_GAMES_LOOK_SQL = """
+    SELECT thread_id, reservations_rev, UNIX_TIMESTAMP(updated_at) AS changed_at,
+           (updated_at >= NOW() - INTERVAL 1 HOUR
+            OR ((status IS NULL OR status NOT IN ('ended', 'cancelled'))
+                AND COALESCE(start_timestamp, 0) >= UNIX_TIMESTAMP() - 172800)) AS going_on
+      FROM games ORDER BY thread_id
+"""
+# A table without times of change: every game counts as going on.
+_GAMES_LOOK_UNMARKED_SQL = "SELECT thread_id, reservations_rev, 0 AS changed_at, 1 AS going_on FROM games ORDER BY thread_id"
+
+
+def _games_have_marks(cursor) -> bool:
+    """Whether the database notes by itself when a game changes (schema.sql)."""
+    global _games_marked
+    if _games_marked is None:
+        cursor.execute(
+            "SELECT EXTRA AS extra FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'games' AND COLUMN_NAME = 'updated_at'"
+        )
+        row = cursor.fetchone()
+        _games_marked = bool(row) and "on update" in str(row["extra"]).lower()
+        if not _games_marked:
+            print("ℹ️ The games table has no time of change: all games are read every time.")
+    return _games_marked
+
+
+def _fetch_games_mysql(kept: dict, known: dict) -> tuple[dict, dict]:
+    """Every game with its reservations as {thread_id: game}: the ones that may
+    have changed from the database, the others from `kept`. Also returns what
+    to remember about them (_games_known)."""
     conn = None
     cursor = None
     try:
         conn = _db_get_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT * FROM games")
-        game_rows = cursor.fetchall()
-        cursor.execute("SELECT thread_id, slot_key, user_id FROM game_reservations")
-        res_by_thread: dict[str, dict] = {}
-        for r in cursor.fetchall():
-            tid = str(r["thread_id"])
-            bucket = res_by_thread.setdefault(tid, {})
-            bucket[str(r["slot_key"])] = int(r["user_id"])
-        out = {}
-        for row in game_rows:
+        cursor.execute(_GAMES_LOOK_SQL if _games_have_marks(cursor) else _GAMES_LOOK_UNMARKED_SQL)
+        now = time.monotonic()
+        marks, read, old = {}, [], []
+        for row in cursor.fetchall():
             tid = str(row["thread_id"])
-            out[tid] = _game_row_to_dict(row, res_by_thread.get(tid, {}))
-        return out
+            was = known.get(tid)
+            mark = (int(row["reservations_rev"] or 0), int(row["changed_at"] or 0))
+            if row["going_on"] or was is None or was[:2] != mark or tid not in kept:
+                read.append(tid)
+            elif now - was[2] > _GAMES_REREAD_SEC:
+                old.append((was[2], tid))
+            marks[tid] = (*mark, was[2] if was else now)
+        read += [tid for _, tid in sorted(old)[:_GAMES_PER_READ]]
+        fresh = {}
+        for start in range(0, len(read), _GAMES_PER_READ):
+            part = tuple(read[start:start + _GAMES_PER_READ])
+            places = ", ".join(["%s"] * len(part))
+            cursor.execute(f"SELECT * FROM games WHERE thread_id IN ({places})", part)
+            game_rows = cursor.fetchall()
+            cursor.execute(f"SELECT thread_id, slot_key, user_id FROM game_reservations WHERE thread_id IN ({places})", part)
+            res_by_thread: dict[str, dict] = {}
+            for r in cursor.fetchall():
+                res_by_thread.setdefault(str(r["thread_id"]), {})[str(r["slot_key"])] = int(r["user_id"])
+            for row in game_rows:
+                tid = str(row["thread_id"])
+                fresh[tid] = _game_row_to_dict(row, res_by_thread.get(tid, {}))
+                marks[tid] = (*marks[tid][:2], now)
+        for tid in set(read) - set(fresh):
+            del marks[tid]    # gone since the look
+        return {tid: fresh.get(tid) or kept[tid] for tid in marks}, marks
     except Exception as e:
         # Never an empty map: that reads as "there are none", and saving it would delete them.
         print(f"⚠️ Error bulk reading games from MySQL: {e}")
@@ -7314,30 +7390,48 @@ _games_reloads: list[set] = []
 
 
 async def _reload_all_games(label: str) -> None:
-    """Load every game into the cache; the caller holds the games lock. Single
+    """Bring the cache up to date; the caller holds the games lock. Single
     saves don't wait for that lock, so a game saved while this ran is read once
     more: the copy from before its save must not come back."""
+    global _games_known
     saved: set = set()
     _games_reloads.append(saved)
+    touched = set(_games_touched)
+    _games_touched.clear()
+    done = False
     try:
-        data = await _run_mysql_io(_file_io(GAMES_FILE, _fetch_all_games_mysql), label=label)
+        known = {tid: mark for tid, mark in _games_known.items() if tid not in touched}
+        data, known = await _run_mysql_io(
+            _file_io(GAMES_FILE, _fetch_games_mysql), dict(_all_games()), known, label=label,
+        )
         while saved:
             tid = saved.pop()
+            known.pop(tid, None)
             game = await _run_mysql_io(_fetch_one_game_mysql, tid, label=f"{label} ({tid})")
             if game is None:
                 data.pop(tid, None)
             else:
                 data[tid] = game
         _set_games_cache(data)
+        _games_known = known
+        done = True
     finally:
+        if not done:
+            _games_touched.update(touched)
         _games_reloads[:] = [other for other in _games_reloads if other is not saved]
+
+
+def _read_game_again(tid: str) -> None:
+    """The next reload reads this game from the database, and so does one that is running."""
+    _games_touched.add(tid)
+    for saved in _games_reloads:
+        saved.add(tid)
 
 
 def _cache_saved_game(tid: str, game: dict) -> None:
     """Keep a game that is in the database now. An empty cache stays empty: with
     one game in it, it would pass for the whole list."""
-    for saved in _games_reloads:
-        saved.add(tid)
+    _read_game_again(tid)
     cache = _all_games()
     if cache:
         cache[tid] = game
@@ -7420,8 +7514,16 @@ async def init_files_async():
             setter(empty)
             return None
 
+    async def _load_games():
+        try:
+            await _read_games_fresh()
+            return f"{len(_all_games())} games"
+        except Exception as e:
+            print(f"⚠️ Could not load games from MySQL at startup: {e}")
+            return None
+
     loaded = await asyncio.gather(
-        _load("games", _fetch_all_games_mysql, _set_games_cache, {}),
+        _load_games(),
         _load("schedule slots", _fetch_all_schedule_mysql, _set_schedule_cache, []),
         _load("locked days", _fetch_all_locked_days_mysql, _set_locked_days_cache, []),
         _load("bot config", _fetch_bot_config_mysql, _bot_config_load_all, {}),
@@ -8108,7 +8210,11 @@ async def save_single_game(thread_id: str, game: dict, rewrite_reservations: boo
     # Hard-timeout guarded (like every other MySQL write) so a dead/slow
     # connection can't hang the calling command (and the entire caller's flow,
     # e.g. /give, /take DMs) forever — see _run_mysql_io.
-    await _run_mysql_io(_upsert_single_game_mysql, tid, game, rewrite_reservations, label=f"save_single_game({tid})")
+    try:
+        await _run_mysql_io(_upsert_single_game_mysql, tid, game, rewrite_reservations, label=f"save_single_game({tid})")
+    except BaseException:
+        _read_game_again(tid)    # the copy in memory may hold what wasn't saved
+        raise
     if promoted:
         for uid, nation in promoted:
             asyncio.create_task(_dm_coop_promoted(tid, game, uid, nation))
@@ -16308,12 +16414,14 @@ def _find_game_entry(games: dict, thread_id) -> tuple[str | None, dict | None]:
     """Locate a game by lobby thread id, host-panel id, or migrated key."""
     key = str(thread_id)
     if key in games:
+        _games_touched.add(key)
         return key, games[key]
     for k, g in (games or {}).items():
         if not isinstance(g, dict):
             continue
         for field in ("lobby_thread_id", "original_thread_id", "host_panel_thread_id", "thread_id"):
             if str(g.get(field) or "") == key:
+                _games_touched.add(str(k))
                 return str(k), g
     return None, None
 
@@ -21481,7 +21589,7 @@ def _find_game_for_feedback(games_data: dict, source_id: str):
         return source_id, game
     for tid, g in (games_data or {}).items():
         if isinstance(g, dict) and str(g.get("feedback_source_id") or "") == source_id:
-            return str(tid), g
+            return str(tid), games_data[tid]
     return None, None
 
 

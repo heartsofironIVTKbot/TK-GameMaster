@@ -48,6 +48,8 @@ class DB:
         self.games = {str(i): (str(i), "Roleplay", HOST, "ended", f"g{i}", 1, now - i, i, ANNOUNCE, 3,
                                json.dumps({"mode": "Roleplay", "note": "x" * 400}), str(GID)) for i in range(1, GAMES + 1)}
         self.res = {str(i): {f"N{n}": 1000 + n for n in range(PER_GAME)} for i in range(1, GAMES + 1)}
+        # When each game changed, in database seconds; what was read; whether the table notes changes.
+        self.changed, self.read, self.marked = {str(i): now - 86400 for i in range(1, GAMES + 1)}, [], True
         self.slots, self.owner, self.down = {}, {}, False
         self.whole, self.most_whole, self.longest_wait = 0, 0, 0.0
 
@@ -139,6 +141,7 @@ class Cursor:
         old = D.games.get(tid)
         self.conn.undo.append(lambda: D.games.pop(tid, None) if old is None else D.games.__setitem__(tid, old))
         D.games[tid] = row if old is None else (*row[:9], max(old[9], row[9]), *row[10:])
+        D.changed[tid] = int(time.time())
 
     def execute(self, sql, params=()):
         sql = re.sub(r"\s+", " ", sql).strip()
@@ -165,19 +168,26 @@ def upsert_game(cur, sql, params):
     time.sleep(D.ROW_COST)
 
 
-def all_games(cur, sql, params):
-    if params:
-        row = D.games.get(params[0])
-        return cur.answer(ROW, [row] if row else [])
+def games(cur, sql, params):
+    assert params, "all games are read a few at a time"
+    D.read.extend(params)
+    time.sleep(D.ROW_COST * len(params) / 4)
+    cur.answer(ROW, [D.games[tid] for tid in params if tid in D.games])
+
+
+def look(cur, sql, params):
     cur.conn.touches_everything()
-    time.sleep(D.ROW_COST * GAMES / 4)
-    cur.answer(ROW, list(D.games.values()))
+    at = int(time.time())
+    cur.answer(("thread_id", "reservations_rev", "changed_at", "going_on"), [
+        (tid, g[9], D.changed[tid] if D.marked else 0,
+         int(not D.marked or D.changed[tid] >= at - 3600 or (g[3] not in ("ended", "cancelled") and (g[6] or 0) >= at - 172800)))
+        for tid, g in sorted(D.games.items())])
 
 
 def reservations(cur, sql, params):
-    if params:
+    if "IN (" not in sql:
         return cur.answer(("slot_key", "user_id"), list(D.res.get(params[0], {}).items()))
-    cur.answer(("thread_id", "slot_key", "user_id"), [(t, s, u) for t, r in list(D.res.items()) for s, u in list(r.items())])
+    cur.answer(("thread_id", "slot_key", "user_id"), [(t, s, u) for t in params for s, u in list(D.res.get(t, {}).items())])
 
 
 def delete_game(cur, sql, params):
@@ -196,7 +206,11 @@ def drop_slots(cur, sql, params):
 STATEMENTS = {
     "SELECT game_data, reservations_rev FROM games WHERE thread_id = %s FOR UPDATE": one_for_update,
     "INSERT INTO games": upsert_game,
-    "SELECT * FROM games": all_games,
+    "SELECT EXTRA AS extra FROM information_schema.COLUMNS": lambda cur, sql, params: cur.answer(
+        ("extra",), [("DEFAULT_GENERATED on update CURRENT_TIMESTAMP",)] if D.marked else []),
+    "SELECT thread_id, reservations_rev, UNIX_TIMESTAMP(updated_at) AS changed_at": look,
+    "SELECT thread_id, reservations_rev, 0 AS changed_at, 1 AS going_on FROM games": look,
+    "SELECT * FROM games": games,
     "SELECT slot_key, user_id FROM game_reservations": reservations,
     "SELECT thread_id, slot_key, user_id FROM game_reservations": reservations,
     "DELETE FROM game_reservations WHERE thread_id = %s": lambda cur, sql, params: D.res.pop(params[0], None),
@@ -223,6 +237,7 @@ def player(tid, uid):
         D.res.setdefault(tid, {})[f"P{uid}"] = uid
         row = D.games[tid]
         D.games[tid] = (*row[:9], row[9] + 1, *row[10:])
+        D.changed[tid] = int(time.time())
         time.sleep(0.004)
     conn.commit()
 
@@ -305,7 +320,7 @@ def slot(sid, **extra):
 
 # --- The evening of 29 December: a game is announced and everybody comes at once ---
 async def evening(minutes=7):
-    gm._set_games_cache(await asyncio.to_thread(gm._fetch_all_games_mysql))
+    await gm._read_games_fresh()
     gm._set_schedule_cache([slot("a"), *(slot(f"old{i}", announced=True, game_timestamp=now - i) for i in range(280))])
     for _ in range(minutes):
         started = time.monotonic()
@@ -373,20 +388,20 @@ def main():
 
     # --- A read that hangs: the next ones wait for it instead of starting beside it ---
     D.whole = D.most_whole = 0
-    real, slow = gm._fetch_all_games_mysql, []
+    real, slow = gm._fetch_games_mysql, []
 
-    def hangs():
+    def hangs(*args):
         slow.append(1)
         conn = Conn()
         conn.touches_everything()
         time.sleep(1.5)
         conn.close()
-        return real()
+        return real(*args)
 
     async def six_reads():
-        gm._fetch_all_games_mysql = hangs
+        gm._fetch_games_mysql = hangs
         first = await asyncio.gather(gm._read_games_fresh(), return_exceptions=True)
-        gm._fetch_all_games_mysql = real
+        gm._fetch_games_mysql = real
         rest = await asyncio.gather(*(gm._read_games_fresh() for _ in range(5)), return_exceptions=True)
         return first + rest
     (first, *rest), _ = quiet(six_reads())
@@ -395,7 +410,7 @@ def main():
     check("... never two at the same time", D.most_whole == 1 and slow == [1], D.most_whole)
 
     async def still_stuck():
-        gm._fetch_all_games_mysql = hangs
+        gm._fetch_games_mysql = hangs
         try:
             await asyncio.gather(gm._read_games_fresh(), return_exceptions=True)
             lock_wait = time.monotonic()
@@ -403,19 +418,19 @@ def main():
                 await gm._acquire_file_lock(gm.GAMES_FILE, timeout=0.3)
             return time.monotonic() - lock_wait, gm._get_lock(gm.GAMES_FILE).locked()
         finally:
-            gm._fetch_all_games_mysql = real
+            gm._fetch_games_mysql = real
     (waited, locked), _ = quiet(still_stuck())
     check("one that waits too long gives up and leaves the lock free", 0.25 < waited < 1.0 and not locked, (waited, locked))
 
     # --- A game saved while all games are being read ---
     async def save_during_reload():
-        old = gm._fetch_all_games_mysql
+        old = gm._fetch_games_mysql
 
-        def slow_read():
-            data = old()
+        def slow_read(*args):
+            data = old(*args)
             time.sleep(0.2)
             return data
-        gm._fetch_all_games_mysql = slow_read
+        gm._fetch_games_mysql = slow_read
         try:
             reload = asyncio.create_task(gm._read_games_fresh())
             await asyncio.sleep(0.15)
@@ -428,11 +443,81 @@ def main():
             still_running = not reload.done()
             await reload
         finally:
-            gm._fetch_all_games_mysql = old
+            gm._fetch_games_mysql = old
         return still_running
     still_running, _ = quiet(save_during_reload())
     check("a reload doesn't bring back what was saved while it ran", still_running and gm._all_games()["8"]["start_timestamp"] == now + 7200
           and "new" in gm._all_games() and not gm._games_reloads, (still_running, gm._all_games()["8"].get("start_timestamp")))
+
+    # --- Only what may have changed is read again ---
+    def reload():
+        D.read.clear()
+        quiet(gm._read_games_fresh())
+        return set(D.read)
+    reload()
+    recent = {tid for tid, at in D.changed.items() if at >= time.time() - 3600}
+    reload()
+    old_copy = gm._all_games()["20"]
+    check("a reload reads the games that are going on, not the 600 old ones", reload() == recent and len(recent) < 10, (len(D.read), recent))
+    check("... and knows all of them, in the database's order", list(gm._all_games()) == sorted(D.games) and gm._all_games()["20"] is old_copy)
+    D.games["30"] = (*D.games["30"][:4], "renamed", *D.games["30"][5:])
+    D.changed["30"] = now - 80000
+    D.res["31"], D.games["31"] = {"N1": 7}, (*D.games["31"][:9], 4, *D.games["31"][10:])
+    check("an old game that was changed is read", reload() == recent | {"30", "31"}
+          and gm._all_games()["30"]["thread_name"] == "renamed" and gm._all_games()["31"]["reservations"] == {"N1": 7}, D.read)
+    del D.games["32"]
+    reload()
+    check("a deleted game goes", "32" not in gm._all_games() and "32" not in gm._games_known and len(gm._all_games()) == len(D.games))
+
+    async def save_fails():
+        game = gm._all_games()["40"]
+        game["thread_name"] = "never saved"
+        D.down = "writes"
+        try:
+            with contextlib.suppress(OSError):
+                await gm.save_single_game("40", game)
+        finally:
+            D.down = False
+    quiet(save_fails())
+    check("a change that couldn't be saved doesn't stay", "40" in reload() and gm._all_games()["40"]["thread_name"] == "g40", gm._all_games()["40"]["thread_name"])
+    reload()
+
+    # A correction that stops halfway (the player's stats couldn't be saved): the game never reaches its save.
+    for name, take in (("by id", lambda games: games["41"]), ("with get", lambda games: games.get("41")),
+                       ("as the pages do", lambda games: gm._find_game_entry(games, "41")[1])):
+        take(gm._games_view(gid=GID))["present_ids"] = [1, 2, 3]
+        reread = reload()
+        check(f"a half-made change to an old game goes with the next reload ({name})",
+              "41" in reread and "present_ids" not in gm._all_games()["41"] and reload() == recent, D.read)
+
+    async def taken_during_reload():
+        real = gm._fetch_games_mysql
+
+        def slow_read(*args):
+            time.sleep(0.05)
+            return real(*args)
+        gm._fetch_games_mysql = slow_read
+        try:
+            running = asyncio.create_task(gm._read_games_fresh())
+            await asyncio.sleep(0.02)
+            gm._games_view(gid=GID)["42"]["present_ids"] = [1]
+            await running
+            D.down = "all"
+            with contextlib.suppress(OSError):
+                await gm._read_games_fresh()
+        finally:
+            gm._fetch_games_mysql, D.down = real, False
+    quiet(taken_during_reload())
+    check("... also one taken while a reload runs, and after a reload that failed",
+          "42" in reload() and "present_ids" not in gm._all_games()["42"])
+    gm._games_known = {tid: (*mark[:2], mark[2] - gm._GAMES_REREAD_SEC - 1) for tid, mark in gm._games_known.items()}
+    turns = [reload() - recent for _ in range(3)]
+    check("every game is read again after half an hour, a few at a time",
+          [len(t) for t in turns] == [gm._GAMES_PER_READ] * 3 and not turns[0] & turns[1] and not turns[1] & turns[2], [len(t) for t in turns])
+    D.marked, gm._games_marked = False, None
+    check("a database that doesn't note changes: every game is read each time", reload() == set(D.games) == reload())
+    D.marked, gm._games_marked = True, None
+    D.games["32"] = ("32", *D.games["33"][1:])
 
     # --- The first load failed: one saved game isn't the whole list ---
     async def save_without_cache():

@@ -5,7 +5,7 @@ import { heartbeat, isOnline } from "@/lib/botStatus";
 import { lookupMembers } from "@/lib/memberDirectory";
 import { recentActivity } from "@/lib/playerIndex";
 import { isSchedulerDemo } from "@/lib/scheduleStore";
-import { GAME_FINISHED_AT_SQL } from "@/lib/attendance";
+import { gamesByActivity } from "@/lib/keptGames";
 import type {
   DashboardGame,
   ServerDashboard,
@@ -28,14 +28,19 @@ const REQUEST_STUCK_SEC = 5 * 60;
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 
+/** Nothing to show when the bot hasn't made that table yet. */
+function noneYet(error: unknown): [] {
+  const code = (error as { code?: string } | null)?.code;
+  if (code === "ER_NO_SUCH_TABLE" || code === "ER_BAD_FIELD_ERROR") return [];
+  throw error;
+}
+
 async function rows<T extends RowDataPacket>(sql: string, params: unknown[]): Promise<T[]> {
   try {
     const [result] = await getPool().query<T[]>(sql, params);
     return result;
   } catch (error) {
-    const code = (error as { code?: string } | null)?.code;
-    if (code === "ER_NO_SUCH_TABLE" || code === "ER_BAD_FIELD_ERROR") return [];
-    throw error;
+    return noneYet(error);
   }
 }
 
@@ -283,6 +288,20 @@ function demoDashboard(guildId: string, status: ServerLiveStatus): ServerDashboa
   };
 }
 
+/** The five games that ended last. */
+async function lastEnded(guildId: string): Promise<GameRow[]> {
+  const ended = await gamesByActivity("guild_id = ? AND status = 'ended'", [guildId]).catch(noneYet);
+  const order = ended.sort((a, b) => b.finished_at - a.finished_at).slice(0, 5).map((game) => game.id);
+  if (order.length === 0) return [];
+  const found = await rows<GameRow>(
+    `SELECT thread_id, mode, thread_name, CAST(host_id AS CHAR) AS host_id, start_timestamp, status, game_started,
+            NULL AS present_ids, NULL AS snapshot_done
+       FROM games WHERE thread_id IN (?)`,
+    [order],
+  );
+  return found.sort((a, b) => order.indexOf(String(a.thread_id)) - order.indexOf(String(b.thread_id)));
+}
+
 /** Everything the owner dashboard shows for one server. */
 export async function serverDashboard(guildId: string, setupDone: boolean, demoSnapshotAt: number | null = null): Promise<ServerDashboard> {
   const status = await liveStatus(guildId, setupDone, demoSnapshotAt);
@@ -309,16 +328,7 @@ export async function serverDashboard(guildId: string, setupDone: boolean, demoS
         ORDER BY game_timestamp LIMIT 5`,
       [guildId, now],
     ),
-    rows<GameRow>(
-      // NO_MERGE as in listAttendanceGames: each game's time is worked out once.
-      `SELECT /*+ NO_MERGE(g) */ thread_id, mode, thread_name, host_id, start_timestamp, status, game_started,
-              NULL AS present_ids, NULL AS snapshot_done
-         FROM (SELECT thread_id, mode, thread_name, CAST(host_id AS CHAR) AS host_id, start_timestamp, status, game_started,
-                      ${GAME_FINISHED_AT_SQL} AS finished_at
-                 FROM games WHERE guild_id = ? AND status = 'ended') AS g
-        ORDER BY finished_at DESC LIMIT 5`,
-      [guildId],
-    ),
+    lastEnded(guildId),
     recentActivity(6, guildId).catch(() => []),
   ]);
 

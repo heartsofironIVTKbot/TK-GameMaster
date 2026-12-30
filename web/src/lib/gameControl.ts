@@ -5,16 +5,14 @@ import { chatLogSignature, listChatLogs } from "@/lib/chatLogs";
 import { getPool } from "@/lib/db";
 import { gameNations } from "@/lib/gameNations";
 import {
-  GAME_ACTIVITY_SQL,
   GAME_COLUMNS,
-  GAME_FINISHED_AT_SQL,
-  GAME_OPEN_SQL,
   loadRawGame,
   rawGames,
   stableId,
   type GameRow,
   type RawAttendanceGame,
 } from "@/lib/attendance";
+import { gamesByActivity } from "@/lib/keptGames";
 import { demoControlRaw } from "@/lib/gameControlDemo";
 import { demoLobbies } from "@/lib/liveDemo";
 import {
@@ -152,16 +150,14 @@ async function loadRaws(guildId: string): Promise<RawAttendanceGame[]> {
   if (isSchedulerDemo()) return guildId === HOME_GUILD_ID ? demoControlRaw() : [];
   // Every open game (announced, starting, running) first, then the ones that
   // ended or were cancelled in the last two days — by the games' own times.
-  // One that wasn't saved since then can't have ended since then, so it isn't
-  // even opened (an hour's room for clocks that differ).
   const since = Math.floor(Date.now() / 1000) - RECENT_SEC;
-  const [rows] = await getPool().query<GameRow[]>(
-    `SELECT ${GAME_COLUMNS} FROM games
-     WHERE guild_id = ? AND (${GAME_OPEN_SQL} OR (updated_at >= FROM_UNIXTIME(?) AND ${GAME_FINISHED_AT_SQL} >= ?))
-     ORDER BY ${GAME_OPEN_SQL} DESC, ${GAME_ACTIVITY_SQL} DESC LIMIT 60`,
-    [guildId, since - 3600, since],
-  );
-  return rawGames(rows);
+  const order = (await gamesByActivity("guild_id = ?", [guildId]))
+    .filter((game) => game.open || game.finished_at >= since)
+    .slice(0, 60)
+    .map((game) => game.id);
+  if (order.length === 0) return [];
+  const [rows] = await getPool().query<GameRow[]>(`SELECT ${GAME_COLUMNS} FROM games WHERE thread_id IN (?)`, [order]);
+  return (await rawGames(rows)).sort((a, b) => order.indexOf(a.storage_key) - order.indexOf(b.storage_key));
 }
 
 /** Announced, running and recently finished games — running first, then by start time. */

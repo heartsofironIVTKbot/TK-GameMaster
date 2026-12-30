@@ -1,7 +1,6 @@
 // Finding one game by its id (src/lib/gameIds.ts): straight to the game, and
 // only for an id nobody stores, through the small list of moved games.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { beforeEach, test } from "node:test";
 import { openSite } from "./support/siteLoader.mjs";
 
@@ -91,14 +90,4 @@ test("long ids in a game's data stay exact, and only those become text", () => {
   assert.deepEqual(parseBigJson(JSON.stringify({ texts, id: 0 }).replace("0}", `${id}}`)), { texts, id });
   assert.equal(parseBigJson(id), id);
   for (const broken of ['{"a": "cut', '{"a": 1', ""]) assert.throws(() => parseBigJson(broken), SyntaxError);
-});
-
-test("the Attendance list asks for everything it reads of a game", () => {
-  const source = readFileSync(new URL("../src/lib/attendance.ts", import.meta.url), "utf8");
-  const between = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
-  const fields = new Set(between("const SUMMARY_FIELDS", "const SUMMARY_COLUMNS").match(/"\w+"/g).map((field) => field.slice(1, -1)));
-  const read = between("export function stableId", "export function buildAttendanceGame").matchAll(/\bdata\.(\w+)/g);
-  const missing = [...new Set([...read].map((match) => match[1]))].filter((field) => !fields.has(field));
-  assert.ok(fields.size > 15);
-  assert.deepEqual(missing, []);
 });

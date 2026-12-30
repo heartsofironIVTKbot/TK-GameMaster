@@ -2,6 +2,7 @@ import type { RowDataPacket } from "mysql2";
 import { HOME_GUILD_ID, currentGuildId } from "@/lib/currentGuild";
 import { getPool } from "@/lib/db";
 import { findGame } from "@/lib/gameIds";
+import { KeptByMark, gamesByActivity } from "@/lib/keptGames";
 import { lookupMembers } from "@/lib/memberDirectory";
 import { prettySlot } from "@/lib/playerProfile";
 import { isSchedulerDemo } from "@/lib/scheduleStore";
@@ -394,23 +395,9 @@ const jsonSeconds = (path: string) =>
 export const GAME_FINISHED_AT_SQL = `GREATEST(${jsonSeconds("game_end_completed_at")}, ${jsonSeconds("ended_at")}, ${jsonSeconds("cancelled_at")})`;
 /** Its latest real event: finished, started, or its start time. */
 export const GAME_ACTIVITY_SQL = `GREATEST(${GAME_FINISHED_AT_SQL}, ${jsonSeconds("game_started_at")}, COALESCE(start_timestamp, 0))`;
-/** Not ended or cancelled (announced, starting or running). */
-export const GAME_OPEN_SQL = `(status IS NULL OR status NOT IN ('ended', 'cancelled'))`;
 
 export const GAME_COLUMNS = `thread_id, mode, status, thread_name, CAST(host_id AS CHAR) AS host_id,
   CAST(guild_id AS CHAR) AS guild_id, start_timestamp, CAST(game_data AS CHAR) AS game_data_text`;
-
-/** What compute() and idsToName() read of a game: all the list needs of it. */
-const SUMMARY_FIELDS = [
-  "lobby_thread_id", "original_thread_id", "snapshot_done", "snapshot_interval_minutes", "game_started_at",
-  "logging_mode", "presence_snapshots", "presence_hit_counts", "present_ids", "confirmed_ids", "declined_ids",
-  "dropped_out", "drop_reasons", "late_join_nations", "applied_warns", "attendance_overrides",
-  "attendance_penalties", "attendance_vip_ids", "attendance_log_suggestions", "attendance_live_check",
-];
-const SUMMARY_COLUMNS = GAME_COLUMNS.replace(
-  "CAST(game_data AS CHAR)",
-  `CAST(JSON_OBJECT(${SUMMARY_FIELDS.map((field) => `'${field}', JSON_EXTRACT(game_data, '$.${field}')`).join(", ")}) AS CHAR)`,
-);
 
 function parseData(text: string | null): Record<string, unknown> {
   if (!text) return {};
@@ -473,39 +460,34 @@ async function attendanceEvents(gameId: string): Promise<RawAttendanceEvent[]> {
   }
 }
 
+/** Each game's line in the list, without its host's name (that can change on its own). */
+const keptSummaries = new KeptByMark<AttendanceGameSummary>(500);
+
 /** Started games on a server, newest first (live and recently finished). */
 export async function listAttendanceGames(guildId?: string): Promise<AttendanceGameSummary[]> {
   const nowSec = Math.floor(Date.now() / 1000);
   const guild = guildId ?? (await currentGuildId());
-  let raws: RawAttendanceGame[];
+  let summaries: AttendanceGameSummary[];
   if (isSchedulerDemo()) {
     // The sample games belong to the home server; other sample servers have none.
-    raws =
+    summaries =
       guild === HOME_GUILD_ID
         ? demoAttendanceRaw()
-            .map((entry) => entry.game)
-            .filter((game) => game.status !== "cancelled")
+            .filter((entry) => entry.game.status !== "cancelled")
+            .map((entry) => buildSummary(entry.game, new Map(), nowSec))
         : [];
   } else {
-    // Which games first, then what the list shows of those: a game holds a lot
-    // more. NO_MERGE: each game's time is worked out once; sorting by the
-    // formula itself opens the games over and over (15 times slower).
-    const [newest] = await getPool().query<GameRow[]>(
-      `SELECT /*+ NO_MERGE(g) */ thread_id
-         FROM (SELECT thread_id, ${GAME_OPEN_SQL} AS is_open, ${GAME_ACTIVITY_SQL} AS active_at FROM games
-                WHERE guild_id = ? AND game_started = 1 AND (status IS NULL OR status <> 'cancelled')) AS g
-        ORDER BY is_open DESC, active_at DESC LIMIT 40`,
-      [guild],
-    );
-    const order = newest.map((row) => String(row.thread_id));
-    const [rows] = order.length
-      ? await getPool().query<GameRow[]>(`SELECT ${SUMMARY_COLUMNS} FROM games WHERE thread_id IN (?)`, [order])
-      : [[]];
-    raws = (await rawGames(rows)).sort((a, b) => order.indexOf(a.storage_key) - order.indexOf(b.storage_key));
+    // Only the games that changed since the last time are opened.
+    const shown = (await gamesByActivity("guild_id = ? AND game_started = 1 AND (status IS NULL OR status <> 'cancelled')", [guild])).slice(0, 40);
+    const known = await keptSummaries.of(shown, async (ids) => {
+      const [rows] = await getPool().query<GameRow[]>(`SELECT ${GAME_COLUMNS} FROM games WHERE thread_id IN (?)`, [ids]);
+      return new Map((await rawGames(rows)).map((raw) => [raw.storage_key, buildSummary(raw, new Map(), nowSec)]));
+    });
+    summaries = shown.flatMap((game) => known.get(game.id) ?? []);
   }
-  const names = await lookupMembers(raws.flatMap((raw) => idsToName(raw)), guild);
-  return raws
-    .map((raw) => buildSummary(raw, names, nowSec))
+  const names = await lookupMembers(summaries.map((game) => game.host_id ?? ""), guild);
+  return summaries
+    .map((game) => ({ ...game, host_name: nameOf(names, game.host_id) }))
     .sort((a, b) => Number(a.phase === "finalized") - Number(b.phase === "finalized") || (b.started_at ?? 0) - (a.started_at ?? 0));
 }
 
