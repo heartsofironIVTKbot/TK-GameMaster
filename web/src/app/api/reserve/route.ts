@@ -13,8 +13,17 @@ import { recordAudit } from "@/lib/auditLog";
 import { lobbySnapshot, lobbyVersion, versionOf } from "@/lib/lobbySnapshot";
 import { canViewSealedMap, sealedGameOf, sealedMapDenied } from "@/lib/sealedMap";
 import { gameGuildOf, isSchedulerDemo } from "@/lib/scheduleStore";
-import { gameClosedRefusal, isCoopSlot, isFillerSlot, nationRefusal, parseGameData } from "@/lib/reserveRules";
+import {
+  gameClosedRefusal,
+  isCoopSlot,
+  isFillerSlot,
+  nationRefusal,
+  parseGameData,
+  rulesOf,
+  type GameDataDocument,
+} from "@/lib/reserveRules";
 import { gameNations } from "@/lib/gameNations";
+import { TurnTooLate, Turns } from "@/lib/turns";
 import tagToSlotJson from "@/lib/tag_to_slot.json";
 
 /** Owner tag -> playable country slot name (bot's canonical naming). */
@@ -36,13 +45,14 @@ const tagToSlot = tagToSlotJson as Record<string, string>;
  * "Germany") using lib/tag_to_slot.json, and the map UI resolves tags before
  * posting.
  *
- * POST mirrors the bot's `_commit_reservation_mysql` transaction: lock the
- * games row and reservation rows, validate (started/ended, lockdown,
- * duplicate slot, duplicate user, coop parent, optional capacity), insert
- * into `game_reservations`, bump `games.reservations_rev`, enqueue a
- * `reservation_sync_queue` event, and commit. The bot's 10s
- * `reservation_sync_loop` then merges the row into the game document and
- * re-renders the Discord reservation board.
+ * POST first checks the player and the game's rules with nothing locked
+ * (`check`), then mirrors the bot's `_commit_reservation_mysql` transaction
+ * (`withGame`): lock the games row and reservation rows, validate (rules
+ * unchanged since the checks, duplicate slot, duplicate user, coop parent,
+ * optional capacity), insert into `game_reservations`, bump
+ * `games.reservations_rev`, enqueue a `reservation_sync_queue` event, and
+ * commit. The bot's 10s `reservation_sync_loop` then merges the row into the
+ * game document and re-renders the Discord reservation board.
  *
  * DELETE {thread_id} removes the caller's reservation for that game: it
  * deletes their `game_reservations` row, bumps `reservations_rev`, and
@@ -66,7 +76,91 @@ interface GamesRow extends RowDataPacket {
 
 interface SlotRow extends RowDataPacket {
   slot_key: string;
-  user_id: string | number;
+  user_id: string;
+}
+
+const GAME_SQL = `SELECT thread_id, CAST(guild_id AS CHAR) AS guild_id, thread_name, mode, status, game_started,
+    start_timestamp, game_data FROM games WHERE thread_id = ?`;
+
+/** As text: a Discord id is too long for a JavaScript number, its last digits would change. */
+const SLOTS_SQL = "SELECT slot_key, CAST(user_id AS CHAR) AS user_id FROM game_reservations WHERE thread_id = ?";
+
+/** A plain "no" with the reason for the player. */
+class Refused extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** Longer than this in line for a game, and the player is asked to try again. */
+const MAX_WAIT_MS = 20_000;
+const turns = new Turns(MAX_WAIT_MS);
+/** A save that takes longer is given up: its connection may be dead. Shorter than MAX_WAIT_MS, so the line still gets its turn. */
+const MAX_SAVE_MS = 15_000;
+
+class SaveTooLong extends Error {
+  constructor() {
+    super("Saving took too long");
+    this.name = "SaveTooLong";
+  }
+}
+
+/**
+ * Change a game's reservations: one at a time per game, with its row locked;
+ * a Refused undoes everything. The others wait before they take one of the
+ * site's few connections. `work` may only use the connection it is given:
+ * asking the pool for another one while the game is locked can leave all of
+ * them waiting for each other.
+ */
+function withGame<T>(threadId: string, work: (connection: PoolConnection, game: GamesRow) => Promise<T>): Promise<T> {
+  return turns.take(threadId, async () => {
+    const connection = await getPool().getConnection();
+    const save = async () => {
+      try {
+        await connection.beginTransaction();
+        const [rows] = await connection.query<GamesRow[]>(`${GAME_SQL} FOR UPDATE`, [threadId]);
+        if (!rows[0]) throw new Refused("Game not found", 404);
+        const result = await work(connection, rows[0]);
+        await connection.commit();
+        return result;
+      } catch (error) {
+        await connection.rollback().catch(() => {});
+        throw error;
+      }
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new SaveTooLong()), MAX_SAVE_MS);
+    });
+    let givenUp = false;
+    try {
+      return await Promise.race([save(), tooLong]);
+    } catch (error) {
+      givenUp = error instanceof SaveTooLong;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      // Closing it undoes what wasn't saved. A rollback would wait behind the stuck question.
+      if (givenUp) connection.destroy();
+      else connection.release();
+    }
+  });
+}
+
+/** What a request that went wrong gets. */
+function failure(error: unknown, method: string): NextResponse {
+  if (error instanceof Refused) return jsonError(error.message, error.status);
+  if (error instanceof DatabaseConfigError) {
+    console.error("[reserve] database configuration error:", error.message);
+    return jsonError(error.message, 503);
+  }
+  console.error(`[reserve] ${method} failed:`, error);
+  if (error instanceof TurnTooLate || error instanceof SaveTooLong || (error as { code?: string } | null)?.code === "ER_LOCK_WAIT_TIMEOUT") {
+    return jsonError("This game is very busy right now. Try again in a moment.", 503);
+  }
+  return jsonError("Database unavailable", 503);
 }
 
 /**
@@ -77,10 +171,7 @@ interface SlotRow extends RowDataPacket {
 async function promoteCoops(connection: PoolConnection, threadId: string, leftSlots: string[], nowSec: number): Promise<void> {
   const mains = leftSlots.filter((slot) => !isCoopSlot(slot) && !isFillerSlot(slot));
   if (mains.length === 0) return;
-  const [rows] = await connection.query<SlotRow[]>(
-    "SELECT slot_key, user_id FROM game_reservations WHERE thread_id = ? FOR UPDATE",
-    [threadId],
-  );
+  const [rows] = await connection.query<SlotRow[]>(`${SLOTS_SQL} FOR UPDATE`, [threadId]);
   const moves = coopPromotions(new Map(rows.map((row) => [String(row.slot_key), String(row.user_id)])), mains);
   for (const move of moves) {
     await connection.query("DELETE FROM game_reservations WHERE thread_id = ? AND slot_key = ?", [threadId, move.from]);
@@ -214,197 +305,163 @@ export async function POST(request: NextRequest) {
 
   // Translate raw owner tags to the bot's playable slot names when a client
   // posts a tag (e.g. "GER" -> "Germany").
-  let resolvedSlotKey =
-    tagToSlot[slotKey.trim().toUpperCase()] ?? slotKey.trim();
+  const asked: Asked = {
+    threadId,
+    slotKey: tagToSlot[slotKey.trim().toUpperCase()] ?? slotKey.trim(),
+    mapTag,
+    userId: session.discord_id,
+    switching,
+  };
 
   try {
-    const access = await mapAccessFor(await gameGuildOf(threadId));
-    if (!access.ok) return accessDenied(access);
-  } catch (error) {
-    console.error("[reserve] POST access check failed:", error);
-    return jsonError("Database unavailable", 503);
-  }
-
-  let connection: PoolConnection;
-  try {
-    connection = await getPool().getConnection();
-  } catch (error) {
-    if (error instanceof DatabaseConfigError) {
-      console.error("[reserve] database configuration error:", error.message);
-      return jsonError(error.message, 503);
+    for (let attempt = 1; ; attempt++) {
+      const checked = await check(asked);
+      if (checked instanceof Response) return checked;
+      const game = await save(asked, checked);
+      if (!game) {
+        // The host changed the game's rules in between: check again.
+        if (attempt < MAX_CHECKS) continue;
+        return jsonError("The host is changing this game right now. Try again in a moment.", 409);
+      }
+      const { slot } = checked;
+      liveHub().release(threadId, session.discord_id);
+      liveHub().lobbyChanged(threadId);
+      auditReservation(game, threadId, session, isFillerSlot(slot) ? "reserve_filler" : isCoopSlot(slot) ? "reserve_coop" : "reserve", slot);
+      return NextResponse.json({
+        ok: true,
+        reservation: {
+          thread_id: threadId,
+          slot_key: slot,
+          user_id: session.discord_id,
+        },
+      });
     }
-    console.error("[reserve] POST connect failed:", error);
-    return jsonError("Database unavailable", 503);
+  } catch (error) {
+    return failure(error, "POST");
   }
-  try {
-    await connection.beginTransaction();
+}
 
-    // Lock the game row for the whole reservation.
-    const [gameRows] = await connection.query<GamesRow[]>(
-      "SELECT * FROM games WHERE thread_id = ? FOR UPDATE",
-      [threadId],
-    );
-    const game = gameRows[0] ?? null;
-    if (!game) {
-      await connection.rollback();
-      return jsonError("Game not found", 404);
-    }
+interface Asked {
+  threadId: string;
+  slotKey: string;
+  mapTag: string | null;
+  userId: string;
+  switching: boolean;
+}
+
+interface Checked {
+  /** The bot's name for the nation. */
+  slot: string;
+  /** The rules it was checked by (rulesOf). */
+  rules: string;
+}
+
+/** How often a reservation is checked anew because the game's rules changed meanwhile. */
+const MAX_CHECKS = 3;
+
+/** May this player take this nation? Nothing is locked yet, so this can take its time and ask the database freely. */
+async function check({ threadId, slotKey, mapTag, userId }: Asked): Promise<Checked | Response> {
+  const [rows] = await getPool().query<GamesRow[]>(GAME_SQL, [threadId]);
+  const game = rows[0] ?? null;
+  // Only the game's server's members (lib/mapAccess.ts).
+  const access = await mapAccessFor(game && (game.guild_id || HOME_GUILD_ID));
+  if (!access.ok) return accessDenied(access);
+  if (!game) return jsonError("Game not found", 404);
+  const gameData = parseGameData(game.game_data);
+  // The map's nation name ("German Reich") → the bot's for the game's mode
+  // ("Germany"), so the bot accepts it and one nation can't be taken twice.
+  const nations = await gameNations(game.guild_id ?? undefined, String(game.mode ?? ""), gameData.custom_map);
+  const slot = nations.slotOf(mapTag, slotKey);
+  if (slot === null) return jsonError("That nation isn't playable in this game", 409);
+
+  // Closed games, locks, bans, access levels and IronLegion (lib/reserveRules.ts,
+  // shared with the map's 30-second hold).
+  const refusal =
+    gameClosedRefusal(game, gameData) ??
+    (await nationRefusal(getPool(), { game, gameData, slot, mapTag, userId, modeMajors: nations.lists?.majors ?? null }));
+  if (refusal) return jsonError(refusal.message, refusal.status);
+  return { slot, rules: rulesOf(game, gameData) };
+}
+
+/** Write a checked reservation down. Null: the game's rules aren't those it was checked by any more. */
+function save({ threadId, mapTag, userId, switching }: Asked, { slot, rules }: Checked): Promise<GamesRow | null> {
+  return withGame(threadId, async (connection, game) => {
     const gameData = parseGameData(game.game_data);
-    // The map's nation name ("German Reich") → the bot's for the game's mode
-    // ("Germany"), so the bot accepts it and one nation can't be taken twice.
-    const nations = await gameNations(game.guild_id ? String(game.guild_id) : undefined, String(game.mode ?? ""), gameData.custom_map);
-    const botSlot = nations.slotOf(mapTag, resolvedSlotKey);
-    if (botSlot === null) {
-      await connection.rollback();
-      return jsonError("That nation isn't playable in this game", 409);
-    }
-    resolvedSlotKey = botSlot;
-
-    // Closed games, locks, bans, access levels and IronLegion (lib/reserveRules.ts,
-    // shared with the map's 30-second hold).
-    const refusal =
-      gameClosedRefusal(game, gameData) ??
-      (await nationRefusal(connection, {
-        game,
-        gameData,
-        slot: resolvedSlotKey,
-        mapTag,
-        userId: session.discord_id,
-        modeMajors: nations.lists?.majors ?? null,
-      }));
-    if (refusal) {
-      await connection.rollback();
-      return jsonError(refusal.message, refusal.status);
-    }
+    if (rulesOf(game, gameData) !== rules) return null;
+    // Its time can have passed since.
+    const closed = gameClosedRefusal(game, gameData);
+    if (closed) throw new Refused(closed.message, closed.status);
 
     // Someone else picked this nation first: it's theirs for 30 s (lib/live/hub.ts).
     // Co-op and filler slots aren't held.
-    if (!isFillerSlot(resolvedSlotKey) && !isCoopSlot(resolvedSlotKey)) {
+    if (!isFillerSlot(slot) && !isCoopSlot(slot)) {
       const holder = liveHub().holderOf(threadId, mapTag);
-      if (holder && holder.user_id !== session.discord_id) {
-        await connection.rollback();
+      if (holder && holder.user_id !== userId) {
         const seconds = Math.max(1, Math.ceil(holder.ends_in_ms / 1000));
-        return jsonError(`${holder.name} is picking this nation right now. Try again in ${seconds}s if they don't take it.`, 409);
+        throw new Refused(`${holder.name} is picking this nation right now. Try again in ${seconds}s if they don't take it.`, 409);
       }
     }
 
     // Lock the reservation rows and validate the slot.
-    const [slotRows] = await connection.query<SlotRow[]>(
-      "SELECT slot_key, user_id FROM game_reservations WHERE thread_id = ? FOR UPDATE",
-      [threadId],
-    );
-    const takenSlots = new Map<string, number>();
-    for (const row of slotRows) {
-      takenSlots.set(String(row.slot_key), Number(row.user_id));
-    }
+    const [slotRows] = await connection.query<SlotRow[]>(`${SLOTS_SQL} FOR UPDATE`, [threadId]);
+    const takenSlots = new Map(slotRows.map((row) => [String(row.slot_key), String(row.user_id)]));
 
-    if (takenSlots.has(resolvedSlotKey)) {
-      await connection.rollback();
-      return jsonError(`${resolvedSlotKey} is already reserved`, 409);
-    }
-    const mine = [...takenSlots.entries()].filter(([, userId]) => userId === Number(session.discord_id)).map(([slot]) => slot);
-    if (mine.length > 0 && !switching) {
-      await connection.rollback();
-      return jsonError("You already have a reservation in this game", 409);
-    }
+    if (takenSlots.has(slot)) throw new Refused(`${slot} is already reserved`, 409);
+    const mine = [...takenSlots.entries()].filter(([, holder]) => holder === userId).map(([key]) => key);
+    if (mine.length > 0 && !switching) throw new Refused("You already have a reservation in this game", 409);
+    const nowSec = Math.floor(Date.now() / 1000);
     if (mine.length > 0) {
       // Switching nation: leave the old one in the same step (unless the host placed them).
-      const locks = gameData.host_locks && typeof gameData.host_locks === "object" ? (gameData.host_locks as Record<string, unknown>) : {};
-      const lockUntil = Number(locks[session.discord_id] ?? -1);
-      const nowSec = Math.floor(Date.now() / 1000);
-      if (lockUntil === 0 || lockUntil > nowSec) {
-        await connection.rollback();
-        return jsonError(
-          lockUntil === 0
-            ? "The host placed you on your nation: ask a host if you need to change it."
-            : `The host just placed you on your nation: you can change it in ${lockUntil - nowSec}s.`,
-          409,
-        );
+      const lockUntil = hostLockOf(gameData, userId);
+      if (lockUntil === 0) throw new Refused("The host placed you on your nation: ask a host if you need to change it.", 409);
+      if (lockUntil > nowSec) {
+        throw new Refused(`The host just placed you on your nation: you can change it in ${lockUntil - nowSec}s.`, 409);
       }
-      await connection.query("DELETE FROM game_reservations WHERE thread_id = ? AND user_id = ?", [threadId, session.discord_id]);
+      await connection.query("DELETE FROM game_reservations WHERE thread_id = ? AND user_id = ?", [threadId, userId]);
       await connection.query(
         `INSERT INTO reservation_sync_queue (thread_id, user_id, slot_key, action, created_at) VALUES (?, ?, '', 'unreserve', ?)`,
-        [threadId, session.discord_id, nowSec],
+        [threadId, userId, nowSec],
       );
-      for (const slot of mine) takenSlots.delete(slot);
+      for (const key of mine) takenSlots.delete(key);
       // Leaving a major: its first co-op takes over.
       await promoteCoops(connection, threadId, mine, nowSec);
     }
-    if (isCoopSlot(resolvedSlotKey)) {
-      const mainNation = resolvedSlotKey.split("_coop", 1)[0];
-      if (!takenSlots.has(mainNation)) {
-        await connection.rollback();
-        return jsonError(`${mainNation} must be reserved before its co-op slot`, 409);
-      }
+    if (isCoopSlot(slot)) {
+      const mainNation = slot.split("_coop", 1)[0];
+      if (!takenSlots.has(mainNation)) throw new Refused(`${mainNation} must be reserved before its co-op slot`, 409);
     }
     // Best-effort capacity check: only when the game document carries a
     // numeric `capacity` (the bot enforces mode-specific caps server-side).
-    if (!isCoopSlot(resolvedSlotKey) && !isFillerSlot(resolvedSlotKey)) {
-      const capacity = gameData.capacity;
-      if (typeof capacity === "number") {
-        const nationCount = [...takenSlots.keys()].filter(
-          (key) => !isCoopSlot(key) && !isFillerSlot(key),
-        ).length;
-        if (nationCount >= capacity) {
-          await connection.rollback();
-          return jsonError("All nation slots are filled", 409);
-        }
-      }
+    if (!isCoopSlot(slot) && !isFillerSlot(slot) && typeof gameData.capacity === "number") {
+      const nationCount = [...takenSlots.keys()].filter((key) => !isCoopSlot(key) && !isFillerSlot(key)).length;
+      if (nationCount >= gameData.capacity) throw new Refused("All nation slots are filled", 409);
     }
 
     try {
-      await connection.query(
-        "INSERT INTO game_reservations (thread_id, slot_key, user_id) VALUES (?, ?, ?)",
-        [threadId, resolvedSlotKey, session.discord_id],
-      );
+      await connection.query("INSERT INTO game_reservations (thread_id, slot_key, user_id) VALUES (?, ?, ?)", [threadId, slot, userId]);
     } catch (error) {
-      // UNIQUE(thread_id, slot_key) — concurrent claim lost the race.
-      await connection.rollback();
+      if ((error as { code?: string } | null)?.code !== "ER_DUP_ENTRY") throw error;
+      // UNIQUE(thread_id, slot_key): someone the lock doesn't cover was faster.
       console.error("[reserve] insert conflict:", error);
-      return jsonError(`${resolvedSlotKey} is already reserved`, 409);
+      throw new Refused(`${slot} is already reserved`, 409);
     }
 
     // Bump the optimistic-lock revision so stale bot-side saves cannot
     // overwrite this reservation, and queue the bot's board re-render.
-    await connection.query(
-      "UPDATE games SET reservations_rev = reservations_rev + 1 WHERE thread_id = ?",
-      [threadId],
-    );
+    await connection.query("UPDATE games SET reservations_rev = reservations_rev + 1 WHERE thread_id = ?", [threadId]);
     await connection.query(
       `INSERT INTO reservation_sync_queue (thread_id, user_id, slot_key, created_at)
        VALUES (?, ?, ?, ?)`,
-      [threadId, session.discord_id, resolvedSlotKey, Math.floor(Date.now() / 1000)],
+      [threadId, userId, slot, nowSec],
     );
+    return game;
+  });
+}
 
-    await connection.commit();
-    liveHub().release(threadId, session.discord_id);
-    liveHub().lobbyChanged(threadId);
-    auditReservation(
-      game,
-      threadId,
-      session,
-      isFillerSlot(resolvedSlotKey) ? "reserve_filler" : isCoopSlot(resolvedSlotKey) ? "reserve_coop" : "reserve",
-      resolvedSlotKey,
-    );
-    return NextResponse.json({
-      ok: true,
-      reservation: {
-        thread_id: threadId,
-        slot_key: resolvedSlotKey,
-        user_id: session.discord_id,
-      },
-    });
-  } catch (error) {
-    if (error instanceof DatabaseConfigError) {
-      console.error("[reserve] database configuration error:", error.message);
-      return jsonError(error.message, 503);
-    }
-    await connection.rollback().catch(() => {});
-    console.error("[reserve] POST failed:", error);
-    return jsonError("Database unavailable", 503);
-  } finally {
-    connection.release();
-  }
+/** Until when the host keeps a player where the Host Tool placed them (epoch s; 0 = until a host changes it, -1 = not at all). */
+function hostLockOf(gameData: GameDataDocument, userId: string): number {
+  const locks = gameData.host_locks && typeof gameData.host_locks === "object" ? (gameData.host_locks as Record<string, unknown>) : {};
+  return Number(locks[userId] ?? -1);
 }
 
 export async function DELETE(request: NextRequest) {
@@ -426,97 +483,51 @@ export async function DELETE(request: NextRequest) {
     return jsonError("thread_id must be a valid Discord thread id", 400);
   }
 
-  let connection: PoolConnection;
   try {
-    connection = await getPool().getConnection();
-  } catch (error) {
-    if (error instanceof DatabaseConfigError) {
-      console.error("[reserve] database configuration error:", error.message);
-      return jsonError(error.message, 503);
-    }
-    console.error("[reserve] DELETE connect failed:", error);
-    return jsonError("Database unavailable", 503);
-  }
-  try {
-    await connection.beginTransaction();
-
-    // Lock the game row for the whole unreserve.
-    const [gameRows] = await connection.query<GamesRow[]>(
-      "SELECT * FROM games WHERE thread_id = ? FOR UPDATE",
-      [threadId],
-    );
-    const game = gameRows[0] ?? null;
-    if (!game) {
-      await connection.rollback();
-      return jsonError("Game not found", 404);
-    }
-    // Mirror the bot's /unreserve guard: reservations are locked once the
-    // game has started or ended.
-    if (game.game_started || ["ended", "cancelled"].includes(game.status ?? "")) {
-      await connection.rollback();
-      return jsonError("Reservations are locked — this game has started or ended", 409);
-    }
-    // Casino games: a plain unreserve would hand out a free re-roll; only
-    // Emergency Unreserve (api/casino/<game>/unreserve) or the host can.
-    const lockedData = parseGameData(game.game_data);
-    if (isCasinoGame(lockedData)) {
+    const { game, held } = await withGame(threadId, async (connection, game) => {
+      // Mirror the bot's /unreserve guard: reservations are locked once the
+      // game has started or ended.
+      if (game.game_started || ["ended", "cancelled"].includes(game.status ?? "")) {
+        throw new Refused("Reservations are locked — this game has started or ended", 409);
+      }
+      const gameData = parseGameData(game.game_data);
+      const [heldRows] = await connection.query<SlotRow[]>(`${SLOTS_SQL} AND user_id = ?`, [threadId, session.discord_id]);
+      const held = heldRows.map((row) => String(row.slot_key));
+      // Casino games: a plain unreserve would hand out a free re-roll; only
+      // Emergency Unreserve (api/casino/<game>/unreserve) or the host can.
       // A co-op never rolled anything, so they may simply leave (2026-11-15).
-      const [mine] = await connection.query<SlotRow[]>(
-        "SELECT slot_key, user_id FROM game_reservations WHERE thread_id = ? AND user_id = ?",
+      if (isCasinoGame(gameData) && !(held.length > 0 && held.every(isCoopSlot))) {
+        throw new Refused("This is a Casino game: if you can't play, use Emergency Unreserve under your nation.", 409);
+      }
+      // The Host Tool placed them: they can't undo it themselves for a while (bot _host_lock).
+      const lockUntil = hostLockOf(gameData, session.discord_id);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (lockUntil === 0) throw new Refused("The host placed you on this nation: ask a host if you need to change it.", 409);
+      if (lockUntil > nowSec) {
+        throw new Refused(`The host just placed you on this nation: you can change it in ${lockUntil - nowSec}s.`, 409);
+      }
+
+      const [result] = await connection.query<ResultSetHeader>(
+        "DELETE FROM game_reservations WHERE thread_id = ? AND user_id = ?",
         [threadId, session.discord_id],
       );
-      const onlyCoop = mine.length > 0 && mine.every((row) => String(row.slot_key).includes("_coop"));
-      if (!onlyCoop) {
-        await connection.rollback();
-        return jsonError("This is a Casino game: if you can't play, use Emergency Unreserve under your nation.", 409);
-      }
-    }
-    // The Host Tool placed them: they can't undo it themselves for a while (bot _host_lock).
-    const locks = lockedData.host_locks && typeof lockedData.host_locks === "object" ? (lockedData.host_locks as Record<string, unknown>) : {};
-    const lockUntil = Number(locks[session.discord_id] ?? -1);
-    const nowSec = Math.floor(Date.now() / 1000);
-    if (lockUntil === 0) {
-      await connection.rollback();
-      return jsonError("The host placed you on this nation: ask a host if you need to change it.", 409);
-    }
-    if (lockUntil > nowSec) {
-      await connection.rollback();
-      return jsonError(`The host just placed you on this nation: you can change it in ${lockUntil - nowSec}s.`, 409);
-    }
+      if (result.affectedRows === 0) throw new Refused("You have no reservation in this game", 404);
+      // Leaving a major: its first co-op takes over (drafts: the captains decide).
+      if (!gameData.is_draft) await promoteCoops(connection, threadId, held, nowSec);
 
-    const [heldRows] = await connection.query<SlotRow[]>(
-      "SELECT slot_key, user_id FROM game_reservations WHERE thread_id = ? AND user_id = ?",
-      [threadId, session.discord_id],
-    );
-    const [result] = await connection.query<ResultSetHeader>(
-      "DELETE FROM game_reservations WHERE thread_id = ? AND user_id = ?",
-      [threadId, session.discord_id],
-    );
-    if (result.affectedRows === 0) {
-      await connection.rollback();
-      return jsonError("You have no reservation in this game", 404);
-    }
-    // Leaving a major: its first co-op takes over (drafts: the captains decide).
-    if (!lockedData.is_draft) {
-      await promoteCoops(connection, threadId, heldRows.map((row) => String(row.slot_key)), nowSec);
-    }
-
-    // Bump the optimistic-lock revision and queue the unreserve so the bot's
-    // reservation_sync_loop strips the user from the game document and
-    // re-renders the Discord reservation board.
-    await connection.query(
-      "UPDATE games SET reservations_rev = reservations_rev + 1 WHERE thread_id = ?",
-      [threadId],
-    );
-    await connection.query(
-      `INSERT INTO reservation_sync_queue (thread_id, user_id, slot_key, action, created_at)
-       VALUES (?, ?, '', 'unreserve', ?)`,
-      [threadId, session.discord_id, Math.floor(Date.now() / 1000)],
-    );
-
-    await connection.commit();
+      // Bump the optimistic-lock revision and queue the unreserve so the bot's
+      // reservation_sync_loop strips the user from the game document and
+      // re-renders the Discord reservation board.
+      await connection.query("UPDATE games SET reservations_rev = reservations_rev + 1 WHERE thread_id = ?", [threadId]);
+      await connection.query(
+        `INSERT INTO reservation_sync_queue (thread_id, user_id, slot_key, action, created_at)
+         VALUES (?, ?, '', 'unreserve', ?)`,
+        [threadId, session.discord_id, nowSec],
+      );
+      return { game, held };
+    });
     liveHub().lobbyChanged(threadId);
-    auditReservation(game, threadId, session, "unreserve", heldRows.map((row) => String(row.slot_key)).join(", "));
+    auditReservation(game, threadId, session, "unreserve", held.join(", "));
     return NextResponse.json({
       ok: true,
       unreserved: {
@@ -525,14 +536,6 @@ export async function DELETE(request: NextRequest) {
       },
     });
   } catch (error) {
-    if (error instanceof DatabaseConfigError) {
-      console.error("[reserve] database configuration error:", error.message);
-      return jsonError(error.message, 503);
-    }
-    await connection.rollback().catch(() => {});
-    console.error("[reserve] DELETE failed:", error);
-    return jsonError("Database unavailable", 503);
-  } finally {
-    connection.release();
+    return failure(error, "DELETE");
   }
 }

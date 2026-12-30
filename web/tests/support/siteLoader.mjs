@@ -13,8 +13,9 @@ const stub = (code) => ({ url: "data:text/javascript," + encodeURIComponent(code
 export async function resolve(specifier, context, next) {
   if (specifier === "@/lib/db") return stub("export const getPool = () => globalThis.__siteDb; export class DatabaseConfigError extends Error {}");
   if (/^next\\/\\w+$/.test(specifier)) return next(specifier + ".js", context);
-  if (specifier.startsWith("@/")) {
-    const url = ${JSON.stringify(root)} + specifier.slice(2);
+  const near = /^\\.\\.?\\//.test(specifier) && context.parentURL?.startsWith(${JSON.stringify(root)});
+  if (specifier.startsWith("@/") || near) {
+    const url = near ? new URL(specifier, context.parentURL).href : ${JSON.stringify(root)} + specifier.slice(2);
     for (const end of ["", ".ts", ".tsx", "/index.ts"]) if (/\\.[a-z]+$/.test(url + end) && existsSync(fileURLToPath(url + end))) return next(url + end, end || /ts$/.test(url) ? context : { ...context, importAttributes: { type: "json" } });
   }
   return next(specifier, context);

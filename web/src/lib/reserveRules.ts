@@ -48,6 +48,40 @@ export interface RuleGame {
   start_timestamp?: number | null;
 }
 
+/** Which of a game's settings the checks below go by. Not the others: those are only looked at while saving. */
+const CHECKED: Record<keyof GameDataDocument, boolean> = {
+  lockdown: true,
+  require_ironlegion: true,
+  add_on: true,
+  randomizer_only: true,
+  capacity: false,
+  locked_regions: true,
+  vip_open_regions: true,
+  layout_disabled_nations: true,
+  custom_map: true,
+  is_draft: true,
+  host_locks: false,
+  major_lock_level: true,
+  minor_lock_level: true,
+};
+const CHECKED_KEYS = (Object.keys(CHECKED) as (keyof GameDataDocument)[]).filter((key) => CHECKED[key]);
+
+/**
+ * Everything of a game that gameClosedRefusal and nationRefusal go by, as text.
+ * A reservation is checked first and saved after, so the save compares: the
+ * same text means that the checks still hold.
+ */
+export function rulesOf(game: RuleGame, gameData: GameDataDocument): string {
+  return JSON.stringify([
+    game.guild_id ?? null,
+    game.mode,
+    game.status,
+    Boolean(game.game_started),
+    game.start_timestamp ?? null,
+    ...CHECKED_KEYS.map((key) => gameData[key] ?? null),
+  ]);
+}
+
 export interface Refusal {
   message: string;
   status: number;
