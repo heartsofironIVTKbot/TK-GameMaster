@@ -86,6 +86,10 @@ interface MapViewerProps {
   onReservationsChange?: (reservations: LobbyReservation[]) => void;
   /** Reports the active lobby's host lock state (Locked Nations section). */
   onGameLockChange?: (lock: LobbyGameLock | null) => void;
+  /** This game's reservations and locks have arrived (the page's loading screen waits for them). */
+  onLobbyLoaded?: (threadId: string) => void;
+  /** The map's drawing couldn't be loaded, also after trying again. */
+  onMapFailed?: () => void;
   /** Imperative camera request: pan/zoom to this nation tag (roster click). */
   focusRequest?: { tag: string; nonce: number } | null;
   /** Live map host tools: drop players onto nations (null when off). */
@@ -164,6 +168,12 @@ const HOVER_DEBOUNCE_MS = 100;
 // While the live connection (/api/live) is up, changes are pushed and the
 // poll is only a slow safety net.
 const RESERVATION_POLL_MS = 8000;
+/** The first lobby didn't come: ask again after this long, plus up to as much again so that not everyone asks at once. */
+const FIRST_LOBBY_RETRY_MS = 2000;
+/** A lobby request that hangs this long counts as lost. */
+const LOBBY_TIMEOUT_MS = 15_000;
+/** The map's drawing didn't come: how long to wait before each further try. */
+const MAP_RETRY_MS = [1500, 4000];
 /** With live updates on (they also reconnect by themselves when they go quiet). */
 const RESERVATION_SAFETY_POLL_MS = 300_000;
 // SVG renderer drawn one screen past each edge (DRAW_PADDING, shared with the
@@ -855,7 +865,7 @@ async function fetchReservations(
   try {
     const params = new URLSearchParams({ thread_id: threadId });
     if (known) params.set("known", known);
-    const response = await fetch(`/api/reserve?${params}`, { cache: "no-store" });
+    const response = await fetch(`/api/reserve?${params}`, { cache: "no-store", signal: AbortSignal.timeout(LOBBY_TIMEOUT_MS) });
     if (!response.ok) return null;
     return parseLobby(await response.json());
   } catch {
@@ -916,6 +926,8 @@ export default function MapViewer({
   onNationsChange,
   onReservationsChange,
   onGameLockChange,
+  onLobbyLoaded,
+  onMapFailed,
   focusRequest = null,
   hostTools = null,
   reservationsNonce = 0,
@@ -1011,30 +1023,42 @@ export default function MapViewer({
     [world],
   );
 
+  const mapFailedRef = useRef(onMapFailed);
+  useEffect(() => {
+    mapFailedRef.current = onMapFailed;
+  }, [onMapFailed]);
   useEffect(() => {
     let cancelled = false;
-    fetch(versionedMapUrl(geoJsonUrl))
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error(`Failed to load map: HTTP ${response.status}`);
-        }
-        return response.json() as Promise<NationFeatureCollection>;
-      })
-      .then((collection) => {
-        if (cancelled) return;
-        const pixelWorld = computePixelWorld(collection);
-        setWorld(pixelWorld);
-        setData(withWorldCopies(collection, pixelWorld));
-        setLoadedUrl(geoJsonUrl);
-        setError(null);
-      })
-      .catch((reason: unknown) => {
-        if (!cancelled) {
+    let timer: number | undefined;
+    const load = (attempt: number) =>
+      fetch(versionedMapUrl(geoJsonUrl))
+        .then((response) => {
+          if (!response.ok) {
+            throw new Error(`Failed to load map: HTTP ${response.status}`);
+          }
+          return response.json() as Promise<NationFeatureCollection>;
+        })
+        .then((collection) => {
+          if (cancelled) return;
+          const pixelWorld = computePixelWorld(collection);
+          setWorld(pixelWorld);
+          setData(withWorldCopies(collection, pixelWorld));
+          setLoadedUrl(geoJsonUrl);
+          setError(null);
+        })
+        .catch((reason: unknown) => {
+          if (cancelled) return;
+          if (attempt < MAP_RETRY_MS.length) {
+            timer = window.setTimeout(() => void load(attempt + 1), MAP_RETRY_MS[attempt]);
+            return;
+          }
           setError(reason instanceof Error ? reason.message : String(reason));
-        }
-      });
+          mapFailedRef.current?.();
+        });
+    void load(0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [geoJsonUrl]);
 
@@ -1148,13 +1172,21 @@ export default function MapViewer({
   useEffect(() => {
     if (!selectedThread) return undefined;
     let cancelled = false;
-    void loadLobby(selectedThread);
+    let timer: number | undefined;
+    const load = async () => {
+      const loaded = await loadLobby(selectedThread);
+      // Never came, over the live connection neither: the page still waits for it.
+      if (loaded || cancelled || lobbyVersionRef.current?.threadId === selectedThread) return;
+      timer = window.setTimeout(() => void load(), FIRST_LOBBY_RETRY_MS * (1 + Math.random()));
+    };
+    void load();
     const onVisibility = () => {
       if (!cancelled && !document.hidden && !liveConnectedRef.current) void loadLobby(selectedThread);
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [selectedThread, loadLobby, reservationsNonce]);
@@ -1336,6 +1368,11 @@ export default function MapViewer({
   useEffect(() => {
     onGameLockChange?.(lobbyLock);
   }, [lobbyLock, onGameLockChange]);
+
+  const loadedThread = lobbyState?.threadId ?? null;
+  useEffect(() => {
+    if (loadedThread) onLobbyLoaded?.(loadedThread);
+  }, [loadedThread, onLobbyLoaded]);
 
   // tag -> nation properties, from the first occurrence of each nation
   // (the three world copies share their properties). Void features carry no

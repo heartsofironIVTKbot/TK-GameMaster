@@ -22,7 +22,7 @@ import {
   type DraftPoolEntry,
   type DraftSlot,
 } from "@/lib/draft";
-import GamePicker, { GamesPending } from "@/components/GamePicker";
+import GamePicker, { GameOpening, OpeningFailed } from "@/components/GamePicker";
 import HostToolsPanel from "@/components/live/HostToolsPanel";
 import HostPrompt, {
   type HostPromptChoice,
@@ -36,7 +36,7 @@ import {
 } from "@/components/live/hostTypes";
 import { useHostTools } from "@/components/live/useHostTools";
 import { boardDisplayName, canonicalName, majorTagsFor, nationMatchKeys } from "@/data/nationCategories";
-import { gameToOpen, inOrder, type GameChoice } from "@/lib/openGame";
+import { gameToOpen, inOrder, justPosted, type GameChoice } from "@/lib/openGame";
 import { formatSessionTime } from "@/lib/sessionTime";
 import type { RosterAssignPayload } from "@/lib/scheduleTypes";
 import type { ResourceEntry } from "@/lib/presetTypes";
@@ -71,6 +71,8 @@ const MapViewer = dynamic(() => import("@/components/MapViewer"), {
 
 /** The games list didn't come: how long to wait before each further try. */
 const LIST_RETRY_MS = [1000, 3000];
+/** A game announced this very moment isn't saved yet: ask again after this long, plus up to a second so that not everyone asks at once. */
+const JUST_POSTED_RETRY_MS = 2500;
 /** A request that hangs this long counts as lost. */
 const LIST_TIMEOUT_MS = 12_000;
 
@@ -79,9 +81,15 @@ export default function Home() {
   // and the map viewer (reservation picker). Falls back gracefully when the
   // database is unreachable or no active lobbies exist.
   const [games, setGames] = useState<GameLobby[]>([]);
-  // Without the list, or without a game to open for certain, the bare map would look like one where everything is locked.
+  // Without the list, or without a game to open for certain, the bare map would look like one where everything is locked,
+  // so a loading screen stays over the page until all of the game is here.
   const [gamesList, setGamesList] = useState<"loading" | "ready" | "failed">("loading");
   const [listAsked, setListAsked] = useState(0);
+  /** The link's game was announced a moment ago and isn't saved yet: waiting for it. */
+  const [awaitingPost, setAwaitingPost] = useState(false);
+  /** The game whose reservations and locks have arrived. */
+  const [lobbyLoaded, setLobbyLoaded] = useState<string | null>(null);
+  const [mapFailed, setMapFailed] = useState(false);
   const [pickGame, setPickGame] = useState<{ choose: GameChoice; games: GameLobby[] } | null>(null);
   /** The server in the link (the Player Panel's). */
   const [linkedGuild, setLinkedGuild] = useState<string | null>(null);
@@ -179,18 +187,26 @@ export default function Home() {
     const guild = wanted ? null : query.get("guild");
     const which = wanted ? `?game=${encodeURIComponent(wanted)}` : guild ? `?guild=${encodeURIComponent(guild)}` : "";
     const load = async (attempt: number) => {
+      const waitForPost = (missing: boolean | undefined) => {
+        if (!missing || !wanted || !justPosted(wanted, Date.now())) return false;
+        setAwaitingPost(true);
+        timer = window.setTimeout(() => void load(0), JUST_POSTED_RETRY_MS + Math.random() * 1000);
+        return true;
+      };
       try {
         const response = await fetch(`/api/games${which}`, { cache: "no-store", signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
         if (!response.ok) {
-          const body = (await response.json().catch(() => null)) as { access?: string; error?: string } | null;
+          const body = (await response.json().catch(() => null)) as { access?: string; error?: string; missing?: boolean } | null;
           if (body?.access !== "login" && body?.access !== "not_member") throw new Error(`HTTP ${response.status}`);
           if (cancelled) return;
+          // Which server it's on isn't known yet either; logging in can't wait.
+          if (body.access === "not_member" && waitForPost(body.missing)) return;
           setAccessDenied({ reason: body.access, message: body.error ?? "" });
           setGamesList("ready");
           return;
         }
-        const { games: open } = (await response.json()) as { games: GameLobby[] };
-        if (cancelled) return;
+        const { games: open, missing } = (await response.json()) as { games: GameLobby[]; missing?: boolean };
+        if (cancelled || waitForPost(missing)) return;
         setGames(open);
         setLinkedGuild(guild);
         setGamesList("ready");
@@ -223,6 +239,8 @@ export default function Home() {
       window.clearTimeout(timer);
     };
   }, [listAsked]);
+  // The map's code comes with the list, not after it.
+  useEffect(() => void import("@/components/MapViewer").catch(() => {}), []);
 
   // Is the viewer a VIP on the selected game's server (nations locked "except VIPs").
   const [vipOf, setVipOf] = useState<{ thread: string; vip: boolean } | null>(null);
@@ -719,6 +737,9 @@ export default function Home() {
   // starts it (lib/sealedMap.ts; the server refuses its reservations too).
   const mapClosed = Boolean(activeGame?.sealed_map);
   const mapThread = mapClosed ? "" : selectedThread;
+  // All of the game is here: its map's nations, who has which, and its locks.
+  const opened = lobbyLoaded === mapThread && nationsMap === scenarioOf(scenarioId).mapUrl;
+  const opening = gamesList === "loading" || (gamesList === "ready" && !pickGame && !accessDenied && !mapClosed && !opened);
   // Casino games: the host, its co-hosts and Host Management can open players' receipts.
   const receiptGame =
     gameLock?.casino &&
@@ -777,29 +798,33 @@ export default function Home() {
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0f1d21]">
-      {/* Map fills the full viewport edge-to-edge. */}
-      <MapViewer
-        scenarioId={scenarioId}
-        games={games}
-        selectedThread={mapThread}
-        selected={selected}
-        onSelectNation={handleSelectNation}
-        drawerMinimized={drawerMinimized}
-        onToggleDrawer={handleToggleDrawer}
-        onCloseDrawer={handleCloseDrawer}
-        authUser={authUser}
-        onNationsChange={handleNationsChange}
-        onReservationsChange={handleReservationsChange}
-        onGameLockChange={handleGameLockChange}
-        focusRequest={focusRequest}
-        hostTools={mapHostTools}
-        reservationsNonce={reservationsNonce}
-        viewerIsHost={host.isHost}
-        receiptGame={receiptGame}
-        onJoinDraft={openJoin}
-        hostLockedTags={hostLockedTags}
-        viewerVip={viewerVip}
-      />
+      {/* Map fills the full viewport edge-to-edge. Only once it's known which map: it used to load Vanilla's first. */}
+      {gamesList === "ready" && (
+        <MapViewer
+          scenarioId={scenarioId}
+          games={games}
+          selectedThread={mapThread}
+          selected={selected}
+          onSelectNation={handleSelectNation}
+          drawerMinimized={drawerMinimized}
+          onToggleDrawer={handleToggleDrawer}
+          onCloseDrawer={handleCloseDrawer}
+          authUser={authUser}
+          onNationsChange={handleNationsChange}
+          onReservationsChange={handleReservationsChange}
+          onGameLockChange={handleGameLockChange}
+          onLobbyLoaded={setLobbyLoaded}
+          onMapFailed={() => setMapFailed(true)}
+          focusRequest={focusRequest}
+          hostTools={mapHostTools}
+          reservationsNonce={reservationsNonce}
+          viewerIsHost={host.isHost}
+          receiptGame={receiptGame}
+          onJoinDraft={openJoin}
+          hostLockedTags={hostLockedTags}
+          viewerVip={viewerVip}
+        />
+      )}
 
       {/* Left slide-out reservation board (below the top bar). */}
       <ReservationDrawer
@@ -1032,10 +1057,10 @@ export default function Home() {
         </div>
       )}
 
-      {gamesList !== "ready" && (
-        <GamesPending
-          key={listAsked}
-          failed={gamesList === "failed"}
+      {opening && !mapFailed && <GameOpening key={listAsked} name={selectedGame?.thread_name?.trim() || null} justPosted={awaitingPost && !selectedGame} />}
+      {gamesList === "failed" && (
+        <OpeningFailed
+          what="games"
           guild={linkedGuild}
           onRetry={() => {
             setGamesList("loading");
@@ -1043,6 +1068,7 @@ export default function Home() {
           }}
         />
       )}
+      {opening && mapFailed && <OpeningFailed what="map" guild={linkedGuild} onRetry={() => window.location.reload()} />}
       {pickGame && <GamePicker choose={pickGame.choose} games={pickGame.games} guild={linkedGuild} />}
 
       {/* A shared link for someone who can't see this game: say why, and nothing else. */}

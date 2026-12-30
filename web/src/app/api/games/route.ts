@@ -27,6 +27,7 @@ import { UNSTARTED_GAME_CLOSES_AFTER_SEC } from "@/lib/gameWindow";
  * else (players) a GameMaster server they're a member of.
  * Only for that server's members, signed in (lib/mapAccess.ts): anyone else
  * gets no games and `access` ("login" / "not_member") with the reason.
+ * `missing`: the game of ?game= isn't saved (yet).
  */
 
 const THREAD_RE = /^\d{10,25}$/;
@@ -83,6 +84,9 @@ export async function GET(request: NextRequest) {
   const linked = request.nextUrl.searchParams.get("game") ?? "";
   const asked = request.nextUrl.searchParams.get("guild") ?? "";
   const server = THREAD_RE.test(asked) ? asked : null;
+  // The link's game isn't saved at all: over long ago, or announced this very
+  // moment (then the map waits for it, lib/openGame.ts justPosted).
+  let missing = false;
   try {
     // The sample lobbies belong to the home server.
     if (isSchedulerDemo()) {
@@ -90,10 +94,12 @@ export async function GET(request: NextRequest) {
       if (demoGuild !== HOME_GUILD_ID) return NextResponse.json({ games: [] });
       return NextResponse.json({ games: await Promise.all(demoLobbies(true).map(async (game) => ({ ...game, version: await mapVersionOf(demoGuild, game.mode) }))) });
     }
-    const guildId = (THREAD_RE.test(linked) ? await gameGuildOf(linked) : null) ?? server ?? (await defaultGuild());
+    const linkedGuild = THREAD_RE.test(linked) ? await gameGuildOf(linked) : null;
+    missing = linkedGuild === null && THREAD_RE.test(linked);
+    const guildId = linkedGuild ?? server ?? (await defaultGuild());
     if (guildId === null) {
       return NextResponse.json(
-        { games: [], access: "not_member", error: ACCESS_MESSAGES.no_server },
+        { games: [], missing, access: "not_member", error: ACCESS_MESSAGES.no_server },
         { status: 403, headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -101,7 +107,7 @@ export async function GET(request: NextRequest) {
     const access = await mapAccessFor(guildId);
     if (!access.ok) {
       return NextResponse.json(
-        { games: [], access: access.reason, error: access.message },
+        { games: [], missing, access: access.reason, error: access.message },
         { status: access.reason === "login" ? 401 : 403, headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -143,7 +149,7 @@ export async function GET(request: NextRequest) {
         return open ? { ...game, sealed: true } : { ...game, sealed: true, sealed_map: true };
       }),
     );
-    return NextResponse.json({ games });
+    return NextResponse.json({ games, missing });
   } catch (error) {
     if (error instanceof DatabaseConfigError) {
       // Missing MYSQL_* env vars: tell the client exactly what to fix.

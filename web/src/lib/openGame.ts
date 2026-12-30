@@ -21,6 +21,20 @@ export function gameToOpen<Game extends Listed>(games: Game[], linked: string | 
   return { choose: games.length === 0 ? "none" : "several" };
 }
 
+/** How long after its announcement a game that isn't saved yet is waited for. */
+const JUST_POSTED_MS = 3 * 60_000;
+
+/**
+ * The link's game isn't known at all yet: was it announced only a moment ago?
+ * Its id is its announcement's, and a Discord id says when it was made. The
+ * viewer's clock can be off, hence both ways.
+ */
+export function justPosted(threadId: string, nowMs: number): boolean {
+  if (!/^\d{17,20}$/.test(threadId)) return false;
+  const postedMs = Number(BigInt(threadId) >> BigInt(22)) + 1_420_070_400_000;
+  return Math.abs(nowMs - postedMs) < JUST_POSTED_MS;
+}
+
 /** Running games first, then the next ones by their start, then those without a time or whose time has passed. */
 export function inOrder<Game extends Listed>(games: Game[], nowSec: number): Game[] {
   const rank = (game: Game) => {

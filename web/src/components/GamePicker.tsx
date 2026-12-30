@@ -62,32 +62,58 @@ export default function GamePicker({ choose, games, guild }: { choose: GameChoic
   );
 }
 
-/** The list of games isn't here yet (said only when it takes a moment), or can't be loaded. */
-export function GamesPending({ failed, guild, onRetry }: { failed: boolean; guild: string | null; onRetry: () => void }) {
-  const [slow, setSlow] = useState(false);
+/** Longer than this, and the loading screen says it goes on by itself. */
+const SLOW_MS = 8_000;
+/** Longer than this, and it offers a fresh try. */
+const STUCK_MS = 30_000;
+
+/**
+ * The loading screen: over the whole page until the game, its map and who has
+ * which nation are all here. Before that every nation would look locked, or
+ * free although it's taken.
+ */
+export function GameOpening({ name, justPosted }: { name: string | null; justPosted: boolean }) {
+  const [waited, setWaited] = useState<"short" | "slow" | "stuck">("short");
   useEffect(() => {
-    const timer = window.setTimeout(() => setSlow(true), 700);
-    return () => window.clearTimeout(timer);
+    const timers = [window.setTimeout(() => setWaited("slow"), SLOW_MS), window.setTimeout(() => setWaited("stuck"), STUCK_MS)];
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, []);
-  if (failed) {
-    return (
-      <Window title="Couldn't load the games" text="The list of games didn't arrive. Check your connection and try again. If you use a VPN, try it without.">
-        <button type="button" onClick={onRetry} className="gm-btn gm-btn-primary mt-5 h-11 px-6">
-          <RefreshCw aria-hidden /> Try again
-        </button>
-        <a href={exploreHref(guild)} className="gm-btn gm-btn-secondary mt-2 h-11 px-6">
-          Explore maps
-        </a>
-      </Window>
-    );
-  }
-  // Tours wait: they would open on top of the list.
-  if (!slow) return <div data-tutorial-wait className="pointer-events-none absolute inset-0" />;
+  const note = justPosted
+    ? "It was announced only a moment ago. It opens by itself in a few seconds, no need to reload."
+    : waited === "short"
+      ? null
+      : "This is taking longer than usual. It opens by itself as soon as it's ready, no need to reload.";
+  // Tours wait: they would open on top of it.
   return (
-    <div data-tutorial-wait className="absolute inset-0 z-[4000] flex items-center justify-center bg-ink-950/90 p-4 backdrop-blur-sm">
-      <p role="status" className="flex items-center gap-3 text-[15px] text-ink-200">
-        <LoaderCircle aria-hidden className="h-5 w-5 animate-spin text-brand-400 motion-reduce:animate-none" /> Loading the games…
-      </p>
+    <div data-tutorial-wait className="absolute inset-0 z-[4000] flex items-center justify-center bg-ink-950 p-4">
+      <div role="status" className="flex max-w-md flex-col items-center text-center">
+        <LoaderCircle aria-hidden className="h-9 w-9 animate-spin text-brand-400 motion-reduce:animate-none" />
+        <p className="gm-title mt-4 text-[26px]">Opening the game…</p>
+        {name && <p className="mt-1 text-[15px] text-ink-200">{name}</p>}
+        {note && <p className="mt-3 text-sm text-ink-300">{note}</p>}
+        {waited === "stuck" && (
+          <button type="button" onClick={() => window.location.reload()} className="gm-btn gm-btn-secondary mt-5 h-11 px-6">
+            <RefreshCw aria-hidden /> Try again
+          </button>
+        )}
+      </div>
     </div>
+  );
+}
+
+/** The list of games or the map's drawing can't be loaded. */
+export function OpeningFailed({ what, guild, onRetry }: { what: "games" | "map"; guild: string | null; onRetry: () => void }) {
+  return (
+    <Window
+      title={what === "map" ? "Couldn't load the map" : "Couldn't load the games"}
+      text={`${what === "map" ? "The map" : "The list of games"} didn't arrive. Check your connection and try again. If you use a VPN, try it without.`}
+    >
+      <button type="button" onClick={onRetry} className="gm-btn gm-btn-primary mt-5 h-11 px-6">
+        <RefreshCw aria-hidden /> Try again
+      </button>
+      <a href={exploreHref(guild)} className="gm-btn gm-btn-secondary mt-2 h-11 px-6">
+        Explore maps
+      </a>
+    </Window>
   );
 }
