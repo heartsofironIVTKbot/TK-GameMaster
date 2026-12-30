@@ -132,6 +132,8 @@ update — see `docs/backups.md`.
 > to **Aiven Developer ($5/month)** for (a) choosing the region (Frankfurt,
 > next to Render) and (b) uptime guarantees and email support. It's a
 > one-click upgrade; connection details stay the same.
+> **Done** (seen 2026-12-30): the database is on Developer-1, Frankfurt, 1 GB
+> RAM and 8 GB of storage.
 
 ### Steps
 1. Buy a domain (if not already) and put it on Cloudflare.
