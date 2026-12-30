@@ -14,6 +14,7 @@ import html
 import asyncio
 import collections.abc
 import difflib
+import functools
 import concurrent.futures
 import contextvars
 import threading
@@ -5341,16 +5342,11 @@ class RandomizerUnreserveModal(discord.ui.Modal, title="Emergency Unreserve"):
         if user_id not in game["randomizer_unreserved"]:
             game["randomizer_unreserved"].append(user_id)
 
-        await write_json(GAMES_FILE, games_data)
-
-        # MIRROR TO MYSQL IMMEDIATELY — games.game_data carries
-        # `randomizer_unreserved` (the web /api/access gate enforces it), and
-        # the reservation rewrite removes the player's game_reservations row
-        # so a stale receipt link can never re-lock them into a run.
-        try:
-            await save_single_game(str(self.thread_id), game, rewrite_reservations=True)
-        except Exception as mirror_err:
-            print(f"[WARN] emergency unreserve MySQL mirror failed: {mirror_err}")
+        # games.game_data carries `randomizer_unreserved` (the web /api/access
+        # gate enforces it), and the reservation rewrite removes the player's
+        # game_reservations row so a stale receipt link can never re-lock them
+        # into a run.
+        await save_single_game(str(self.thread_id), game, rewrite_reservations=True)
 
         # Update the public lobby board automatically
         try: schedule_reservation_update(self.thread_id)
@@ -5430,18 +5426,50 @@ def _get_lock(filename):
     return _locks[filename]
 
 
+# Database work of a whole file (all games, the calendar...) that is still
+# running, per file. A thread can't be stopped: when the wait for it times out
+# it goes on, with its own copy of everything. On 29 December 2026 a new one
+# started beside it every time, until the bot was gone. Now the next one waits.
+_file_io_running: collections.Counter = collections.Counter()
+_file_io_guard = threading.Lock()
+
+
+def _file_io(filename, func):
+    """`func`, counted in _file_io_running for as long as its thread really runs."""
+    @functools.wraps(func)
+    def run(*args):
+        with _file_io_guard:
+            _file_io_running[filename] += 1
+        try:
+            return func(*args)
+        finally:
+            with _file_io_guard:
+                _file_io_running[filename] -= 1
+    return run
+
+
 async def _acquire_file_lock(filename, timeout: float = _FILE_LOCK_TIMEOUT):
     """Acquire a file/DB serialisation lock with a hard timeout so commands cannot
     sit on 'thinking...' forever when MySQL I/O is wedged behind the lock."""
     lock = _get_lock(filename)
+    deadline = time.monotonic() + timeout
+    stuck = TimeoutError(
+        f"Timed out waiting for {os.path.basename(filename)} lock — a previous MySQL operation is likely stuck. "
+        f"Restart the bot if this keeps happening."
+    )
     try:
         await asyncio.wait_for(lock.acquire(), timeout=timeout)
     except asyncio.TimeoutError:
-        name = os.path.basename(filename)
-        raise TimeoutError(
-            f"Timed out waiting for {name} lock — a previous MySQL operation is likely stuck. "
-            f"Restart the bot if this keeps happening."
-        )
+        raise stuck
+    try:
+        # The last holder may have given up on a thread that is still at it.
+        while _file_io_running[filename] > 0:
+            if time.monotonic() >= deadline:
+                raise stuck
+            await asyncio.sleep(0.1)
+    except BaseException:
+        lock.release()
+        raise
     return lock
 
 def get_cached_games_data() -> dict:
@@ -5864,8 +5892,9 @@ def _fetch_all_games_mysql() -> dict:
             out[tid] = _game_row_to_dict(row, res_by_thread.get(tid, {}))
         return out
     except Exception as e:
+        # Never an empty map: that reads as "there are none", and saving it would delete them.
         print(f"⚠️ Error bulk reading games from MySQL: {e}")
-        return {}
+        raise
     finally:
         if cursor is not None:
             cursor.close()
@@ -5873,162 +5902,36 @@ def _fetch_all_games_mysql() -> dict:
             conn.close()
 
 
-def _save_all_games_mysql(games_dict: dict):
-    """Persist the full games map to MySQL (games + reservations)."""
+def _fetch_one_game_mysql(thread_id: str) -> dict | None:
+    """One game as the database has it now (None: it isn't there)."""
+    conn = None
+    cursor = None
+    try:
+        conn = _db_get_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT * FROM games WHERE thread_id = %s", (str(thread_id),))
+        row = cursor.fetchone()
+        if row is None:
+            return None
+        cursor.execute("SELECT slot_key, user_id FROM game_reservations WHERE thread_id = %s", (str(thread_id),))
+        return _game_row_to_dict(row, {str(r["slot_key"]): int(r["user_id"]) for r in cursor.fetchall()})
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+
+def _delete_game_mysql(thread_id: str) -> None:
+    """Remove one game and its reservations (an announcement that was taken down)."""
     conn = None
     cursor = None
     try:
         conn = _db_get_connection()
         cursor = conn.cursor()
-        conn.start_transaction()
-        upsert = """
-            INSERT INTO games (
-                thread_id, mode, host_id, status, thread_name, game_started,
-                start_timestamp, announcement_message_id, announcement_channel_id,
-                reservations_rev, game_data, guild_id
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON DUPLICATE KEY UPDATE
-                guild_id = VALUES(guild_id),
-                mode = VALUES(mode),
-                host_id = VALUES(host_id),
-                status = VALUES(status),
-                thread_name = VALUES(thread_name),
-                game_started = VALUES(game_started),
-                start_timestamp = VALUES(start_timestamp),
-                announcement_message_id = VALUES(announcement_message_id),
-                announcement_channel_id = VALUES(announcement_channel_id),
-                reservations_rev = VALUES(reservations_rev),
-                game_data = VALUES(game_data)
-        """
-        game_rows = []
-        res_rows = []
-        thread_ids = []
-        for tid, game in (games_dict or {}).items():
-            if not isinstance(game, dict):
-                continue
-            thread_ids.append(str(tid))
-            row, rrows = _split_game_for_mysql(str(tid), game)
-            game_rows.append(row)
-            res_rows.extend(rrows)
-
-        # Refuse empty wipes — that used to happen when games.json got corrupted to {}.
-        if not thread_ids:
-            print("⚠️ Refusing to wipe MySQL games tables with an empty in-memory map")
-            conn.rollback()
-            return
-
-        # Stale-cache guard: lock rows and skip reservation rewrites when MySQL
-        # already has a newer reservations_rev from _commit_reservation_mysql.
-        cursor.execute(
-            f"SELECT thread_id, reservations_rev, game_data FROM games WHERE thread_id IN ({','.join(['%s'] * len(thread_ids))}) FOR UPDATE",
-            thread_ids,
-        )
-        db_meta = {}
-        for r in cursor.fetchall():
-            db_meta[str(r[0])] = (int(r[1] or 0), r[2])
-
-        skip_res_threads = set()
-        filtered_game_rows = []
-        for row in game_rows:
-            tid = str(row[0])
-            cache_rev = int(row[9] or 0)
-            db_rev, db_game_data = db_meta.get(tid, (0, None))
-            if tid in (games_dict or {}) and isinstance(games_dict[tid], dict) and db_game_data is not None:
-                _preserve_sticky_game_fields(games_dict[tid], _parse_mysql_json(db_game_data))
-                row, _rrows = _split_game_for_mysql(tid, games_dict[tid])
-            if cache_rev < db_rev:
-                # Keep the DB revision; still write metadata + game_data.
-                row = row[:9] + (db_rev,) + row[10:]
-                skip_res_threads.add(tid)
-                if tid in (games_dict or {}):
-                    games_dict[tid]["reservations_rev"] = db_rev
-            filtered_game_rows.append(row)
-
-        if filtered_game_rows:
-            cursor.executemany(upsert, filtered_game_rows)
-
-        placeholders = ",".join(["%s"] * len(thread_ids))
-        # Delete orphaned games (e.g. host-panel thread migration via pop()).
-        cursor.execute(
-            f"DELETE FROM games WHERE thread_id NOT IN ({placeholders})",
-            thread_ids,
-        )
-
-        rewrite_ids = [tid for tid in thread_ids if tid not in skip_res_threads]
-        if rewrite_ids:
-            rh = ",".join(["%s"] * len(rewrite_ids))
-            # Preserve receipt log message ids AND the web re-roll budget
-            # (`rerolls_used`) across the rewrite — dropping it would reset
-            # the casino wheel's re-roll counter mid-session.
-            cursor.execute(
-                f"SELECT thread_id, slot_key, user_id, log_message_id, rerolls_used FROM game_reservations WHERE thread_id IN ({rh})",
-                rewrite_ids,
-            )
-            preserved_meta = {}
-            for r in cursor.fetchall():
-                preserved_meta[(str(r[0]), str(r[1]), int(r[2]))] = (
-                    int(r[3]) if r[3] is not None else None,
-                    int(r[4] or 0),
-                )
-            cursor.execute(
-                f"DELETE FROM game_reservations WHERE thread_id IN ({rh})",
-                rewrite_ids,
-            )
-            kept_res = []
-            for r in res_rows:
-                if r[0] in skip_res_threads:
-                    continue
-                tid_r, slot_r, uid_r = str(r[0]), str(r[1]), int(r[2])
-                log_id, rerolls_used = preserved_meta.get(
-                    (tid_r, slot_r, uid_r), (None, 0)
-                )
-                kept_res.append((tid_r, slot_r, uid_r, log_id, rerolls_used))
-            if kept_res:
-                cursor.executemany(
-                    "INSERT INTO game_reservations (thread_id, slot_key, user_id, log_message_id, rerolls_used) VALUES (%s, %s, %s, %s, %s)",
-                    kept_res,
-                )
-            # Intentional reservation rewrite wins over concurrent atomic inserts
-            # that raced between cache load and this save; bump so losers can detect.
-            cursor.execute(
-                f"UPDATE games SET reservations_rev = reservations_rev + 1 WHERE thread_id IN ({rh})",
-                rewrite_ids,
-            )
-            cursor.execute(
-                f"SELECT thread_id, reservations_rev FROM games WHERE thread_id IN ({rh})",
-                rewrite_ids,
-            )
-            for tid, rev in cursor.fetchall():
-                tid = str(tid)
-                if tid in (games_dict or {}) and isinstance(games_dict[tid], dict):
-                    games_dict[tid]["reservations_rev"] = int(rev or 0)
-
-        # If we skipped reservation rewrites (newer DB rev), pull the truth into
-        # the caller's map so _set_games_cache doesn't keep a stale snapshot.
-        if skip_res_threads:
-            sh = ",".join(["%s"] * len(skip_res_threads))
-            cursor.execute(
-                f"SELECT thread_id, slot_key, user_id FROM game_reservations WHERE thread_id IN ({sh})",
-                list(skip_res_threads),
-            )
-            refreshed: dict[str, dict] = {tid: {} for tid in skip_res_threads}
-            for r in cursor.fetchall():
-                refreshed[str(r[0])][str(r[1])] = int(r[2])
-            for tid, res in refreshed.items():
-                if tid in (games_dict or {}) and isinstance(games_dict[tid], dict):
-                    games_dict[tid]["reservations"] = res
+        cursor.execute("DELETE FROM game_reservations WHERE thread_id = %s", (str(thread_id),))
+        cursor.execute("DELETE FROM games WHERE thread_id = %s", (str(thread_id),))
         conn.commit()
-        # What the database holds now, for the per-game save's merge.
-        for tid in thread_ids:
-            if tid in (games_dict or {}) and isinstance(games_dict[tid], dict):
-                _note_reservation_base(tid, games_dict[tid].get("reservations"))
-    except Exception as e:
-        if conn is not None:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-        print(f"⚠️ Error bulk saving games to MySQL: {e}")
     finally:
         if cursor is not None:
             cursor.close()
@@ -6054,8 +5957,9 @@ def _fetch_all_schedule_mysql() -> list:
             out.append(slot)
         return out
     except Exception as e:
+        # Never an empty list: that reads as "there are none", and saving it would delete them.
         print(f"⚠️ Error bulk reading schedule from MySQL: {e}")
-        return []
+        raise
     finally:
         if cursor is not None:
             cursor.close()
@@ -6144,6 +6048,7 @@ def _save_all_schedule_mysql(schedule_list: list):
             except Exception:
                 pass
         print(f"⚠️ Error bulk saving schedule to MySQL: {e}")
+        raise
     finally:
         if cursor is not None:
             cursor.close()
@@ -6167,8 +6072,9 @@ def _fetch_all_locked_days_mysql() -> list:
             out.append(rec)
         return out
     except Exception as e:
+        # Never an empty list: that reads as "there are none", and saving it would delete them.
         print(f"⚠️ Error bulk reading locked days from MySQL: {e}")
-        return []
+        raise
     finally:
         if cursor is not None:
             cursor.close()
@@ -6227,6 +6133,7 @@ def _save_all_locked_days_mysql(locked_list: list):
             except Exception:
                 pass
         print(f"⚠️ Error bulk saving locked days to MySQL: {e}")
+        raise
     finally:
         if cursor is not None:
             cursor.close()
@@ -7402,18 +7309,46 @@ async def _refresh_player_stats_cache():
         _set_player_stats_cache(data)
     return data
 
+# Per reload of all games that is running: the games saved meanwhile.
+_games_reloads: list[set] = []
+
+
+async def _reload_all_games(label: str) -> None:
+    """Load every game into the cache; the caller holds the games lock. Single
+    saves don't wait for that lock, so a game saved while this ran is read once
+    more: the copy from before its save must not come back."""
+    saved: set = set()
+    _games_reloads.append(saved)
+    try:
+        data = await _run_mysql_io(_file_io(GAMES_FILE, _fetch_all_games_mysql), label=label)
+        while saved:
+            tid = saved.pop()
+            game = await _run_mysql_io(_fetch_one_game_mysql, tid, label=f"{label} ({tid})")
+            if game is None:
+                data.pop(tid, None)
+            else:
+                data[tid] = game
+        _set_games_cache(data)
+    finally:
+        _games_reloads[:] = [other for other in _games_reloads if other is not saved]
+
+
+def _cache_saved_game(tid: str, game: dict) -> None:
+    """Keep a game that is in the database now. An empty cache stays empty: with
+    one game in it, it would pass for the whole list."""
+    for saved in _games_reloads:
+        saved.add(tid)
+    cache = _all_games()
+    if cache:
+        cache[tid] = game
+
+
 async def _read_games_fresh() -> dict:
     """Reload games from MySQL, bypassing the stale in-memory cache."""
     lock = await _acquire_file_lock(GAMES_FILE)
     try:
-        data = await asyncio.wait_for(
-            asyncio.to_thread(_fetch_all_games_mysql),
-            timeout=_MYSQL_IO_TIMEOUT,
-        )
-        _set_games_cache(data)
+        await _reload_all_games("MySQL games reload")
         return _games_view()
-    except asyncio.TimeoutError:
-        raise TimeoutError("MySQL games reload timed out — connection may be stuck after a network blip.")
     finally:
         lock.release()
 
@@ -7626,15 +7561,14 @@ async def read_json(filename):
         if filename == GAMES_FILE:
             if _games_cache:
                 return _games_view()
-            data = await _run_mysql_io(_fetch_all_games_mysql, label="MySQL games read")
-            _set_games_cache(data)
+            await _reload_all_games("MySQL games read")
             return _games_view()
 
         # 🟢 SCHEDULE: reconstruct the legacy list-of-slots from MySQL.
         if filename == SCHEDULE_FILE:
             if _schedule_cache:
                 return _list_view(_schedule_cache)
-            data = await _run_mysql_io(_fetch_all_schedule_mysql, label="MySQL schedule read")
+            data = await _run_mysql_io(_file_io(filename, _fetch_all_schedule_mysql), label="MySQL schedule read")
             _set_schedule_cache(data)
             return _list_view(_schedule_cache)
 
@@ -7642,7 +7576,7 @@ async def read_json(filename):
         if filename == LOCKED_DAYS_FILE:
             if _locked_days_cache:
                 return _list_view(_locked_days_cache)
-            data = await _run_mysql_io(_fetch_all_locked_days_mysql, label="MySQL locked-days read")
+            data = await _run_mysql_io(_file_io(filename, _fetch_all_locked_days_mysql), label="MySQL locked-days read")
             _set_locked_days_cache(data)
             return _list_view(_locked_days_cache)
 
@@ -7669,7 +7603,23 @@ async def read_json(filename):
     finally:
         lock.release()
 
+async def _save_shared_list(filename, shared: list, view, save, label: str) -> None:
+    """Merge one server's slots / locks into the shared list and save all of it.
+    When that fails, what was added or removed is undone in memory too: the
+    caller tells its user it didn't work."""
+    before = list(shared)
+    merged = _merge_list_view(shared, view)
+    try:
+        await _run_mysql_io(_file_io(filename, save), merged, label=label)
+    except BaseException:
+        shared[:] = before
+        raise
+
+
 async def write_json(filename, data):
+    if filename == GAMES_FILE:
+        # Saving every game at once locked them all for everybody (29 December 2026).
+        raise RuntimeError("Games are saved one by one: use save_single_game().")
     lock = await _acquire_file_lock(filename)
     try:
         # 🔵 SPECIAL INTERCEPT 1: If code saves player stats, update the database using an optimized batch query!
@@ -7789,69 +7739,12 @@ async def write_json(filename, data):
             _set_drafts_cache(data)
             return await _run_mysql_io(_save_all_drafts, data, label="MySQL drafts write")
 
-        # 🟢 GAMES: persist to MySQL (games + game_reservations) and refresh cache.
-        if filename == GAMES_FILE:
-            # A server's view is merged back into the shared map first.
-            data = _merge_games_view(data)
-            # Snapshot participation fields before the (threaded) bulk write so we
-            # can detect in-place mutations from concurrent save_single_game calls
-            # that share this same dict object with the live cache.
-            def _participation_sig(g):
-                if not isinstance(g, dict):
-                    return None
-                return (
-                    tuple(sorted(int(x) for x in (g.get("confirmed_ids") or []) if str(x).isdigit())),
-                    tuple(sorted(int(x) for x in (g.get("declined_ids") or []) if str(x).isdigit())),
-                    tuple(sorted(int(x) for x in (g.get("dropped_out") or []) if str(x).isdigit())),
-                )
-
-            cached = _games_cache if isinstance(_games_cache, dict) else {}
-            for tid, g in list((data or {}).items()):
-                cg = cached.get(tid)
-                if cg is not None and cg is not g and isinstance(g, dict):
-                    _merge_participation_fields(g, cg)
-                    _preserve_sticky_game_fields(g, cg)
-
-            pre_sig = {str(tid): _participation_sig(g) for tid, g in (data or {}).items()}
-            await _run_mysql_io(_save_all_games_mysql, data, label="MySQL games write")
-
-            # Re-merge from live cache (separate object case) and re-upsert any
-            # games whose participation fields changed during the bulk IO.
-            cached = _games_cache if isinstance(_games_cache, dict) else {}
-            dirty = []
-            for tid, g in list((data or {}).items()):
-                tid = str(tid)
-                if not isinstance(g, dict):
-                    continue
-                cg = cached.get(tid)
-                if cg is not None and cg is not g:
-                    _merge_participation_fields(g, cg)
-                after = _participation_sig(g)
-                if pre_sig.get(tid) != after:
-                    dirty.append((tid, g))
-            for tid, g in dirty:
-                try:
-                    await _run_mysql_io(
-                        _upsert_single_game_mysql, tid, g, False,
-                        label=f"MySQL games participation re-merge({tid})",
-                    )
-                except Exception as e:
-                    print(f"[WARN] participation re-merge upsert failed for {tid}: {e}")
-            _set_games_cache(data)
-            return
-
-        # 🟢 SCHEDULE: persist the list-of-slots to MySQL and refresh cache.
+        # 🟢 SCHEDULE / LOCKED DAYS: persist the list to MySQL. Not saved: out of memory again too.
         if filename == SCHEDULE_FILE:
-            data = _merge_list_view(_schedule_cache, data)
-            await _run_mysql_io(_save_all_schedule_mysql, data, label="MySQL schedule write")
-            _set_schedule_cache(data)
+            await _save_shared_list(filename, _schedule_cache, data, _save_all_schedule_mysql, "MySQL schedule write")
             return
-
-        # 🟢 LOCKED DAYS: persist the list-of-locks to MySQL and refresh cache.
         if filename == LOCKED_DAYS_FILE:
-            data = _merge_list_view(_locked_days_cache, data)
-            await _run_mysql_io(_save_all_locked_days_mysql, data, label="MySQL locked-days write")
-            _set_locked_days_cache(data)
+            await _save_shared_list(filename, _locked_days_cache, data, _save_all_locked_days_mysql, "MySQL locked-days write")
             return
 
         # 🟢 BOT CONFIG: persist the key/value dict to MySQL and refresh cache.
@@ -7942,8 +7835,7 @@ async def _commit_reservation(thread_id: str, nation: str, user_id: int):
     # Warm _games_cache for the lock/commit logic further down.
     peek_games_data = _games_cache or {}
     if peek_games_data.get(thread_id) is None:
-        peek_games_data = await _run_mysql_io(_fetch_all_games_mysql, label="MySQL games read (mode peek)")
-        _set_games_cache(peek_games_data)
+        await _read_games_fresh()
 
     # Strict authentication guard — central choke point for nearly every
     # reservation path (/reserve, filler, coop, draw, gamble, reroll,
@@ -7962,8 +7854,8 @@ async def _commit_reservation(thread_id: str, nation: str, user_id: int):
             games_data = _games_cache or {}
             game = games_data.get(thread_id)
             if not game:
-                games_data = await _run_mysql_io(_fetch_all_games_mysql, label="MySQL games read")
-                _set_games_cache(games_data)
+                await _reload_all_games("MySQL games read")
+                games_data = _all_games()
                 game = games_data.get(thread_id)
             if not game:
                 return False, "Game not found.", None, None
@@ -8222,13 +8114,33 @@ async def save_single_game(thread_id: str, game: dict, rewrite_reservations: boo
             asyncio.create_task(_dm_coop_promoted(tid, game, uid, nation))
     for uid, nation in dropped:
         asyncio.create_task(_dm_coop_dropped(tid, game, uid, nation))
-    cache = _games_cache if isinstance(_games_cache, dict) else {}
-    cache[tid] = game
-    _set_games_cache(cache)
+    _cache_saved_game(tid, game)
+
+
+async def save_changed_game(thread_id: str, game: dict, rewrite_reservations: bool = False):
+    """save_single_game() for a game that was read a while ago: confirmations
+    that came in since then are kept."""
+    cached = _all_games().get(str(thread_id))
+    if cached is not None and cached is not game:
+        _merge_participation_fields(game, cached)
+    await save_single_game(thread_id, game, rewrite_reservations=rewrite_reservations)
+
+
+async def _save_changed_games(games: dict, changed) -> set:
+    """Save just these games, one by one; one that fails doesn't stop the rest.
+    Returns the saved ones."""
+    saved = set()
+    for tid in changed:
+        try:
+            await save_changed_game(tid, games[tid])
+            saved.add(tid)
+        except Exception as e:
+            print(f"⚠️ Could not save game {tid}: {type(e).__name__}: {e}")
+    return saved
 
 
 def _merge_participation_fields(dst_game: dict, src_game: dict) -> None:
-    """Union participation / dropout fields so a bulk write can't wipe concurrent confirms."""
+    """Union participation / dropout fields so a save from an older copy can't wipe concurrent confirms."""
     if not isinstance(dst_game, dict) or not isinstance(src_game, dict):
         return
     for key in ("confirmed_ids", "declined_ids", "dropped_out"):
@@ -11818,7 +11730,7 @@ async def update_reservation_message(thread_id):
                     pass
 
         game["message_ids"] = new_message_ids
-        await write_json(GAMES_FILE, games_data)
+        await save_changed_game(thread_key, game)
 
     except Exception as e:
         print(f"Update error: {e}")
@@ -11920,7 +11832,7 @@ async def update_draft_pool_message(thread_id: int, *, resend: bool = False) -> 
                 pass
         new_msg = await thread.send(embed=embed)
         game["draft"]["board_message_id"] = new_msg.id
-        await write_json(GAMES_FILE, games_data)
+        await save_changed_game(str(thread_id), game)
     except Exception as e:
         print(f"Draft pool board update error: {e}")
 
@@ -13735,7 +13647,7 @@ async def _perform_reservation(interaction: discord.Interaction, nation: str, ga
     if "Roleplay" in game_mode and len(game["reservations"]) == 30 and game.get("locked_regions"):
         game["locked_regions"] = []
         milestone_message = "\n🔓 **Milestone Hit!** All regions unlocked."
-        await write_json(GAMES_FILE, games_data)
+        await save_changed_game(thread_id_str, game)
 
     schedule_reservation_update(interaction.channel.id)
 
@@ -14977,7 +14889,7 @@ async def handle_randomizer_reroll(interaction: discord.Interaction, thread_id: 
         if not available:
             # Refund the reroll — nothing to swap into.
             game["randomizer_reroll_count"][str(user_id)] -= 1
-            await write_json(GAMES_FILE, games_data)
+            await save_changed_game(str(thread_id), game)
             return await interaction.followup.send(
                 "❌ No other nations are available to re-roll into — your re-roll was refunded.", ephemeral=True)
         del reservations[current_nation]
@@ -15000,8 +14912,7 @@ async def handle_randomizer_reroll(interaction: discord.Interaction, thread_id: 
     _randomizer_set_last_roll(game, user_id, chosen, roll["ideology"][0], roll["path"]["name"] if roll["path"] else None)
     _randomizer_set_rocket_roll(game, user_id, chosen, roll.get("rocket"))
 
-    games_data[str(thread_id)] = game
-    await write_json(GAMES_FILE, games_data)
+    await save_changed_game(str(thread_id), game, rewrite_reservations=randomize_nation)
     if randomize_nation:
         schedule_reservation_update(thread_id)
 
@@ -21071,8 +20982,7 @@ class AttendanceLogConfirmView(discord.ui.View):
             })
         await write_json(PLAYER_STATS_FILE, stats_data)
         await _refresh_player_stats_cache()
-        games_data[self.game_id] = game
-        await write_json(GAMES_FILE, games_data)
+        await save_changed_game(self.game_id, game)
         try:
             mark_live_post_dirty(int(self.game_id))
         except Exception:
@@ -21346,8 +21256,7 @@ class MasterHostPanel(discord.ui.View):
                     if isinstance(analysis, dict):
                         analysis["by"] = str(interaction.user.id)
                         g["ai_analysis"] = analysis
-                    games_data[gkey] = g
-                    await write_json(GAMES_FILE, games_data)
+                    await save_changed_game(gkey, g)
                     game = g
             except Exception as persist_err:
                 print(f"[WARN] Could not persist ai_analysis_text: {persist_err}")
@@ -22912,7 +22821,7 @@ async def _game_cancel_core(guild, actor, thread_id_str: str, *, reason: str, pr
     game["cancel_reason"] = reason
     game["cancelled_at"] = int(time.time())
     game["cancelled_by"] = str(getattr(actor, "id", "") or "")
-    await write_json(GAMES_FILE, games_data)
+    await save_changed_game(thread_id_str, game)
 
     # ==========================================================================
     # CRITICAL PATH — must always run, no matter what fails below. This is what
@@ -27805,6 +27714,19 @@ async def check_scheduled_announcements():
 # How often a scheduled announcement is tried (once a minute) before the host is told.
 ANNOUNCE_MAX_TRIES = 5
 _announce_tries: dict[str, int] = {}
+# Games whose post is up but that aren't finished (slot id -> what there is so
+# far). The post stays and only the missing steps are tried again: its ping is
+# out, and a second one would bring every player back at once.
+_announce_unfinished: dict[str, dict] = {}
+# Announcements that were given up (game id -> until when): a save that took too
+# long can still put the game in the database, so it is deleted for a while.
+_announce_taken_down: dict[str, float] = {}
+ANNOUNCE_CLEAN_UP_SEC = 900
+# Servers looked over since the bot started (_recover_announcements).
+_announce_recovered: set = set()
+ANNOUNCE_RECOVER_SEC = 6 * 3600
+# Servers whose calendar has a change that couldn't be saved yet.
+_calendar_unsaved: set = set()
 
 
 async def _set_slots_announced(slot_ids: set, announced: bool) -> list:
@@ -27833,11 +27755,25 @@ async def _set_slots_announced(slot_ids: set, announced: bool) -> list:
 async def _check_scheduled_announcements_for_guild():
     await bot.wait_until_ready()
 
+    guild = bot.get_guild(cur_gid())
+    if guild is None:
+        return
+    # 0. Finish what the last minutes, or the bot before a restart, couldn't.
+    await _delete_taken_down_games()
+    for open_post in [o for o in _announce_unfinished.values() if o["guild_id"] == guild.id]:
+        await _try_announcement(guild, open_post["item"], open_post["posted"])
+
     try:
-        guild = bot.get_guild(cur_gid())
         schedule_data = await read_json(SCHEDULE_FILE)
-        if not schedule_data or guild is None:
+        if not schedule_data:
             return
+        if guild.id in _calendar_unsaved:
+            async with _schedule_slot_write_lock:
+                await write_json(SCHEDULE_FILE, await read_json(SCHEDULE_FILE))
+            _calendar_unsaved.discard(guild.id)
+        if guild.id not in _announce_recovered:
+            await _recover_announcements(guild, schedule_data)
+            _announce_recovered.add(guild.id)
 
         current_time = int(time.time())
         locked_days = await read_json(LOCKED_DAYS_FILE)
@@ -27871,35 +27807,140 @@ async def _check_scheduled_announcements_for_guild():
     # 2. Fire off the announcements for the games whose time has come, each on
     #    its own: one that fails is tried again and never stops the others.
     for item in games_to_announce:
-        posted: dict = {"posts": []}
+        await _try_announcement(guild, item, {"posts": []})
+
+
+async def _delete_taken_down_games() -> None:
+    for key, until in list(_announce_taken_down.items()):
         try:
-            await _announce_scheduled_game(guild, item, posted)
-            _announce_tries.pop(str(item.get("slot_id") or ""), None)
+            await _run_mysql_io(_delete_game_mysql, key, label=f"failed announcement delete({key})")
         except Exception as e:
-            try:
-                await _announcement_failed(guild, item, posted, e)
-            except Exception as again:
-                print(f"⚠️ Could not reset a failed announcement: {type(again).__name__}: {again}")
+            print(f"⚠️ Could not delete game {key} of a failed announcement: {type(e).__name__}: {e}")
+            continue
+        _all_games().pop(key, None)
+        if time.time() >= until:
+            _announce_taken_down.pop(key, None)
+
+
+async def _recover_announcements(guild, schedule_data: list) -> None:
+    """Once after a start: a slot marked announced without a game was being
+    announced when the bot stopped. Finish its post; when there is none, tell
+    the host. Never a new ping: the post may have been there."""
+    now = int(time.time())
+    for item in list(schedule_data):
+        if (
+            not item.get("announced") or item.get("thread_id") or item.get("announce_failed")
+            or str(item.get("status") or "").lower() in ("cancelled", "ended")
+            or str(item.get("slot_id") or "") in _announce_unfinished
+            or not now - ANNOUNCE_RECOVER_SEC <= int(item.get("announce_timestamp") or 0) <= now
+            or int(item.get("game_timestamp") or 0) <= now
+        ):
+            continue
+        post = await _find_announcement_post(guild, item, {str(s.get("thread_id")) for s in schedule_data})
+        print(f"♻️ {item.get('mode')} game {item.get('slot_id')} was being announced when the bot stopped: "
+              f"{'finishing its post' if post else 'no post found'}")
+        if post is not None:
+            await _try_announcement(guild, item, {"posts": [], "found": post})
+        else:
+            await _give_up_announcement(guild, item)
+
+
+async def _find_announcement_post(guild, item: dict, taken: set):
+    """The bot's post of this game in its announcement channel, or None."""
+    channel_id = (MODE_CONFIG.get(resolve_mode_name(item.get("mode"))) or {}).get("announcement_channel_id")
+    channel = guild.get_channel(channel_id) if channel_id else None
+    if channel is None:
+        return None
+    since = datetime.datetime.fromtimestamp(int(item["announce_timestamp"]) - 60, tz=datetime.timezone.utc)
+    marks = ("Game Announcement", f"<t:{int(item['game_timestamp'])}:F>", f"<@{item['host_id']}>")
+    try:
+        async for message in channel.history(limit=100, after=since, oldest_first=False):
+            if message.author.id == bot.user.id and str(message.id) not in taken and all(m in message.content for m in marks):
+                return message
+    except (discord.Forbidden, discord.NotFound):
+        pass
+    return None
+
+
+async def _give_up_announcement(guild, item: dict) -> None:
+    """Tell the host their game wasn't announced, once."""
+    slot_id = str(item.get("slot_id") or "")
+    _announce_tries.pop(slot_id, None)
+    _announce_unfinished.pop(slot_id, None)
+    item["announce_failed"] = True
+    try:
+        async with _schedule_slot_write_lock:
+            await write_json(SCHEDULE_FILE, await read_json(SCHEDULE_FILE))
+    except Exception as e:
+        _calendar_unsaved.add(guild.id)
+        print(f"⚠️ Could not note the failed announcement of {slot_id}: {type(e).__name__}: {e}")
+    host = guild.get_member(item.get("host_id")) or await guild.fetch_member(item.get("host_id"))
+    await _dm_user_safe(host, embed=discord.Embed(
+        title="❌ Your game wasn't announced",
+        description=(
+            f"GameMaster couldn't post your **{item.get('mode')}** game "
+            f"(<t:{int(item.get('game_timestamp') or 0)}:F>) in **{guild.name}**.\n\n"
+            "Please look at the announcement channel. If the post isn't there, "
+            "schedule the game again on the website."
+        ),
+        color=EmbedColor.DANGER,
+    ), label="failed announcement")
+
+
+async def _try_announcement(guild, item: dict, posted: dict) -> None:
+    """Announce a game, or finish one whose post is already up. Never raises."""
+    slot_id = str(item.get("slot_id") or "")
+    try:
+        if posted.get("key"):
+            await _finish_announcement(guild, item, posted)
+        else:
+            await _announce_scheduled_game(guild, item, posted)
+        _announce_tries.pop(slot_id, None)
+        _announce_unfinished.pop(slot_id, None)
+    except Exception as e:
+        try:
+            await _announcement_failed(guild, item, posted, e)
+        except Exception as again:
+            print(f"⚠️ Could not reset a failed announcement: {type(again).__name__}: {again}")
 
 
 async def _announcement_failed(guild, item: dict, posted: dict, error: Exception) -> None:
-    """A scheduled game couldn't be announced: take down whatever was already
-    posted and let the next minute try again. After ANNOUNCE_MAX_TRIES, or when
-    a second ping can't be ruled out, tell the host instead."""
+    """A scheduled game couldn't be announced. The next minute tries again: from
+    the start when there was no ping yet, else only what is missing. After
+    ANNOUNCE_MAX_TRIES, or when a ping can't be ruled out, take down what is up
+    and tell the host."""
     slot_id = str(item.get("slot_id") or "")
     tries = _announce_tries.get(slot_id, 0) + 1
     print(f"⚠️ Announcing the {item.get('mode')} game {slot_id} failed (try {tries}/{ANNOUNCE_MAX_TRIES}): {type(error).__name__}: {error}")
-    if posted.get("saved"):
-        return  # The game is up; only the calendar's pointer to it is missing.
     _announce_tries[slot_id] = tries
 
     key = posted.get("key")
+    if (key or posted.get("found")) and tries < ANNOUNCE_MAX_TRIES:
+        _announce_unfinished[slot_id] = {"guild_id": guild.id, "item": item, "posted": posted}
+        return
+    _announce_unfinished.pop(slot_id, None)
+    if posted.get("saved"):
+        # The game is there; only the link or the calendar's pointer to it is missing.
+        _announce_tries.pop(slot_id, None)
+        if not posted.get("linked"):
+            host = guild.get_member(item.get("host_id")) or await guild.fetch_member(item.get("host_id"))
+            await _dm_user_safe(host, embed=discord.Embed(
+                title="⚠️ Your announcement has no link",
+                description=(
+                    f"Your **{item.get('mode')}** game in **{guild.name}** is up, but GameMaster couldn't add "
+                    f"the link to its post.\n\nPlease share it yourself: {posted['url']}"
+                ),
+                color=EmbedColor.WARNING,
+            ), label="announcement without a link")
+        return
     refused = isinstance(error, discord.HTTPException) and 400 <= error.status < 500
     # Sent, but no answer from Discord: the post may be up after all.
-    unsure = bool(posted.get("sending")) and not key and not refused
+    unsure = not key and bool(posted.get("found") or posted.get("sending") and not refused)
     if key:
-        # Out of memory too; the next games write drops it from the database.
+        # A save that took too long may still have put it in the database.
         _all_games().pop(key, None)
+        _announce_taken_down[key] = time.time() + ANNOUNCE_CLEAN_UP_SEC
+        await _delete_taken_down_games()
         if posted.get("thread") is not None:
             try:
                 await posted["thread"].delete()
@@ -27920,23 +27961,14 @@ async def _announcement_failed(guild, item: dict, posted: dict, error: Exception
     if tries < ANNOUNCE_MAX_TRIES and not unsure:
         await _set_slots_announced({slot_id}, False)
         return
-    _announce_tries.pop(slot_id, None)
-    host = guild.get_member(item.get("host_id")) or await guild.fetch_member(item.get("host_id"))
-    await _dm_user_safe(host, embed=discord.Embed(
-        title="❌ Your game wasn't announced",
-        description=(
-            f"GameMaster couldn't post your **{item.get('mode')}** game "
-            f"(<t:{int(item.get('game_timestamp') or 0)}:F>) in **{guild.name}**.\n\n"
-            "Please look at the announcement channel. If the post isn't there, "
-            "schedule the game again on the website."
-        ),
-        color=EmbedColor.DANGER,
-    ), label="failed announcement")
+    await _give_up_announcement(guild, item)
 
 
 async def _announce_scheduled_game(guild, item: dict, posted: dict) -> None:
     """Post one scheduled game and save it. `posted` collects what is already
-    up, for _announcement_failed."""
+    up, for _announcement_failed; with "found" (a post from before a restart)
+    nothing is sent, only that post is finished."""
+    found = posted.get("found")
     mode = resolve_mode_name(item.get("mode"))
     if mode != item.get("mode"):
         item["mode"] = mode
@@ -27993,10 +28025,12 @@ async def _announce_scheduled_game(guild, item: dict, posted: dict) -> None:
     # mode's standard ones (casino games always add the casino rules).
     mod_entries = _slot_resource_entries(item, mode, "mods")
     rule_entries = _slot_resource_entries(item, mode, "rules", casino=randomizer_only)
-    mod_msg_id = await post_mod_embed(guild, mode, game_timestamp, entries=mod_entries)
-    posted["posts"].append((mode_config.get("mods_channel_id"), mod_msg_id))
-    rules_msg_id = await post_rules_embed(guild, base_mode, mode, game_timestamp, False, entries=rule_entries)
-    posted["posts"].append(((MODE_CONFIG.get(base_mode) or {}).get("rules_channel_id"), rules_msg_id))
+    mod_msg_id = rules_msg_id = None
+    if found is None:
+        mod_msg_id = await post_mod_embed(guild, mode, game_timestamp, entries=mod_entries)
+        posted["posts"].append((mode_config.get("mods_channel_id"), mod_msg_id))
+        rules_msg_id = await post_rules_embed(guild, base_mode, mode, game_timestamp, False, entries=rule_entries)
+        posted["posts"].append(((MODE_CONFIG.get(base_mode) or {}).get("rules_channel_id"), rules_msg_id))
 
     # A preset's own nation groups: nations outside its playable groups
     # are hidden from the list and map, and stay locked.
@@ -28043,31 +28077,10 @@ async def _announce_scheduled_game(guild, item: dict, posted: dict) -> None:
         # The host's note (game setup → Description), after one empty line.
         f"{_announcement_description_block(item.get('description'))}"
     )
-    # No reservation thread any more: the game is saved under the
-    # announcement post's id, and players reserve on the website.
-    posted["sending"] = True
-    anno_message = await announce_channel.send(
-        content=announcement_content.replace("__MAP_LINK__", f"{reserve_label} *(creating link…)*")
-    )
-    posted["posts"].append((announce_channel.id, anno_message.id))
-    posted["key"] = game_key = str(anno_message.id)
     thread_name = f"{mode} Game - {day} - {date_str}"
-    # Casino games: players roll on tkcasino.online, through GameMaster.
-    reserve_url = _casino_game_url(game_key) if randomizer_only else _map_game_url(game_key)
-    # The label is the link; <…> keeps Discord from adding a preview card.
-    await anno_message.edit(
-        content=announcement_content.replace("__MAP_LINK__", f"[{reserve_label}](<{reserve_url}>)"),
-        suppress=True,
-    )
-    # The game's thread on the announcement post (talk about this game;
-    # reserving stays on the website). Its id is the game's.
-    thread_seed: dict = {"host_id": host.id}
-    game_thread = await _create_game_thread(anno_message, thread_seed, game_key, thread_name)
-    posted["thread"] = game_thread
-
-    # Save to GAMES_FILE just like standard /announce_game
-    games_data = await read_json(GAMES_FILE)
-    games_data[game_key] = {
+    # The whole game, before the ping: an error in here must not come after it.
+    # Its ids follow once the post is up.
+    new_game = {
         "guild_id": str(cur_gid()),
         "no_thread": True,
         "mode": mode,
@@ -28075,7 +28088,6 @@ async def _announce_scheduled_game(guild, item: dict, posted: dict) -> None:
         "thread_name": thread_name,
         "host_id": host.id,
         "message_ids": [],
-        "announcement_message_id": anno_message.id,
         "announcement_channel_id": announce_channel.id,
         "mod_message_id": mod_msg_id,
         "rules_message_id": rules_msg_id,
@@ -28120,12 +28132,8 @@ async def _announce_scheduled_game(guild, item: dict, posted: dict) -> None:
         "scheduled_checksum": item.get("scheduled_checksum"),
         "automated_unlock": bool(item.get("automated_unlock")),
         "automated_unlocks": dict(item.get("automated_unlocks") or {}),
-        "game_thread_id": game_thread.id if game_thread is not None else None,
-        "game_thread_intro_id": thread_seed.get("game_thread_intro_id"),
-        "game_thread_intro_version": thread_seed.get("game_thread_intro_version"),
     }
     if draft_config:
-        new_game = games_data[game_key]
         new_game["is_draft"] = True
         new_game["draft"] = _new_draft_state(
             teams=_draft_build_teams(draft_config, new_game),
@@ -28136,19 +28144,112 @@ async def _announce_scheduled_game(guild, item: dict, posted: dict) -> None:
                 hidden_majors=len(set(not_playable) & set(get_major_nations_for_mode(mode))),
             ),
         )
-    await write_json(GAMES_FILE, games_data)
-    posted["saved"] = True
-    item["thread_id"] = anno_message.id
-    await _update_schedule_slot_draft_config(item, thread_id=anno_message.id)
+    # No reservation thread any more: the game is saved under the
+    # announcement post's id, and players reserve on the website.
+    placeholder = f"{reserve_label} *(creating link…)*"
+    if found is None:
+        posted["sending"] = True
+        anno_message = await announce_channel.send(
+            content=announcement_content.replace("__MAP_LINK__", placeholder)
+        )
+    else:
+        anno_message = found
+        # The bot may have got further than the post: look before writing.
+        posted["save_tried"] = posted["later"] = True
+    posted["posts"].append((announce_channel.id, anno_message.id))
+    posted["key"] = game_key = str(anno_message.id)
+    # Its ping is out: from here on this post is finished, never sent again.
+    _announce_tries.pop(str(item.get("slot_id") or ""), None)
+    # Casino games: players roll on tkcasino.online, through GameMaster.
+    reserve_url = _casino_game_url(game_key) if randomizer_only else _map_game_url(game_key)
+    # The label is the link; <…> keeps Discord from adding a preview card.
+    posted.update(
+        message=anno_message,
+        url=reserve_url,
+        placeholder=placeholder,
+        link=f"[{reserve_label}](<{reserve_url}>)",
+        content=announcement_content.replace("__MAP_LINK__", f"[{reserve_label}](<{reserve_url}>)"),
+        game=new_game,
+    )
+    new_game["announcement_message_id"] = anno_message.id
+    # The game's thread on the announcement post (talk about this game;
+    # reserving stays on the website). Its id is the game's.
+    thread_seed: dict = {"host_id": host.id}
+    try:
+        game_thread = await _create_game_thread(anno_message, thread_seed, game_key, thread_name)
+    except Exception as e:
+        # The unlock loop opens missing threads.
+        print(f"[WARN] game thread for {game_key} failed: {type(e).__name__}: {e}")
+        game_thread = None
+    posted["thread"] = game_thread
+    new_game["game_thread_id"] = game_thread.id if game_thread is not None else None
+    new_game["game_thread_intro_id"] = thread_seed.get("game_thread_intro_id")
+    new_game["game_thread_intro_version"] = thread_seed.get("game_thread_intro_version")
+    await _finish_announcement(guild, item, posted)
+
+
+async def _finish_announcement(guild, item: dict, posted: dict) -> None:
+    """What comes after the post, each step done once: save the game, add its
+    link to the post, point the calendar to it. Raises when a step fails; the
+    next call goes on from there. The link comes after the save, so nobody
+    rushes to a game that isn't there yet."""
+    key = posted["key"]
+    later, posted["later"] = posted.get("later"), True
+    if not posted.get("saved"):
+        stored = None
+        if posted.get("save_tried"):
+            # A save that took too long can still have worked, and players may be in already.
+            stored = await _run_mysql_io(_fetch_one_game_mysql, key, label=f"announced game check({key})")
+        if stored is not None:
+            posted["game"] = stored
+            _cache_saved_game(key, stored)
+        else:
+            posted["save_tried"] = True
+            # Nobody has a reservation yet: what a later save compares with.
+            _note_reservation_base(key, {})
+            # Only this game. Saving all of them here locked every game for the
+            # players the ping had just sent to the map.
+            await save_single_game(key, posted["game"])
+        posted["saved"] = True
+
+    async def add_link():
+        try:
+            message, content = posted["message"], posted["content"]
+            if later:
+                # Not in the ping's own minute: the host may have changed the time or the text since.
+                message = await message.fetch()
+                content = message.content.replace(posted["placeholder"], posted["link"])
+            await message.edit(content=content, suppress=True)
+        except discord.NotFound:
+            print(f"[WARN] the post of announced game {key} is gone")
+
+    async def point_calendar():
+        item["thread_id"] = int(key)
+        async with _schedule_slot_write_lock:
+            await _update_schedule_slot_draft_config(item, thread_id=int(key))
+
+    failed = None
+    for step, do in (("linked", add_link), ("pointed", point_calendar)):
+        if posted.get(step):
+            continue
+        try:
+            await do()
+            posted[step] = True
+        except Exception as e:
+            failed = failed or e
+    if failed is not None:
+        raise failed
+
     # Timestamp sync audit — the scheduled slot's integer must land
     # verbatim in games.start_timestamp.
+    start = int((posted["game"] or {}).get("start_timestamp") or 0)
     _audit_log(
         "INFO",
-        f"auto-announce game={game_key} start_timestamp={int(game_timestamp)} "
+        f"auto-announce game={key} start_timestamp={start} "
         f"slot_game_timestamp={int(item.get('game_timestamp') or 0)} "
-        f"match={int(item.get('game_timestamp') or 0) == int(game_timestamp)}",
+        f"match={int(item.get('game_timestamp') or 0) == start}",
     )
-    print(f"Automated announcement posted for {mode} hosted by {host.display_name}.")
+    print(f"Automated announcement posted for {posted['game'].get('mode')} hosted by {item.get('host_id')}.")
     try:
         await _ensure_player_panels(guild)
     except Exception as e:
@@ -28245,7 +28346,7 @@ async def _automated_lock_tier_loop_for_guild():
             if s.get("thread_id")
         }
         games_data = await read_json(GAMES_FILE)
-        games_changed = False
+        changed_games: set = set()
         for thread_id, game in games_data.items():
             if not _game_manages_locks_via_web(game):
                 continue
@@ -28253,9 +28354,8 @@ async def _automated_lock_tier_loop_for_guild():
             tier = int(slot.get("current_tier") or 1) if slot else 1
             if int(game.get("current_tier") or 1) != tier:
                 game["current_tier"] = tier
-                games_changed = True
-        if games_changed:
-            await write_json(GAMES_FILE, games_data)
+                changed_games.add(thread_id)
+        await _save_changed_games(games_data, changed_games)
     except Exception as e:
         print(f"Error in automated_lock_tier_loop: {e}")
 
@@ -28359,14 +28459,14 @@ async def _scheduled_nation_unlock_loop_for_guild():
             await write_json(SCHEDULE_FILE, schedule_data)
 
         games_data = await read_json(GAMES_FILE)
-        games_changed = False
+        changed_games: set = set()
         # thread_id -> notice lines posted in the reservation thread.
         notices: dict = {}
         for thread_id, game in games_data.items():
             # Timed host nation locks (web calendar) release on their own clock,
             # independent of automated_unlock and Casino web-managed tiers.
             for label, names in _apply_nation_lock_releases(game, now):
-                games_changed = True
+                changed_games.add(thread_id)
                 if names:
                     notices.setdefault(thread_id, []).append(
                         f"🔓 **{label}** unlocked by the host's schedule: "
@@ -28388,16 +28488,17 @@ async def _scheduled_nation_unlock_loop_for_guild():
                 game[f"{scope}_lock_level"] = config.get("target_level", "All Users")
                 config["applied"] = True
                 config["applied_at"] = now
-                games_changed = True
+                changed_games.add(thread_id)
                 notices.setdefault(thread_id, []).append(
                     f"🔓 **{scope.title()} Nations** automatically unlocked to "
                     f"**{_lock_label(game.get(f'{scope}_lock_level'))}**."
                 )
 
-        if games_changed:
-            await write_json(GAMES_FILE, games_data)
+        saved_games = await _save_changed_games(games_data, changed_games)
 
         for thread_id, lines in notices.items():
+            if thread_id not in saved_games:
+                continue  # still locked on the website: the next reload brings it up again
             try:
                 schedule_reservation_update(int(thread_id))
                 game = games_data.get(thread_id) or {}
@@ -30298,7 +30399,7 @@ async def host_config_sync_loop():
         if pending:
             schedule_data = await read_json(SCHEDULE_FILE)
             games_data = await read_json(GAMES_FILE)
-            games_changed = False
+            changed_games: set = set()
             for gid, row in pending.items():
                 settings = row.get("settings") or {}
                 slot = next(
@@ -30310,7 +30411,7 @@ async def host_config_sync_loop():
                     game = games_data.get(thread_id)
                     if isinstance(game, dict):
                         _apply_host_settings_to_game(game, settings, slot.get("add_on"))
-                        games_changed = True
+                        changed_games.add(thread_id)
                         schedule_reservation_update(thread_id)
                 cleared = False
                 try:
@@ -30326,8 +30427,7 @@ async def host_config_sync_loop():
                 # re-processes next loop and must not double-post).
                 if cleared and slot is not None:
                     await _post_host_config_save_log(str(gid), slot, settings)
-            if games_changed:
-                await write_json(GAMES_FILE, games_data)
+            await _save_changed_games(games_data, changed_games)
             # Board re-render picks up the new settings summary itself.
     except Exception as e:
         print(f"⚠️ host_config_sync_loop error: {e}")
@@ -31342,7 +31442,7 @@ async def _web_edit_announced_slot(slot: dict, payload: dict, requester, new_hos
     if "host" in changes:
         # The thread's pinned intro says who to ping.
         await _refresh_game_thread_intro(game, thread_id)
-    await write_json(GAMES_FILE, games_data)
+    await save_changed_game(str(thread_id), game)
     # The live post shows the host and start time too.
     mark_live_post_dirty(thread_id, "edit")
 
@@ -31359,7 +31459,13 @@ async def _web_edit_announced_slot(slot: dict, payload: dict, requester, new_hos
                 if "description" in changes:
                     item["description"] = changes["description"]["new"]
                 break
-        await write_json(SCHEDULE_FILE, schedule_data)
+        try:
+            await write_json(SCHEDULE_FILE, schedule_data)
+        except Exception as e:
+            # The game and its post have changed already: the players must hear
+            # of it. The calendar follows within minutes.
+            _calendar_unsaved.add(cur_gid())
+            print(f"⚠️ web edit: calendar of {slot_id} not saved yet: {type(e).__name__}: {e}")
 
     schedule_reservation_update(int(thread_id))
     guild = bot.get_guild(cur_gid())
@@ -31416,14 +31522,15 @@ async def _process_web_schedule_update(req: dict) -> tuple[bool, dict | None, st
             return False, None, window_err
     async with _schedule_slot_write_lock:
         schedule_data = list(await read_json(SCHEDULE_FILE))
-        target = next(
-            (item for item in schedule_data if str(item.get("slot_id") or "") == slot_id), None
+        index = next(
+            (i for i, item in enumerate(schedule_data) if str(item.get("slot_id") or "") == slot_id), None
         )
-        if target is None:
+        if index is None:
             return False, None, "❌ This game is no longer on the schedule."
-        if target.get("announced") or target.get("thread_id"):
+        if schedule_data[index].get("announced") or schedule_data[index].get("thread_id"):
             return False, None, "❌ This game was just announced — open it again to edit the time."
-        target.update(fields)
+        # A changed copy: when it can't be saved, the slot stays as it was.
+        target = schedule_data[index] = {**schedule_data[index], **fields}
         # Fortunes of War is gone: an older slot drops its setting when edited.
         target.pop("fortunes_mode", None)
         if new_host is not None and new_host.id != owner_id:
@@ -36108,7 +36215,7 @@ async def _handle_override_apply_request(row: dict) -> None:
     web_rolls[str(target_uid)] = merged
     game["web_override_rolls"] = web_rolls
 
-    await write_json(GAMES_FILE, games_data)
+    await save_changed_game(storage_key, game, rewrite_reservations=mode == "fresh")
     try:
         schedule_reservation_update(int(game_id))
     except Exception:
